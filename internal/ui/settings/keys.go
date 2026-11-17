@@ -170,6 +170,10 @@ func (s *State) Cycle(step int) Result {
 	case FieldArrowStep:
 		count := len(arrowSteps)
 		s.ArrowStep = arrowSteps[(slices.Index(arrowSteps, s.ArrowStep)+step+count)%count]
+	case FieldScrollStep:
+		count := len(ScrollSteps)
+		at := max(slices.Index(ScrollSteps, s.ScrollStep), 0)
+		s.ScrollStep = ScrollSteps[(at+step+count)%count]
 	case FieldEditor:
 		s.Editor.cycle(step)
 	default:

@@ -32,6 +32,9 @@ const (
 	FocusKeySetting   = "focus_key"
 	// ArrowStepSetting is the ←→ step in/out pair.
 	ArrowStepSetting = "arrow_step_keys"
+	// ScrollStepSetting is the lines a wheel notch or shift+↑↓ moves a
+	// focused pane's history.
+	ScrollStepSetting = "scroll_step"
 	// MouseSetting is app-wide mouse reporting: "off" gives the rail and
 	// content column back to the terminal's own click-drag text selection,
 	// anything else leaves it on (the default).
@@ -70,6 +73,7 @@ const (
 	FieldReviewScope
 	FieldFocusKey
 	FieldArrowStep
+	FieldScrollStep
 	FieldMouse
 	FieldWorktree
 	FieldBaseFetch
@@ -99,6 +103,7 @@ type State struct {
 	Field           int
 	LayoutSplit     bool
 	ReviewScope     string
+	ScrollStep      string
 	EnterFocuses    bool
 	ArrowStep       string
 	ComfortableRows bool
@@ -209,6 +214,7 @@ func FromSnapshot(s Snapshot) State {
 		GlyphMode:   presentation.GlyphMode(value(GlyphModeSetting)),
 		ReviewScope: reviewScope(value(ReviewScopeSetting)),
 		ArrowStep:   ArrowStep(value(ArrowStepSetting)),
+		ScrollStep:  scrollStep(value(ScrollStepSetting)),
 		ToolNames:   names,
 		ToolIndex:   ToolIndex(names, value(DefaultToolSetting)),
 		ThemeIndex:  uitheme.Index(s.Theme),

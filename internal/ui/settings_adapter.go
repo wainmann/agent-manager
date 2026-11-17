@@ -253,6 +253,7 @@ func (m *Model) applySettingsPrefs(d *uisettings.State) {
 	m.prefs.glyphMode = d.GlyphMode
 	m.services.editor = d.Editor.Line()
 	m.mirrorArrowStep(d.ArrowStep)
+	m.focus.pane.SetScrollStep(uisettings.ScrollStepLines(d.ScrollStep))
 	for _, key := range uisettings.FlagKeys() {
 		m.mirrorFlag(key, d.Flag(key))
 	}
@@ -353,6 +354,8 @@ func (m *Model) mirrorPreference(key, value string) {
 		m.prefs.glyphMode = mirrored.GlyphMode
 	case key == uisettings.ArrowStepSetting:
 		m.mirrorArrowStep(mirrored.ArrowStep)
+	case key == uisettings.ScrollStepSetting:
+		m.focus.pane.SetScrollStep(mirrored.ScrollStep)
 	}
 }
 
