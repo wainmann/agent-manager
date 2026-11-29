@@ -660,10 +660,7 @@ func opencodeListError(err error, stdout []byte) error {
 			masked := make([]bool, len(text))
 			for _, pattern := range []*regexp.Regexp{opencodeQuotedSecret, opencodeSecretPair, opencodeSecretFlag, opencodeURLUserinfo, opencodeAuthHeader, opencodeAuthValue} {
 				for _, match := range pattern.FindAllStringSubmatchIndex(text, -1) {
-					start, end := match[0], match[1]
-					if len(match) > 2 {
-						start = match[3]
-					}
+					start, end := match[3], match[1]
 					if pattern == opencodeURLUserinfo {
 						end--
 					}
