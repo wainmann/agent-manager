@@ -625,13 +625,13 @@ var opencodeSessionListJSON = func(cwd string, env Env) ([]opencodeListEntry, er
 
 const (
 	opencodeSecretKey   = `[a-z0-9_.-]*(?:token|secret|password|passwd|pwd|(?:api[ _-]?)?key|authorization|proxy[ _-]?auth|credential|bearer)[a-z0-9_.-]*`
-	opencodeSecretValue = `(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s]+)`
+	opencodeSecretValue = `(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"'\\][^\s]*|\\(?:[^\s"'\\][^\s]*|\s|$)|["'][\s\S]*)`
 )
 
 var (
-	opencodeEscapes       = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\/`, `/`)
+	opencodeEscapes       = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\/`, `/`, `\'`, `'`)
 	opencodeURLUserinfo   = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/?#"'\\]*@`)
-	opencodeAuthValue     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"'\\][^\s"']*)`)
+	opencodeAuthValue     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+` + opencodeSecretValue)
 	opencodeAuthHeader    = regexp.MustCompile(`(?i)(["']?(?:proxy[-_])?authorization["']?[ \t]*[:=][ \t]*)[^\r\n]+`)
 	opencodeSecretPair    = regexp.MustCompile(`(?i)(["']?` + opencodeSecretKey + `["']?\s*[:=]\s*)` + opencodeSecretValue)
 	opencodeSecretFlag    = regexp.MustCompile(`(?i)(--?` + opencodeSecretKey + `[ \t]+)` + opencodeSecretValue)
