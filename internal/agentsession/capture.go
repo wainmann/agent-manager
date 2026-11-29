@@ -624,8 +624,10 @@ var opencodeSessionListJSON = func(cwd string, env Env) ([]opencodeListEntry, er
 }
 
 var (
+	opencodeEscapes     = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\/`, `/`)
 	opencodeURLUserinfo = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/?#]*@`)
-	opencodeAuthValue   = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[^\s"']+`)
+	opencodeAuthValue   = regexp.MustCompile(`(?i)\b(bearer|basic)\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"'\\][^\s"']*)`)
+	opencodeAuthHeader  = regexp.MustCompile(`(?i)(["']?(?:proxy[-_])?authorization["']?[ \t]*[:=][ \t]*)[^\r\n]+`)
 	opencodeSecretPair  = regexp.MustCompile(`(?i)(["']?[a-z0-9_.-]*(?:token|secret|password|passwd|pwd|(?:api[ _-]?)?key|authorization|proxy[ _-]?auth|credential|bearer)[a-z0-9_.-]*["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s]+)`)
 )
 
@@ -637,9 +639,18 @@ func opencodeListError(err error, stdout []byte) error {
 	}
 	redact := func(text string) string {
 		text = ansi.Strip(text)
-		text = opencodeURLUserinfo.ReplaceAllString(text, "${1}[REDACTED]@")
-		text = opencodeAuthValue.ReplaceAllString(text, "${1} [REDACTED]")
-		text = opencodeSecretPair.ReplaceAllString(text, "${1}[REDACTED]")
+		// Redact before unescaping so quotes inside a secret cannot end its value.
+		for {
+			text = opencodeURLUserinfo.ReplaceAllString(text, "${1}[REDACTED]@")
+			text = opencodeAuthValue.ReplaceAllString(text, "${1} [REDACTED]")
+			text = opencodeAuthHeader.ReplaceAllString(text, "${1}[REDACTED]")
+			text = opencodeSecretPair.ReplaceAllString(text, "${1}[REDACTED]")
+			unescaped := opencodeEscapes.Replace(text)
+			if unescaped == text {
+				break
+			}
+			text = unescaped
+		}
 		text = strings.Map(func(char rune) rune {
 			if unicode.IsControl(char) {
 				return ' '

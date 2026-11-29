@@ -203,8 +203,15 @@ func TestOpencodeListErrorRedactsTail(t *testing.T) {
 		secrets      []string
 	}{
 		{"URL userinfo", "proxy https://alice:proxy-pass@host/ missing proxy", []string{"alice", "proxy-pass"}},
-		{"bearer", "Authorization: Bearer bearer-value missing proxy", []string{"bearer-value"}},
-		{"proxy authorization", "Proxy-Authorization: Basic encoded-credentials missing proxy", []string{"encoded-credentials"}},
+		{"bearer", "Authorization: Bearer bearer-value\nmissing proxy", []string{"bearer-value"}},
+		{"proxy authorization", "Proxy-Authorization: Basic encoded-credentials\nmissing proxy", []string{"encoded-credentials"}},
+		{"other authorization scheme", "Authorization: Token credential-value\nmissing proxy", []string{"credential-value"}},
+		{"quoted bearer", `Bearer "quoted-auth" missing proxy`, []string{"quoted-auth"}},
+		{"serialized bearer", `Bearer \"serialized-auth\" missing proxy`, []string{"serialized-auth"}},
+		{"serialized", `{"error":"config: {\"apiKey\":\"nested-secret\"} missing proxy"}`, []string{"nested-secret"}},
+		{"serialized URL", `{"error":"proxy https:\/\/alice:proxy-pass@host/ missing proxy"}`, []string{"alice", "proxy-pass"}},
+		{"serialized quoted value", jsonString(`config: {"apiKey":"prefix\" suffix"} missing proxy`), []string{"prefix", "suffix"}},
+		{"nested serialization", jsonString(jsonString(`config: {"apiKey":"prefix\" suffix"} missing proxy`)), []string{"prefix", "suffix"}},
 		{"environment", "ACCESS_TOKEN=access-value API_KEY=key-value PASSWORD=password-value PROXY_AUTH=proxy-value missing proxy", []string{"access-value", "key-value", "password-value", "proxy-value"}},
 		{"keys", "PRIVATE_KEY=private-value access_key: access-value KEY=bare-value missing proxy", []string{"private-value", "access-value", "bare-value"}},
 		{"pairs", "token: token-value api-key: api-value proxy-auth: auth-value client_secret=secret-value missing proxy", []string{"token-value", "api-value", "auth-value", "secret-value"}},
