@@ -203,6 +203,7 @@ func TestOpencodeListErrorRedactsTail(t *testing.T) {
 		secrets      []string
 	}{
 		{"URL userinfo", "proxy https://alice:proxy-pass@host/ missing proxy", []string{"alice", "proxy-pass"}},
+		{"URL apostrophe", "proxy https://alice:pa'ss@host/ missing proxy", []string{"alice", "pa'ss"}},
 		{"URL field boundary", `{"url":"https://host","password":"prefix@tail-secret","error":"missing proxy"}`, []string{"prefix", "tail-secret"}},
 		{"bearer", "Authorization: Bearer bearer-value\nmissing proxy", []string{"bearer-value"}},
 		{"proxy authorization", "Proxy-Authorization: Basic encoded-credentials\nmissing proxy", []string{"encoded-credentials"}},

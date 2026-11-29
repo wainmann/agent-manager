@@ -632,12 +632,12 @@ const (
 
 var (
 	opencodeEscapes       = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\/`, `/`, `\'`, `'`)
-	opencodeURLUserinfo   = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/?#"'\\]*@`)
-	opencodeAuthValue     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+` + opencodeSecretValue)
+	opencodeURLUserinfo   = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/?#]*@`)
+	opencodeAuthValue     = regexp.MustCompile(`(?i)\b((?:bearer|basic)\s+)` + opencodeSecretValue)
 	opencodeAuthHeader    = regexp.MustCompile(`(?i)(["']?(?:proxy[-_])?authorization["']?[ \t]*[:=][ \t]*|["']?(?:set[-_])?cookie["']?[ \t]*:[ \t]*)[^\r\n]+`)
 	opencodeQuotedSecret  = regexp.MustCompile(`(?i)(["']` + opencodeSecretKey + `["']\s*[:=]\s*)` + opencodeLiteralValue)
 	opencodeSecretPair    = regexp.MustCompile(`(?i)(` + opencodeSecretKey + `\s*[:=]\s*)` + opencodeSecretValue)
-	opencodeSecretFlag    = regexp.MustCompile(`(?i)(--?` + opencodeSecretKey + `[ \t]+)` + opencodeSecretValue)
+	opencodeSecretFlag    = regexp.MustCompile(`(?i)((?:^|[\s"'])--?` + opencodeSecretKey + `[ \t]+)` + opencodeSecretValue)
 	opencodeBareToken     = regexp.MustCompile(`(?i)\b(?:sk-|gh[a-z]_|github_pat_|xox[a-z]-|AKIA)[^\s"'\\]+`)
 	opencodeOmittedStderr = regexp.MustCompile(`\n\.\.\. omitting [0-9]+ bytes \.\.\.\n`)
 )
@@ -656,13 +656,34 @@ func opencodeListError(err error, stdout []byte) error {
 		text = ansi.Strip(text)
 		// Redact before unescaping so quotes inside a secret cannot end its value.
 		for {
-			text = opencodeURLUserinfo.ReplaceAllString(text, "${1}[REDACTED]@")
-			text = opencodeAuthHeader.ReplaceAllString(text, "${1}[REDACTED]")
-			text = opencodeQuotedSecret.ReplaceAllString(text, "${1}[REDACTED]")
-			text = opencodeSecretPair.ReplaceAllString(text, "${1}[REDACTED]")
-			text = opencodeSecretFlag.ReplaceAllString(text, "${1}[REDACTED]")
-			text = opencodeAuthValue.ReplaceAllString(text, "${1} [REDACTED]")
-			text = opencodeBareToken.ReplaceAllString(text, "[REDACTED]")
+			// Overlapping matches must not erase a key before its value is redacted.
+			masked := make([]bool, len(text))
+			for _, pattern := range []*regexp.Regexp{opencodeQuotedSecret, opencodeSecretPair, opencodeSecretFlag, opencodeURLUserinfo, opencodeAuthHeader, opencodeAuthValue, opencodeBareToken} {
+				for _, match := range pattern.FindAllStringSubmatchIndex(text, -1) {
+					if masked[match[0]] {
+						continue
+					}
+					start, end := match[0], match[1]
+					if len(match) > 2 {
+						start = match[3]
+					}
+					if pattern == opencodeURLUserinfo {
+						end--
+					}
+					for index := start; index < end; index++ {
+						masked[index] = true
+					}
+				}
+			}
+			var redacted strings.Builder
+			for index := 0; index < len(text); index++ {
+				if !masked[index] {
+					redacted.WriteByte(text[index])
+				} else if index == 0 || !masked[index-1] {
+					redacted.WriteString("[REDACTED]")
+				}
+			}
+			text = redacted.String()
 			unescaped := opencodeEscapes.Replace(text)
 			if unescaped == text {
 				break
