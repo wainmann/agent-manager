@@ -15,11 +15,15 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	_ "modernc.org/sqlite"
 )
 
@@ -100,7 +104,8 @@ func snapshotUnder(sessionStore, cwd, profile string, env Env) (map[string]int64
 	case "codex":
 		return snapshotCodex(codexRoot(env), cwd)
 	case "opencode":
-		return snapshotOpencode(cwd, env)
+		snapshot, err := snapshotOpencode(cwd, env)
+		return snapshot, err == nil
 	case "gemini":
 		return snapshotGemini(geminiRoot(env), cwd)
 	case "hermes":
@@ -262,10 +267,10 @@ func recaptureCommandCode(root, cwd string, snapshot map[string]int64, claimed m
 	return recaptureCandidates(cands, err, snapshot)
 }
 
-func snapshotOpencode(cwd string, env Env) (map[string]int64, bool) {
-	entries, ok := opencodeSessionListJSON(cwd, env)
-	if !ok {
-		return nil, false
+func snapshotOpencode(cwd string, env Env) (map[string]int64, error) {
+	entries, err := opencodeSessionListJSON(cwd, env)
+	if err != nil {
+		return nil, err
 	}
 	wantCwd := resolvePath(cwd)
 	snapshot := map[string]int64{}
@@ -275,14 +280,14 @@ func snapshotOpencode(cwd string, env Env) (map[string]int64, bool) {
 		}
 		snapshot[e.ID] = e.Updated * int64(time.Millisecond)
 	}
-	return snapshot, true
+	return snapshot, nil
 }
 
 // recaptureOpencode is the snapshot's counterpart: the same one-subprocess
 // list, admitting the conversation whose update time outran the snapshot.
 func recaptureOpencode(cwd string, snapshot map[string]int64, claimed map[string]bool) []candidate {
-	entries, ok := opencodeSessionListJSON(cwd, managerEnv)
-	if !ok {
+	entries, err := opencodeSessionListJSON(cwd, managerEnv)
+	if err != nil {
 		return nil
 	}
 	wantCwd := resolvePath(cwd)
@@ -606,16 +611,58 @@ type opencodeListEntry struct {
 }
 
 // A package variable so tests substitute canned output.
-var opencodeSessionListJSON = func(cwd string, env Env) ([]opencodeListEntry, bool) {
+var opencodeSessionListJSON = func(cwd string, env Env) ([]opencodeListEntry, error) {
 	out, err := runOpencode(cwd, env, "session", "list", "--format", "json", "--standalone")
 	if err != nil {
-		return nil, false
+		return nil, opencodeListError(err, out)
 	}
 	var entries []opencodeListEntry
 	if err := json.Unmarshal(out, &entries); err != nil {
-		return nil, false
+		return nil, opencodeListError(err, out)
 	}
-	return entries, true
+	return entries, nil
+}
+
+var (
+	opencodeURLUserinfo = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/?#]*@`)
+	opencodeAuthValue   = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[^\s"']+`)
+	opencodeSecretPair  = regexp.MustCompile(`(?i)(["']?[a-z0-9_.-]*(?:token|secret|password|passwd|pwd|(?:api[ _-]?)?key|authorization|proxy[ _-]?auth|credential|bearer)[a-z0-9_.-]*["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s]+)`)
+)
+
+func opencodeListError(err error, stdout []byte) error {
+	output := stdout
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && len(strings.TrimSpace(string(exitErr.Stderr))) != 0 {
+		output = exitErr.Stderr
+	}
+	redact := func(text string) string {
+		text = ansi.Strip(text)
+		text = opencodeURLUserinfo.ReplaceAllString(text, "${1}[REDACTED]@")
+		text = opencodeAuthValue.ReplaceAllString(text, "${1} [REDACTED]")
+		text = opencodeSecretPair.ReplaceAllString(text, "${1}[REDACTED]")
+		text = strings.Map(func(char rune) rune {
+			if unicode.IsControl(char) {
+				return ' '
+			}
+			return char
+		}, text)
+		return strings.Join(strings.Fields(text), " ")
+	}
+	detail := redact(string(output))
+	// Keep the final 384 bytes so the failure survives verbose startup logs in MCP errors.
+	const tailBytes = 384
+	if len(detail) > tailBytes {
+		detail = detail[len(detail)-tailBytes:]
+		for !utf8.RuneStart(detail[0]) {
+			detail = detail[1:]
+		}
+		detail = "..." + detail
+	}
+	message := redact(err.Error())
+	if detail != "" {
+		message += ": " + detail
+	}
+	return errors.New(message)
 }
 
 // candidate is a store entry that could be the session's conversation,
@@ -738,8 +785,8 @@ func codexMeta(path string) (id, cwd string, err error) {
 // keeps those whose directory matches and that were created at or after
 // launch, and returns the earliest such conversation not already claimed.
 func captureOpencode(cwd string, launchedAt time.Time, claimed map[string]bool) (string, bool) {
-	entries, ok := opencodeSessionListJSON(cwd, managerEnv)
-	if !ok {
+	entries, err := opencodeSessionListJSON(cwd, managerEnv)
+	if err != nil {
 		return "", false
 	}
 	cutoff := launchedAt.Add(-clockSlack)

@@ -3,6 +3,7 @@ package agentsession
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestSavedFindsAConversationOnlyWhereTheToolKeepsIt(t *testing.T) {
@@ -102,5 +104,172 @@ func TestEnvCommandRunsTheExecutableOnTheLaunchPath(t *testing.T) {
 	}
 	if out, err := (Env{"PATH": "relative" + string(os.PathListSeparator) + t.TempDir()}).command(context.Background(), "opencode").Output(); !errors.Is(err, exec.ErrNotFound) {
 		t.Fatalf("a launch PATH without opencode ran %q (%v), want not found", out, err)
+	}
+}
+
+func TestSavedOpencodeSessionList(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in executable is a POSIX script")
+	}
+	cwd := resolvePath(t.TempDir())
+	for _, tc := range []struct {
+		name, stdout, stderr string
+		exit                 int
+		wantSaved            bool
+		wantError            []string
+		omit                 []string
+	}{
+		{
+			name: "missing proxy", exit: 2,
+			stderr:    "missing proxy environment\n  HTTPS_PROXY is required\n",
+			wantError: []string{"exit status 2", "missing proxy environment HTTPS_PROXY is required"},
+		},
+		{
+			name: "redacted stderr", exit: 2,
+			stderr:    "missing proxy token=token-secret password: password-secret https://user:pass@host/",
+			wantError: []string{"exit status 2", "missing proxy", "[REDACTED]"},
+			omit:      []string{"token-secret", "password-secret", "user:pass"},
+		},
+		{
+			name: "stderr tail", exit: 2,
+			stderr:    "START-OF-OUTPUT" + strings.Repeat("noise ", 200) + "END-OF-OUTPUT\n",
+			wantError: []string{"exit status 2", "END-OF-OUTPUT"}, omit: []string{"START-OF-OUTPUT"},
+		},
+		{
+			name: "stdout fallback", exit: 2, stdout: "missing proxy on stdout",
+			wantError: []string{"exit status 2", "missing proxy on stdout"},
+		},
+		{
+			name:      "invalid JSON",
+			stdout:    "START-OF-OUTPUT" + strings.Repeat("noise ", 200) + "token=json-secret END-OF-OUTPUT",
+			wantError: []string{"invalid character", "END-OF-OUTPUT", "[REDACTED]"},
+			omit:      []string{"START-OF-OUTPUT", "json-secret"},
+		},
+		{
+			name: "saved with stderr warning", stderr: "warning from wrapper",
+			stdout: `[{"id":"ses_saved","directory":` + jsonString(cwd) + `,"updated":123}]`, wantSaved: true,
+		},
+		{name: "missing id", stdout: `[{"id":"ses_other","directory":` + jsonString(cwd) + `}]`},
+		{name: "other directory", stdout: `[{"id":"ses_saved","directory":` + jsonString(t.TempDir()) + `}]`},
+		{name: "empty list", stdout: `[]`},
+		{name: "null list", stdout: `null`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
+			script := fmt.Sprintf("#!/bin/sh\n[ \"$*\" = 'session list --format json --standalone' ] || exit 99\nprintf '%%s\\n' %s\nprintf '%%s\\n' %s >&2\nexit %d\n", quote(tc.stdout), quote(tc.stderr), tc.exit)
+			path := filepath.Join(bin, "opencode")
+			if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := Saved("opencode", "opencode", "ses_saved", Launch{Cwd: cwd, Env: Env{"PATH": bin}})
+			if len(tc.wantError) == 0 {
+				if saved != tc.wantSaved || err != nil {
+					t.Fatalf("Saved = %v, %v, want %v, nil", saved, err, tc.wantSaved)
+				}
+				return
+			}
+			if saved || err == nil {
+				t.Fatalf("Saved = %v, %v, want false and an error", saved, err)
+			}
+			t.Log(err)
+			if !strings.HasPrefix(err.Error(), "cannot read the conversations opencode saved:") {
+				t.Errorf("error lost its prefix: %v", err)
+			}
+			for _, want := range tc.wantError {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+			for _, secret := range tc.omit {
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("error contains %q", secret)
+				}
+			}
+		})
+	}
+}
+
+func TestSavedOtherStoreKeepsGenericError(t *testing.T) {
+	_, err := Saved("codex", "codex", "ses_saved", Launch{Cwd: t.TempDir(), Env: Env{"CODEX_HOME": t.TempDir()}})
+	if err == nil || err.Error() != "cannot read the conversations codex saved" {
+		t.Fatalf("Saved error = %v, want the generic store error", err)
+	}
+}
+
+func TestOpencodeListErrorRedactsTail(t *testing.T) {
+	for _, tc := range []struct {
+		name, output string
+		secrets      []string
+	}{
+		{"URL userinfo", "proxy https://alice:proxy-pass@host/ missing proxy", []string{"alice", "proxy-pass"}},
+		{"bearer", "Authorization: Bearer bearer-value missing proxy", []string{"bearer-value"}},
+		{"proxy authorization", "Proxy-Authorization: Basic encoded-credentials missing proxy", []string{"encoded-credentials"}},
+		{"environment", "ACCESS_TOKEN=access-value API_KEY=key-value PASSWORD=password-value PROXY_AUTH=proxy-value missing proxy", []string{"access-value", "key-value", "password-value", "proxy-value"}},
+		{"keys", "PRIVATE_KEY=private-value access_key: access-value KEY=bare-value missing proxy", []string{"private-value", "access-value", "bare-value"}},
+		{"pairs", "token: token-value api-key: api-value proxy-auth: auth-value client_secret=secret-value missing proxy", []string{"token-value", "api-value", "auth-value", "secret-value"}},
+		{"punctuation", "password=one,two&three;four missing proxy", []string{"one", "two", "three", "four"}},
+		{"quoted", `{"token": "quoted token", "password": "escaped\" password"} password='quoted password' missing proxy`, []string{"quoted token", "escaped", "quoted password"}},
+		{"query", "https://host/?token=query-value&api_key=query-key missing proxy", []string{"query-value", "query-key"}},
+		{"long secret", "START token=" + strings.Repeat("secret-value", 100) + " missing proxy", []string{"secret-value"}},
+		{"long log", "START " + strings.Repeat("noise ", 100) + "token=tail-secret missing proxy", []string{"START", "tail-secret"}},
+		{"unicode", strings.Repeat("界", 200) + " missing proxy", nil},
+		{"controls", "\r\nmissing\tproxy\x00", nil},
+		{"styled key", "\x1b[31mPASSWORD\x1b[0m=styled-secret missing proxy", []string{"styled-secret"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			message := opencodeListError(errors.New("list failed"), []byte(tc.output)).Error()
+			if !strings.HasPrefix(message, "list failed: ") || !strings.Contains(message, "missing proxy") {
+				t.Fatalf("lost non-secret diagnostic: %q", message)
+			}
+			for _, secret := range tc.secrets {
+				if strings.Contains(message, secret) {
+					t.Errorf("diagnostic contains %q", secret)
+				}
+			}
+			if len(message) > len("list failed: ")+384+3 || !utf8.ValidString(message) || strings.ContainsAny(message, "\r\n\t\x1b\x00") {
+				t.Errorf("diagnostic is not bounded, single-line UTF-8: %q", message)
+			}
+		})
+	}
+}
+
+func TestOpencodeListErrorOtherFailures(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&exec.Error{Name: "opencode", Err: exec.ErrNotFound}, "opencode"},
+		{context.DeadlineExceeded, "context deadline exceeded"},
+		{errors.New("cannot start wrapper"), "cannot start wrapper"},
+		{errors.New("cannot start token=error-secret"), "cannot start token=[REDACTED]"},
+	} {
+		message := opencodeListError(tc.err, nil).Error()
+		if !strings.Contains(message, tc.want) || strings.Contains(message, "exit status") || strings.Contains(message, "error-secret") {
+			t.Errorf("diagnostic = %q, want %q without an invented exit status or secret", message, tc.want)
+		}
+	}
+}
+
+func TestOpencodeListErrorExitStatus(t *testing.T) {
+	if os.Getenv("AM_TEST_OPENCODE_DIAGNOSTIC") == "exit" {
+		fmt.Fprintln(os.Stdout, "stdout fallback")
+		fmt.Fprintln(os.Stderr, "missing proxy token=stderr-secret")
+		os.Exit(2)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestOpencodeListErrorExitStatus$")
+	cmd.Env = append(os.Environ(), "AM_TEST_OPENCODE_DIAGNOSTIC=exit")
+	stdout, err := cmd.Output()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("helper error = %v, want exit code 2", err)
+	}
+	message := opencodeListError(fmt.Errorf("session list: %w", err), stdout).Error()
+	if message != "session list: exit status 2: missing proxy token=[REDACTED]" {
+		t.Fatalf("diagnostic = %q", message)
+	}
+	exitErr.Stderr = []byte(" \n")
+	if message := opencodeListError(err, stdout).Error(); message != "exit status 2: stdout fallback" {
+		t.Fatalf("stdout fallback diagnostic = %q", message)
 	}
 }
