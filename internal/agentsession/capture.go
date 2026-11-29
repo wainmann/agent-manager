@@ -624,16 +624,19 @@ var opencodeSessionListJSON = func(cwd string, env Env) ([]opencodeListEntry, er
 }
 
 const (
-	opencodeSecretKey   = `[a-z0-9_.-]*(?:token|secret|password|passwd|pwd|(?:api[ _-]?)?key|authorization|proxy[ _-]?auth|credential|bearer)[a-z0-9_.-]*`
-	opencodeSecretValue = `(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"'\\][^\s]*|\\(?:[^\s"'\\][^\s]*|\s|$)|["'][\s\S]*)`
+	opencodeSecretKey    = `[a-z0-9_.-]*(?:token|secret|password|passwd|pwd|(?:api[ _-]?)?key|authorization|proxy[ _-]?auth|credential|bearer|pass|auth|cookie|session)[a-z0-9_.-]*`
+	opencodeQuotedValue  = `(?:"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|'(?:\\[\s\S]|[^'\\])*(?:'|\\?$))`
+	opencodeLiteralValue = `(?:` + opencodeQuotedValue + `|[^\s"'\\][^\s]*|\\(?:[^\s"'\\][^\s]*|\s|$))`
+	opencodeSecretValue  = `(?:` + opencodeQuotedValue + `|[^\s"'\\]|\\(?:[^"'\\]|$))(?:` + opencodeQuotedValue + `|[^\s"'\\]|\\(?:[\s\S]|$))*`
 )
 
 var (
 	opencodeEscapes       = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\/`, `/`, `\'`, `'`)
 	opencodeURLUserinfo   = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/?#"'\\]*@`)
 	opencodeAuthValue     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+` + opencodeSecretValue)
-	opencodeAuthHeader    = regexp.MustCompile(`(?i)(["']?(?:proxy[-_])?authorization["']?[ \t]*[:=][ \t]*)[^\r\n]+`)
-	opencodeSecretPair    = regexp.MustCompile(`(?i)(["']?` + opencodeSecretKey + `["']?\s*[:=]\s*)` + opencodeSecretValue)
+	opencodeAuthHeader    = regexp.MustCompile(`(?i)(["']?(?:proxy[-_])?authorization["']?[ \t]*[:=][ \t]*|["']?(?:set[-_])?cookie["']?[ \t]*:[ \t]*)[^\r\n]+`)
+	opencodeQuotedSecret  = regexp.MustCompile(`(?i)(["']` + opencodeSecretKey + `["']\s*[:=]\s*)` + opencodeLiteralValue)
+	opencodeSecretPair    = regexp.MustCompile(`(?i)(` + opencodeSecretKey + `\s*[:=]\s*)` + opencodeSecretValue)
 	opencodeSecretFlag    = regexp.MustCompile(`(?i)(--?` + opencodeSecretKey + `[ \t]+)` + opencodeSecretValue)
 	opencodeBareToken     = regexp.MustCompile(`(?i)\b(?:sk-|gh[a-z]_|github_pat_|xox[a-z]-|AKIA)[^\s"'\\]+`)
 	opencodeOmittedStderr = regexp.MustCompile(`\n\.\.\. omitting [0-9]+ bytes \.\.\.\n`)
@@ -654,10 +657,11 @@ func opencodeListError(err error, stdout []byte) error {
 		// Redact before unescaping so quotes inside a secret cannot end its value.
 		for {
 			text = opencodeURLUserinfo.ReplaceAllString(text, "${1}[REDACTED]@")
-			text = opencodeAuthValue.ReplaceAllString(text, "${1} [REDACTED]")
 			text = opencodeAuthHeader.ReplaceAllString(text, "${1}[REDACTED]")
+			text = opencodeQuotedSecret.ReplaceAllString(text, "${1}[REDACTED]")
 			text = opencodeSecretPair.ReplaceAllString(text, "${1}[REDACTED]")
 			text = opencodeSecretFlag.ReplaceAllString(text, "${1}[REDACTED]")
+			text = opencodeAuthValue.ReplaceAllString(text, "${1} [REDACTED]")
 			text = opencodeBareToken.ReplaceAllString(text, "[REDACTED]")
 			unescaped := opencodeEscapes.Replace(text)
 			if unescaped == text {
