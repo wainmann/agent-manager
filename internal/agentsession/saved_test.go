@@ -205,12 +205,14 @@ func TestOpencodeListErrorRedactsTail(t *testing.T) {
 		{"URL userinfo", "proxy https://alice:proxy-pass@host/ missing proxy", []string{"alice", "proxy-pass"}},
 		{"URL apostrophe", "proxy https://alice:pa'ss@host/ missing proxy", []string{"alice", "pa'ss"}},
 		{"URL field boundary", `{"url":"https://host","password":"prefix@tail-secret","error":"missing proxy"}`, []string{"prefix", "tail-secret"}},
+		{"serialized URL field boundary", jsonString(`{"url":"https://host","password":"prefix@tail-secret","error":"missing proxy"}`), []string{"prefix", "tail-secret"}},
 		{"bearer", "Authorization: Bearer bearer-value\nmissing proxy", []string{"bearer-value"}},
 		{"proxy authorization", "Proxy-Authorization: Basic encoded-credentials\nmissing proxy", []string{"encoded-credentials"}},
 		{"other authorization scheme", "Authorization: Token credential-value\nmissing proxy", []string{"credential-value"}},
 		{"quoted bearer", `Bearer "quoted-auth" missing proxy`, []string{"quoted-auth"}},
 		{"serialized bearer", `Bearer \"serialized-auth\" missing proxy`, []string{"serialized-auth"}},
 		{"serialized", `{"error":"config: {\"apiKey\":\"nested-secret\"} missing proxy"}`, []string{"nested-secret"}},
+		{"serialized token-like key", jsonString(`{"GHP_TOKEN":"private-value","error":"missing proxy"}`), []string{"private-value"}},
 		{"serialized URL", `{"error":"proxy https:\/\/alice:proxy-pass@host/ missing proxy"}`, []string{"alice", "proxy-pass"}},
 		{"serialized quoted value", jsonString(`config: {"apiKey":"prefix\" suffix"} missing proxy`), []string{"prefix", "suffix"}},
 		{"nested serialization", jsonString(jsonString(`config: {"apiKey":"prefix\" suffix"} missing proxy`)), []string{"prefix", "suffix"}},
@@ -270,6 +272,18 @@ func TestOpencodeListErrorOtherFailures(t *testing.T) {
 		message := opencodeListError(tc.err, nil).Error()
 		if !strings.Contains(message, tc.want) || strings.Contains(message, "exit status") || strings.Contains(message, "error-secret") {
 			t.Errorf("diagnostic = %q, want %q without an invented exit status or secret", message, tc.want)
+		}
+	}
+}
+
+func TestOpencodeListErrorOverlappingSecrets(t *testing.T) {
+	for _, output := range []string{
+		`password="Bearer " Bearer standalone-secret missing proxy`,
+		`password=bearer standalone-secret missing proxy`,
+	} {
+		message := opencodeListError(errors.New("list failed"), []byte(output)).Error()
+		if strings.Contains(message, "standalone-secret") || !strings.HasPrefix(message, "list failed: ") {
+			t.Fatalf("overlapping diagnostic = %q", message)
 		}
 	}
 }

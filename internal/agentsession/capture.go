@@ -632,7 +632,7 @@ const (
 
 var (
 	opencodeEscapes       = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\/`, `/`, `\'`, `'`)
-	opencodeURLUserinfo   = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/?#]*@`)
+	opencodeURLUserinfo   = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/?#"\\]*@`)
 	opencodeAuthValue     = regexp.MustCompile(`(?i)\b((?:bearer|basic)\s+)` + opencodeSecretValue)
 	opencodeAuthHeader    = regexp.MustCompile(`(?i)(["']?(?:proxy[-_])?authorization["']?[ \t]*[:=][ \t]*|["']?(?:set[-_])?cookie["']?[ \t]*:[ \t]*)[^\r\n]+`)
 	opencodeQuotedSecret  = regexp.MustCompile(`(?i)(["']` + opencodeSecretKey + `["']\s*[:=]\s*)` + opencodeLiteralValue)
@@ -658,11 +658,8 @@ func opencodeListError(err error, stdout []byte) error {
 		for {
 			// Overlapping matches must not erase a key before its value is redacted.
 			masked := make([]bool, len(text))
-			for _, pattern := range []*regexp.Regexp{opencodeQuotedSecret, opencodeSecretPair, opencodeSecretFlag, opencodeURLUserinfo, opencodeAuthHeader, opencodeAuthValue, opencodeBareToken} {
+			for _, pattern := range []*regexp.Regexp{opencodeQuotedSecret, opencodeSecretPair, opencodeSecretFlag, opencodeURLUserinfo, opencodeAuthHeader, opencodeAuthValue} {
 				for _, match := range pattern.FindAllStringSubmatchIndex(text, -1) {
-					if masked[match[0]] {
-						continue
-					}
 					start, end := match[0], match[1]
 					if len(match) > 2 {
 						start = match[3]
@@ -690,6 +687,8 @@ func opencodeListError(err error, stdout []byte) error {
 			}
 			text = unescaped
 		}
+		// Token-like field names must survive decoding until their values are masked.
+		text = opencodeBareToken.ReplaceAllString(text, "[REDACTED]")
 		text = strings.Map(func(char rune) rune {
 			if unicode.IsControl(char) {
 				return ' '
