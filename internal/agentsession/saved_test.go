@@ -203,6 +203,7 @@ func TestOpencodeListErrorRedactsTail(t *testing.T) {
 		secrets      []string
 	}{
 		{"URL userinfo", "proxy https://alice:proxy-pass@host/ missing proxy", []string{"alice", "proxy-pass"}},
+		{"URL field boundary", `{"url":"https://host","password":"prefix@tail-secret","error":"missing proxy"}`, []string{"prefix", "tail-secret"}},
 		{"bearer", "Authorization: Bearer bearer-value\nmissing proxy", []string{"bearer-value"}},
 		{"proxy authorization", "Proxy-Authorization: Basic encoded-credentials\nmissing proxy", []string{"encoded-credentials"}},
 		{"other authorization scheme", "Authorization: Token credential-value\nmissing proxy", []string{"credential-value"}},
@@ -214,6 +215,8 @@ func TestOpencodeListErrorRedactsTail(t *testing.T) {
 		{"nested serialization", jsonString(jsonString(`config: {"apiKey":"prefix\" suffix"} missing proxy`)), []string{"prefix", "suffix"}},
 		{"environment", "ACCESS_TOKEN=access-value API_KEY=key-value PASSWORD=password-value PROXY_AUTH=proxy-value missing proxy", []string{"access-value", "key-value", "password-value", "proxy-value"}},
 		{"keys", "PRIVATE_KEY=private-value access_key: access-value KEY=bare-value missing proxy", []string{"private-value", "access-value", "bare-value"}},
+		{"flags", "--password flag-password --api-key flag-key --token flag-token --secret flag-secret missing proxy", []string{"flag-password", "flag-key", "flag-token", "flag-secret"}},
+		{"bare tokens", "sk-bare-secret ghp_bare-secret github_pat_bare-secret xoxb-bare-secret AKIAbaresecret missing proxy", []string{"sk-bare-secret", "ghp_bare-secret", "github_pat_bare-secret", "xoxb-bare-secret", "AKIAbaresecret"}},
 		{"pairs", "token: token-value api-key: api-value proxy-auth: auth-value client_secret=secret-value missing proxy", []string{"token-value", "api-value", "auth-value", "secret-value"}},
 		{"punctuation", "password=one,two&three;four missing proxy", []string{"one", "two", "three", "four"}},
 		{"quoted", `{"token": "quoted token", "password": "escaped\" password"} password='quoted password' missing proxy`, []string{"quoted token", "escaped", "quoted password"}},
@@ -259,6 +262,12 @@ func TestOpencodeListErrorOtherFailures(t *testing.T) {
 }
 
 func TestOpencodeListErrorExitStatus(t *testing.T) {
+	if os.Getenv("AM_TEST_OPENCODE_DIAGNOSTIC") == "truncated" {
+		start, end := "boundary-secret PASSWORD=", " missing proxy"
+		suffix := start + strings.Repeat("x", 32768-len(start)-len(end)) + end
+		fmt.Fprint(os.Stderr, strings.Repeat("noise\n", 7000)+"TOKEN="+suffix)
+		os.Exit(2)
+	}
 	if os.Getenv("AM_TEST_OPENCODE_DIAGNOSTIC") == "exit" {
 		fmt.Fprintln(os.Stdout, "stdout fallback")
 		fmt.Fprintln(os.Stderr, "missing proxy token=stderr-secret")
@@ -278,5 +287,14 @@ func TestOpencodeListErrorExitStatus(t *testing.T) {
 	exitErr.Stderr = []byte(" \n")
 	if message := opencodeListError(err, stdout).Error(); message != "exit status 2: stdout fallback" {
 		t.Fatalf("stdout fallback diagnostic = %q", message)
+	}
+	cmd = exec.Command(os.Args[0], "-test.run=^TestOpencodeListErrorExitStatus$")
+	cmd.Env = append(os.Environ(), "AM_TEST_OPENCODE_DIAGNOSTIC=truncated")
+	stdout, err = cmd.Output()
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("truncated helper error = %v, want exit code 2", err)
+	}
+	if message := opencodeListError(err, stdout).Error(); message != "exit status 2: [stderr omitted after truncation]" {
+		t.Fatalf("truncated stderr diagnostic = %q", message)
 	}
 }

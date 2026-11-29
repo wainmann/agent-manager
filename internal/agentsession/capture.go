@@ -623,12 +623,20 @@ var opencodeSessionListJSON = func(cwd string, env Env) ([]opencodeListEntry, er
 	return entries, nil
 }
 
+const (
+	opencodeSecretKey   = `[a-z0-9_.-]*(?:token|secret|password|passwd|pwd|(?:api[ _-]?)?key|authorization|proxy[ _-]?auth|credential|bearer)[a-z0-9_.-]*`
+	opencodeSecretValue = `(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s]+)`
+)
+
 var (
-	opencodeEscapes     = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\/`, `/`)
-	opencodeURLUserinfo = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/?#]*@`)
-	opencodeAuthValue   = regexp.MustCompile(`(?i)\b(bearer|basic)\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"'\\][^\s"']*)`)
-	opencodeAuthHeader  = regexp.MustCompile(`(?i)(["']?(?:proxy[-_])?authorization["']?[ \t]*[:=][ \t]*)[^\r\n]+`)
-	opencodeSecretPair  = regexp.MustCompile(`(?i)(["']?[a-z0-9_.-]*(?:token|secret|password|passwd|pwd|(?:api[ _-]?)?key|authorization|proxy[ _-]?auth|credential|bearer)[a-z0-9_.-]*["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s]+)`)
+	opencodeEscapes       = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\/`, `/`)
+	opencodeURLUserinfo   = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/?#"'\\]*@`)
+	opencodeAuthValue     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"'\\][^\s"']*)`)
+	opencodeAuthHeader    = regexp.MustCompile(`(?i)(["']?(?:proxy[-_])?authorization["']?[ \t]*[:=][ \t]*)[^\r\n]+`)
+	opencodeSecretPair    = regexp.MustCompile(`(?i)(["']?` + opencodeSecretKey + `["']?\s*[:=]\s*)` + opencodeSecretValue)
+	opencodeSecretFlag    = regexp.MustCompile(`(?i)(--?` + opencodeSecretKey + `[ \t]+)` + opencodeSecretValue)
+	opencodeBareToken     = regexp.MustCompile(`(?i)\b(?:sk-|gh[a-z]_|github_pat_|xox[a-z]-|AKIA)[^\s"'\\]+`)
+	opencodeOmittedStderr = regexp.MustCompile(`\n\.\.\. omitting [0-9]+ bytes \.\.\.\n`)
 )
 
 func opencodeListError(err error, stdout []byte) error {
@@ -636,6 +644,10 @@ func opencodeListError(err error, stdout []byte) error {
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && len(strings.TrimSpace(string(exitErr.Stderr))) != 0 {
 		output = exitErr.Stderr
+		// The omitted middle may hold the key needed to redact the retained suffix.
+		if opencodeOmittedStderr.Match(output) {
+			output = []byte("[stderr omitted after truncation]")
+		}
 	}
 	redact := func(text string) string {
 		text = ansi.Strip(text)
@@ -645,6 +657,8 @@ func opencodeListError(err error, stdout []byte) error {
 			text = opencodeAuthValue.ReplaceAllString(text, "${1} [REDACTED]")
 			text = opencodeAuthHeader.ReplaceAllString(text, "${1}[REDACTED]")
 			text = opencodeSecretPair.ReplaceAllString(text, "${1}[REDACTED]")
+			text = opencodeSecretFlag.ReplaceAllString(text, "${1}[REDACTED]")
+			text = opencodeBareToken.ReplaceAllString(text, "[REDACTED]")
 			unescaped := opencodeEscapes.Replace(text)
 			if unescaped == text {
 				break
