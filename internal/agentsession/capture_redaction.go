@@ -2,6 +2,7 @@ package agentsession
 
 import (
 	"encoding/json"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -75,6 +76,7 @@ func opencodeValueEnds(text string) (quoted, literal, secret []int) {
 
 func opencodeJSONDepth(text string) int {
 	depth := 0
+	text = strings.TrimSpace(text)
 	for len(text) >= 2 && text[0] == '"' && text[len(text)-1] == '"' {
 		var decoded string
 		if err := json.Unmarshal([]byte(text), &decoded); err != nil {

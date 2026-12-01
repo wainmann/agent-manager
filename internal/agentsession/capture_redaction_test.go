@@ -93,6 +93,30 @@ func TestOpencodeListErrorEscapedSingleQuotedPasswordQuotes(t *testing.T) {
 	}
 }
 
+func TestOpencodeListErrorEscapedSingleQuotedPasswordQuotesAroundWhitespace(t *testing.T) {
+	for _, output := range []string{
+		`PASSWORD='first\' second' missing proxy`,
+		`--password 'first\' second' missing proxy`,
+		`PASSWORD='first\' second\\' missing proxy`,
+	} {
+		for depth := 0; depth < 4; depth++ {
+			for _, wrap := range []struct{ prefix, suffix string }{
+				{"", "\n"},
+				{"", "\r\n"},
+				{" ", ""},
+				{"", " "},
+				{" \t", "\n"},
+			} {
+				message := opencodeListError(errors.New("list failed"), []byte(wrap.prefix+output+wrap.suffix)).Error()
+				if strings.Contains(message, "first") || strings.Contains(message, "second") || !strings.Contains(message, "missing proxy") {
+					t.Errorf("depth %d, %q: diagnostic = %q", depth, wrap.prefix+output+wrap.suffix, message)
+				}
+			}
+			output = jsonString(output)
+		}
+	}
+}
+
 func TestOpencodeListErrorMultilineFlagAfterHeader(t *testing.T) {
 	for _, header := range []string{"Authorization: Token ", "Proxy-Authorization: Token ", "Cookie: session=value; "} {
 		output := header + "--password \"first\nsecond\" missing proxy"
