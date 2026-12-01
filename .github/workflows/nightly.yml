@@ -57,6 +57,13 @@ jobs:
           # Confirm absence through a successful API read so lookup errors fail closed.
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
           jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' "$RUNNER_TEMP/releases.json" > /dev/null
+          if gh api --include "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > "$RUNNER_TEMP/tag-response" 2> "$RUNNER_TEMP/tag-error"; then
+            echo "::error::Tag $tag already exists. Refusing to reuse its commit."
+            exit 1
+          elif ! grep -q '^HTTP/[0-9.]* 404' "$RUNNER_TEMP/tag-response"; then
+            cat "$RUNNER_TEMP/tag-error" >&2
+            exit 1
+          fi
           {
             echo "sha=$sha"
             echo "tag=$tag"
@@ -106,14 +113,8 @@ jobs:
       SOURCE_SHA: ${{ needs.gate.outputs.sha }}
       NIGHTLY_TAG: ${{ needs.gate.outputs.tag }}
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: nightly-dist
-          path: dist
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-checksums: dist/checksums.txt
-      - name: Publish nightly
+      - name: Recheck main
+        id: recheck
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -122,6 +123,21 @@ jobs:
             echo '::notice::Main advanced during the build. Skipping publication.'
             exit 0
           fi
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - if: steps.recheck.outputs.ready == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightly-dist
+          path: dist
+      - if: steps.recheck.outputs.ready == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/checksums.txt
+      - name: Publish nightly
+        if: steps.recheck.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           cat > "$RUNNER_TEMP/nightly-notes.md" <<EOF
           Prerelease build of main at $SOURCE_SHA. Not a stable release.
 
@@ -137,7 +153,7 @@ jobs:
             dist/*.tar.gz dist/*.zip dist/checksums.txt
           gh release edit "$NIGHTLY_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
       - name: Delete orphan draft
-        if: failure()
+        if: failure() || cancelled()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
