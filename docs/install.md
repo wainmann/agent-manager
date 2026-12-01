@@ -221,6 +221,20 @@ Differences from macOS and Linux:
 
 agent-manager also still runs inside [WSL2](https://learn.microsoft.com/windows/wsl/install), on tmux: in a WSL shell, install with the install script, with Homebrew, or grab the Linux binary from Releases. The agent CLIs then belong in the distro too. WSL appends the Windows `PATH` to the distro's, so a CLI installed on the Windows side is visible in a WSL shell, and running it there starts a Windows process or fails without a Linux runtime. A spawn finding only that copy stops on the setup dialog, which names where the Windows copy is and the command that installs the CLI in the distro. The install script skips Linux clipboard and notification packages under WSL. Paste and toasts there go through the Windows host.
 
+## Experimental nightly archives
+
+Published `nightly-*` prereleases on the [releases page](https://github.com/wainmann/agent-manager/releases)
+are experimental, untested builds from main. Only the five newest published nightlies are retained.
+Download the archive for the operating system and architecture, plus `checksums.txt`.
+Compare the archive's SHA-256 with its entry in `checksums.txt` using `sha256sum`
+on Linux, `shasum -a 256` on macOS, or `Get-FileHash -Algorithm SHA256` in PowerShell.
+Verify provenance with `gh attestation verify <archive> --repo wainmann/agent-manager`.
+Extract into a separate directory and run that binary by its explicit path.
+Its version starts with `nightly-`. Automatic release updates and version-bounded
+feed messages are disabled for this version format. To return to stable, remove
+the separate binary and run the installed stable binary, or download a stable
+archive from the latest release. Package managers and install scripts track stable releases.
+
 ## Checking a download
 
 The release workflow attests every digest in `checksums.txt`. That covers the archives, `install.ps1` and `install.sh`. `gh` must be logged in, and it has to be a build that provides `gh attestation`. The current upstream release does. An anonymous call stops at `gh auth login`, and the attestation API is rate-limited like the rest of GitHub's API.

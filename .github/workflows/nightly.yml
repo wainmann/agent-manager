@@ -1,0 +1,116 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '37 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.gate.outputs.sha }}
+      ready: ${{ steps.gate.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/nightly/nightly.py gate
+
+  retention:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/nightly/nightly.py cleanup
+
+  publish:
+    needs: [gate, retention]
+    if: needs.gate.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      SOURCE_SHA: ${{ needs.gate.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.2
+          args: release --snapshot --clean
+      - name: Stage nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/nightly/assets.py
+          tag="nightly-${SOURCE_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "NIGHTLY_TAG=$tag" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/nightly-notes.md" <<EOF
+          Experimental, untested nightly build. Use at your own risk.
+
+          Source SHA: $SOURCE_SHA
+          Build: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+
+          Download the archive for your platform and checksums.txt into one directory.
+          Verify the archive with sha256sum --ignore-missing -c checksums.txt (Linux),
+          shasum -a 256 -c checksums.txt (macOS, check the selected archive), or
+          Get-FileHash -Algorithm SHA256 (PowerShell, compare with checksums.txt).
+          Verify provenance with gh attestation verify <archive> --repo $GITHUB_REPOSITORY.
+          EOF
+          gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$tag" -f target_commitish="$SOURCE_SHA" -f name="$tag" \
+            -F draft=true -F prerelease=true -f make_latest=false \
+            -f body="$(cat "$RUNNER_TEMP/nightly-notes.md")" > "$RUNNER_TEMP/nightly-release.json"
+          gh release upload "$tag" dist/*.tar.gz dist/*.zip dist/checksums.txt --repo "$GITHUB_REPOSITORY"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/checksums.txt
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release_id=$(jq -r .id "$RUNNER_TEMP/nightly-release.json")
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases/$release_id/assets?per_page=100" > "$RUNNER_TEMP/nightly-assets.json"
+          python3 tools/nightly/assets.py "$RUNNER_TEMP/nightly-assets.json"
+          mkdir "$RUNNER_TEMP/nightly-download"
+          gh release download "$NIGHTLY_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/nightly-download"
+          (cd "$RUNNER_TEMP/nightly-download" && sha256sum --ignore-missing -c checksums.txt)
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" \
+            -F draft=false -F prerelease=true -f make_latest=false
+      - name: Retain five published nightlies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/nightly/nightly.py cleanup
