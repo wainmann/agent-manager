@@ -38,7 +38,7 @@ curl -fsSL -o install.sh https://github.com/wainmann/agent-manager/releases/late
 With `gh` logged in, verify it:
 
 ```bash
-gh attestation verify install.sh --repo wainmann/agent-manager
+gh attestation verify install.sh --repo wainmann/agent-manager --signer-workflow wainmann/agent-manager/.github/workflows/release.yml
 ```
 
 Run it only when the download succeeded, and the verify too if you ran it. Read `install.sh` first:
@@ -141,7 +141,7 @@ Optionally verify provenance before extracting. This needs a logged-in GitHub CL
 ```powershell
 Get-Command gh -ErrorAction Stop | Out-Null
 if ($?) {
-    gh attestation verify $archive --repo wainmann/agent-manager
+    gh attestation verify $archive --repo wainmann/agent-manager --signer-workflow wainmann/agent-manager/.github/workflows/release.yml
     if ($LASTEXITCODE -ne 0) { throw 'Attestation verification failed' }
 }
 ```
@@ -184,7 +184,7 @@ irm https://github.com/wainmann/agent-manager/releases/latest/download/install.p
 if ($?) {
     Get-Command gh -ErrorAction Stop | Out-Null
     if ($?) {
-        gh attestation verify .\install.ps1 --repo wainmann/agent-manager
+        gh attestation verify .\install.ps1 --repo wainmann/agent-manager --signer-workflow wainmann/agent-manager/.github/workflows/release.yml
         if ($LASTEXITCODE -ne 0) { throw 'attestation verification failed' }
         if ($LASTEXITCODE -eq 0) {
             Get-Content .\install.ps1
@@ -224,11 +224,12 @@ agent-manager also still runs inside [WSL2](https://learn.microsoft.com/windows/
 ## Experimental nightly archives
 
 Published `nightly-*` prereleases on the [releases page](https://github.com/wainmann/agent-manager/releases)
-are experimental, untested builds from main. Only the five newest published nightlies are retained.
+use the release note `Prerelease build of main at <sha>. Not a stable release.`
+Only the five newest published nightlies from `github-actions[bot]` are retained.
 Download the archive for the operating system and architecture, plus `checksums.txt`.
 Compare the archive's SHA-256 with its entry in `checksums.txt` using `sha256sum`
 on Linux, `shasum -a 256` on macOS, or `Get-FileHash -Algorithm SHA256` in PowerShell.
-Verify provenance with `gh attestation verify <archive> --repo wainmann/agent-manager`.
+Verify provenance with `gh attestation verify <archive> --repo wainmann/agent-manager --signer-workflow wainmann/agent-manager/.github/workflows/nightly.yml --source-ref refs/heads/main`.
 Extract into a separate directory and run that binary by its explicit path.
 Its version starts with `nightly-`. Automatic release updates and version-bounded
 feed messages are disabled for this version format. To return to stable, remove
@@ -240,7 +241,7 @@ archive from the latest release. Package managers and install scripts track stab
 The release workflow attests every digest in `checksums.txt`. That covers the archives, `install.ps1` and `install.sh`. `gh` must be logged in, and it has to be a build that provides `gh attestation`. The current upstream release does. An anonymous call stops at `gh auth login`, and the attestation API is rate-limited like the rest of GitHub's API.
 
 ```bash
-gh attestation verify <archive> --repo wainmann/agent-manager
+gh attestation verify <archive> --repo wainmann/agent-manager --signer-workflow wainmann/agent-manager/.github/workflows/release.yml
 ```
 
 `<archive>` is the file you downloaded, such as `agent-manager_0.47.1_linux_amd64.tar.gz`. The same command checks `install.ps1` or `install.sh`. Releases before v0.47.1 verify with `--owner YoanWai --signer-repo YoanWai/agent-manager` in place of `--repo wainmann/agent-manager`.
