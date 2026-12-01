@@ -30,8 +30,16 @@ class NightlyTest(unittest.TestCase):
         self.assertFalse(nightly.eligible([], SHA))
         self.assertFalse(nightly.eligible([run(), run(id=2, status='queued')], SHA))
 
+    def test_main_advanced_skips(self):
+        with tempfile.NamedTemporaryFile() as output, patch.dict(
+                os.environ, GITHUB_OUTPUT=output.name, GITHUB_SHA='b' * 40):
+            with patch.object(nightly, 'api', return_value={'sha': SHA}), patch.object(
+                    nightly, 'pages', side_effect=[[run()], [run()], []]):
+                nightly.gate()
+            self.assertTrue(Path(output.name).read_text().endswith('ready=false\n'))
+
     def test_gate_pending_skips(self):
-        with tempfile.NamedTemporaryFile() as output, patch.dict(os.environ, GITHUB_OUTPUT=output.name):
+        with tempfile.NamedTemporaryFile() as output, patch.dict(os.environ, GITHUB_OUTPUT=output.name, GITHUB_SHA=SHA):
             with patch.object(nightly, 'api', return_value={'sha': SHA}), patch.object(
                     nightly, 'pages', side_effect=[[], [run(status='queued')], []]):
                 nightly.gate()
@@ -55,7 +63,7 @@ class NightlyTest(unittest.TestCase):
                 nightly.cleanup()
 
     def test_gate_skip_and_api_failure(self):
-        with tempfile.NamedTemporaryFile() as output, patch.dict(os.environ, GITHUB_OUTPUT=output.name):
+        with tempfile.NamedTemporaryFile() as output, patch.dict(os.environ, GITHUB_OUTPUT=output.name, GITHUB_SHA=SHA):
             for releases, ready in (([], True), ([release(1, body=f'Source SHA: {SHA}')], False),
                                     ([release(1, body=f'Source SHA: {SHA}', draft=True)], True)):
                 with patch.object(nightly, 'api', return_value={'sha': SHA}), patch.object(

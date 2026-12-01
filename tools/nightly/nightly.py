@@ -42,7 +42,9 @@ def gate():
     sha = api('commits/main')['sha']
     if not re.fullmatch('[0-9a-f]{40}', sha):
         raise ValueError('Invalid main SHA')
-    ready = True
+    ready = sha == os.environ['GITHUB_SHA']
+    if not ready:
+        print('::notice::Main advanced after this run started; defer to the next run to preserve provenance')
     for workflow in ('ci.yml', 'codeql.yml'):
         runs = pages(f'actions/workflows/{workflow}/runs?event=push&branch=main&head_sha={sha}', 'workflow_runs')
         if not eligible(runs, sha):
