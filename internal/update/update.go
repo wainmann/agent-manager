@@ -26,13 +26,14 @@ import (
 const (
 	cacheFile       = "release-catalog.json"
 	legacyCacheFile = "update-check.json"
-	// catalogParser names the shape this build parses a release into. Raise it when that shape changes.
-	catalogParser        = 2
+	// catalogParser pins catalog parsing, including which releases it retains.
+	catalogParser        = 3
 	checkInterval        = 10 * time.Minute
 	requestBudget        = 4 * time.Second
 	refreshBudget        = 2 * time.Minute
 	maxPayload           = 16 << 20
 	maxReleases          = 100
+	maxReleasePages      = 10
 	maxChangesPerRelease = 100
 	maxLineLength        = 160
 	maxHighlights        = 8
@@ -137,7 +138,7 @@ type Change struct {
 	Author string `json:"author,omitempty"`
 }
 
-// Release is one stable GitHub release with a compact, terminal-safe summary.
+// Release is one GitHub release with a compact, terminal-safe summary.
 // Changes holds every generated line up to a bound that TotalChanges may exceed.
 // Summary and highlight text keep their accent backticks. A highlight's Label is stored without them.
 type Release struct {
@@ -194,32 +195,34 @@ type githubRelease struct {
 	PublishedAt time.Time `json:"published_at"`
 	Draft       bool      `json:"draft"`
 	Prerelease  bool      `json:"prerelease"`
+	Author      struct {
+		Login string `json:"login"`
+	} `json:"author"`
 }
 
 // Check returns a cache-backed release catalog. Every build checks at most once
 // per ten minutes, using an ETag after the first response so unchanged checks
 // transfer no release body.
 func Check(ctx context.Context, configDir, current string) (Result, error) {
-	return check(ctx, configDir, current, false)
+	return check(ctx, configDir, current, false, "")
 }
 
 // Refresh bypasses the cache age and asks GitHub for the current catalog.
 func Refresh(ctx context.Context, configDir, current string) (Result, error) {
-	return check(ctx, configDir, current, true)
+	return check(ctx, configDir, current, true, "")
 }
 
 // Cached returns a catalog already on disk without making a network request.
 // It is used during startup so post-update summaries can paint immediately.
 func Cached(configDir, current string) Result {
-	currentParts, ok := parseVersion(current)
-	if !ok || !IsRelease(current) {
+	if !IsRelease(current) {
 		return Result{}
 	}
 	cached, _ := loadCatalog(configDir)
 	if len(cached.Releases) == 0 {
 		return Result{}
 	}
-	return resultFor(currentParts, cached.Releases)
+	return resultFor(current, cached.Releases)
 }
 
 // loadCatalog reports parsedHere false for a catalog it must neither trust as fresh nor revalidate by ETag.
@@ -257,9 +260,8 @@ func legacyCatalog(path string) cache {
 	return seeded
 }
 
-func check(ctx context.Context, configDir, current string, force bool) (Result, error) {
-	currentParts, ok := parseVersion(current)
-	if !ok || !IsRelease(current) {
+func check(ctx context.Context, configDir, current string, force bool, channel string) (Result, error) {
+	if !IsRelease(current) {
 		return Result{}, nil
 	}
 
@@ -271,8 +273,12 @@ func check(ctx context.Context, configDir, current string, force bool) (Result, 
 	// release that is now installed, so however recently that was, it cannot
 	// name what the update brought. Updating within the interval lands in
 	// exactly that state, which is when the notes are read.
-	if !force && parsedHere && haveCatalog && cacheFresh(cached.CheckedAt, time.Now()) && !Newer(current, newest) {
-		return resultFor(currentParts, cached.Releases), nil
+	coversCurrent := !Newer(current, newest)
+	if IsNightly(current) {
+		coversCurrent = catalogHas(cached.Releases, current)
+	}
+	if !force && parsedHere && haveCatalog && cacheFresh(cached.CheckedAt, time.Now()) && coversCurrent {
+		return resultForChannel(current, cached.Releases, channel), nil
 	}
 
 	etag := ""
@@ -288,14 +294,14 @@ func check(ctx context.Context, configDir, current string, force bool) (Result, 
 	releases, nextETag, notModified, err := fetchReleases(ctx, etag, budget)
 	if err != nil {
 		if haveCatalog {
-			return resultFor(currentParts, cached.Releases), err
+			return resultForChannel(current, cached.Releases, channel), err
 		}
 		return Result{}, err
 	}
 	if notModified {
 		cached.CheckedAt = time.Now()
 		_ = atomicfile.WriteJSON(cachePath, cached, 0o644)
-		return resultFor(currentParts, cached.Releases), nil
+		return resultForChannel(current, cached.Releases, channel), nil
 	}
 	_ = atomicfile.WriteJSON(cachePath, cache{
 		CheckedAt: time.Now(),
@@ -303,7 +309,7 @@ func check(ctx context.Context, configDir, current string, force bool) (Result, 
 		ETag:      nextETag,
 		Releases:  releases,
 	}, 0o644)
-	return resultFor(currentParts, releases), nil
+	return resultForChannel(current, releases, channel), nil
 }
 
 func cacheFresh(checkedAt, now time.Time) bool {
@@ -311,13 +317,28 @@ func cacheFresh(checkedAt, now time.Time) bool {
 	return age >= 0 && age < checkInterval
 }
 
-func resultFor(current [3]int, releases []Release) Result {
+func resultFor(current string, releases []Release) Result {
+	return resultForChannel(current, releases, "")
+}
+
+func resultForChannel(current string, releases []Release, channel string) Result {
+	if channel == "nightly" || channel == "" && IsNightly(current) {
+		return nightlyResult(current, releases)
+	}
+	stable := make([]Release, 0, len(releases))
+	for _, release := range releases {
+		if !IsNightly(release.Version) {
+			stable = append(stable, release)
+		}
+	}
+	releases = stable
+	currentParts, _ := parseVersion(current)
 	result := Result{Releases: releases}
 	if len(releases) == 0 {
 		return result
 	}
 	latestParts, ok := parseVersion(releases[0].Version)
-	if ok && greater(latestParts, current) {
+	if ok && (greater(latestParts, currentParts) || IsNightly(current)) {
 		result.Latest = releases[0].Version
 		result.URL = releases[0].URL
 	}
@@ -335,64 +356,116 @@ func fetchReleases(ctx context.Context, etag string, budget time.Duration) ([]Re
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releasesURL, nil)
+	firstURL, err := url.Parse(releasesURL)
 	if err != nil {
 		return nil, "", false, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	if etag != "" {
-		req.Header.Set("If-None-Match", etag)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, "", false, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotModified && etag != "" {
-		return nil, etag, true, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, "", false, fmt.Errorf("update: github returned %s", resp.Status)
-	}
-
-	var raw []githubRelease
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxPayload)).Decode(&raw); err != nil {
-		return nil, "", false, err
-	}
-
-	releases := make([]Release, 0, min(len(raw), maxReleases))
-	seen := make(map[string]bool, len(raw))
-	for _, item := range raw {
-		if len(releases) == maxReleases {
+	nextURL := releasesURL
+	var releases []Release
+	seen := make(map[string]bool)
+	stableCount, nightlyCount := 0, 0
+	firstETag := ""
+	for page := 0; page < maxReleasePages && nextURL != ""; page++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, nextURL, nil)
+		if err != nil {
+			return nil, "", false, err
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		if page == 0 && etag != "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		resp, err := sameHostClient(req).Do(req)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if page == 0 && resp.StatusCode == http.StatusNotModified && etag != "" {
+			resp.Body.Close()
+			return nil, etag, true, nil
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return nil, "", false, fmt.Errorf("update: github returned %s", resp.Status)
+		}
+		var raw []githubRelease
+		err = json.NewDecoder(io.LimitReader(resp.Body, maxPayload)).Decode(&raw)
+		resp.Body.Close()
+		if err != nil {
+			return nil, "", false, err
+		}
+		if page == 0 {
+			firstETag = resp.Header.Get("ETag")
+		}
+		for _, item := range raw {
+			if item.Draft || seen[item.TagName] || !safeReleaseURL(item.HTMLURL) {
+				continue
+			}
+			if IsNightly(item.TagName) {
+				if !item.Prerelease || item.Author.Login != "github-actions[bot]" || nightlyCount == maxReleases {
+					continue
+				}
+				releases = append(releases, Release{Version: item.TagName, URL: item.HTMLURL, PublishedAt: item.PublishedAt})
+				nightlyCount++
+			} else {
+				if _, ok := parseVersion(item.TagName); !ok || item.Prerelease || stableCount == maxReleases {
+					continue
+				}
+				changes, total := extractChanges(item.Body)
+				headline, summary := extractLead(item.Body, item.TagName)
+				releases = append(releases, Release{
+					Version: item.TagName, URL: item.HTMLURL, PublishedAt: item.PublishedAt,
+					Headline: headline, Summary: summary, Highlights: extractHighlights(item.Body, item.TagName),
+					Thanks: extractThanks(item.Body), Changes: changes, TotalChanges: total,
+				})
+				stableCount++
+			}
+			seen[item.TagName] = true
+		}
+		if stableCount == maxReleases && nightlyCount >= 5 {
 			break
 		}
-		if item.Draft || item.Prerelease || seen[item.TagName] {
-			continue
+		nextURL, err = nextReleasePage(resp.Header.Values("Link"), firstURL)
+		if err != nil {
+			return nil, "", false, err
 		}
-		if _, ok := parseVersion(item.TagName); !ok || !safeReleaseURL(item.HTMLURL) {
-			continue
-		}
-		changes, total := extractChanges(item.Body)
-		headline, summary := extractLead(item.Body, item.TagName)
-		releases = append(releases, Release{
-			Version:      item.TagName,
-			URL:          item.HTMLURL,
-			PublishedAt:  item.PublishedAt,
-			Headline:     headline,
-			Summary:      summary,
-			Highlights:   extractHighlights(item.Body, item.TagName),
-			Thanks:       extractThanks(item.Body),
-			Changes:      changes,
-			TotalChanges: total,
-		})
-		seen[item.TagName] = true
 	}
-	sort.Slice(releases, func(i, j int) bool {
-		a, _ := parseVersion(releases[i].Version)
-		b, _ := parseVersion(releases[j].Version)
-		return greater(a, b)
+	sort.SliceStable(releases, func(i, j int) bool {
+		left, right := releases[i], releases[j]
+		if IsNightly(left.Version) != IsNightly(right.Version) {
+			return !IsNightly(left.Version)
+		}
+		if IsNightly(left.Version) {
+			return left.PublishedAt.After(right.PublishedAt)
+		}
+		return Newer(left.Version, right.Version)
 	})
-	return releases, resp.Header.Get("ETag"), false, nil
+	return releases, firstETag, false, nil
+}
+
+func nextReleasePage(headers []string, first *url.URL) (string, error) {
+	for _, header := range headers {
+		for _, link := range strings.Split(header, ",") {
+			parts := strings.Split(link, ";")
+			for _, parameter := range parts[1:] {
+				if strings.TrimSpace(parameter) != `rel="next"` {
+					continue
+				}
+				target := strings.TrimSpace(parts[0])
+				if !strings.HasPrefix(target, "<") || !strings.HasSuffix(target, ">") {
+					return "", fmt.Errorf("update: invalid next releases URL")
+				}
+				next, err := url.Parse(target[1 : len(target)-1])
+				if err != nil {
+					return "", err
+				}
+				next = first.ResolveReference(next)
+				if next.Host != first.Host || next.Scheme != first.Scheme || next.User != nil {
+					return "", fmt.Errorf("update: refusing next releases URL outside the API host")
+				}
+				return next.String(), nil
+			}
+		}
+	}
+	return "", nil
 }
 
 func safeReleaseURL(raw string) bool {
@@ -708,12 +781,10 @@ func parseVersion(v string) ([3]int, bool) {
 	return parts, true
 }
 
-// IsRelease reports whether v names a published release, such as "0.47.1".
-// A dev build and a git describe stamp such as "v0.47.1-10-g1656b508-dirty"
-// do not, so they never take an update or a what's-new greeting.
+// IsRelease reports whether v names a stable release or a nightly build.
 func IsRelease(v string) bool {
 	_, ok := parseVersion(v)
-	return ok && !strings.ContainsAny(v, "-+")
+	return IsNightly(v) || ok && !strings.ContainsAny(v, "-+")
 }
 
 // VersionWithin reports whether version falls inside the inclusive

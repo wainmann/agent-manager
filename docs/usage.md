@@ -546,6 +546,13 @@ A running manager shows the change the next time Settings (`s`) is opened and us
 
 `agent-manager update` brings the installed binary to the newest release from a shell, without opening the manager. An install owned by a package manager (Homebrew, mise, Arch) hands the terminal to that manager's upgrade command; a direct install downloads the newest release, verifies its checksum, and swaps the binary in place. `--json` prints the outcome as a record instead of a sentence.
 
+A stable build follows stable releases. A nightly build follows newer nightlies.
+For a direct install, `agent-manager update --channel nightly` opts in to the
+newest published nightly, and `agent-manager update --channel stable` returns to
+the newest stable release. The running version selects the channel for later
+updates. Package-manager installs use a separate direct binary for nightlies, as
+described in [Installation](install.md#experimental-nightly-archives).
+
 ## Reporting a bug or an idea
 
 Settings (`s`) has a row that opens the bug report form and one that opens the feature request form in your browser. Over SSH they print the link on the plain terminal instead, the same way a clicked link does. From a shell, `agent-manager issue "<title>" --body "<text>"` drafts a bug report and `agent-manager feature "<title>" --body "<text>"` a feature request; both print a preview with the context the forms ask for (version, OS, tmux version, and the CLI of the session the command runs in) and post nothing. Rerun with `--confirm <preview-id>`, passing the id the preview printed, to file it: through `gh` as your own account when it is installed and logged in, otherwise the command prints the prefilled issue form URL to open. The id is refused once anything it covers has changed, so what gets filed is what you read. `--json` prints the preview or the filed result as a record. Agents reach the same flow through the `report_issue` MCP tool.

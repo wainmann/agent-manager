@@ -13,6 +13,7 @@ import (
 // Update is what the root knows of releases: this build, a newer release,
 // the ranges either side of it, and the refresh and self-update in flight.
 type Update struct {
+	Nightly    bool
 	Version    string
 	Latest     string
 	URL        string
@@ -69,11 +70,16 @@ func (p Panel) Active(src Sources) []Notice {
 			title = releaseCountLabel(releaseRange) + " releases available · " + bareVersion(src.Update.Latest)
 		}
 		var body []string
-		if len(releaseRange.Releases) == 0 {
+		if src.Update.Nightly {
+			title = "Nightly " + strings.TrimPrefix(src.Update.Latest, "nightly-") + " available"
+			releaseRange = ReleaseRange{}
+			body = []string{"agent-manager update --channel stable returns to stable."}
+		} else if len(releaseRange.Releases) == 0 {
 			body = []string{"The generated change summary is not available yet; r refreshes it now."}
 		}
 		notices = append(notices, Notice{
 			ID:            "update-" + src.Update.Latest,
+			Nightly:       src.Update.Nightly,
 			Kind:          KindRelease,
 			Subtitle:      newestHeadline(releaseRange.Releases),
 			Title:         title,
@@ -87,7 +93,7 @@ func (p Panel) Active(src Sources) []Notice {
 			URL:           src.Update.URL,
 		})
 	}
-	if src.WhatsNewVersion == src.Update.Version {
+	if !src.Update.Nightly && src.WhatsNewVersion == src.Update.Version {
 		releaseRange := src.Update.Installed
 		title := "Updated to " + src.Update.Version
 		if len(releaseRange.Releases) > 1 {

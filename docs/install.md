@@ -230,11 +230,19 @@ Download the archive for the operating system and architecture, plus `checksums.
 Compare the archive's SHA-256 with its entry in `checksums.txt` using `sha256sum`
 on Linux, `shasum -a 256` on macOS, or `Get-FileHash -Algorithm SHA256` in PowerShell.
 Verify provenance with `gh attestation verify <archive> --repo wainmann/agent-manager --signer-workflow wainmann/agent-manager/.github/workflows/nightly.yml --source-ref refs/heads/main`.
-Extract into a separate directory and run that binary by its explicit path.
-Its version starts with `nightly-`. Automatic release updates and version-bounded
-feed messages are disabled for this version format. To return to stable, remove
-the separate binary and run the installed stable binary, or download a stable
-archive from the latest release. Package managers and install scripts track stable releases.
+For a direct install, opt in with `agent-manager update --channel nightly`.
+The installed binary's version selects the update channel. A `nightly-<8 hex>`
+build checks for newer published nightlies, and both `agent-manager update` and
+the TUI update action install them in place. Release highlights and
+version-bounded feed messages stay stable-only. Return to the newest stable
+release with `agent-manager update --channel stable`.
+
+For a package-manager install (Homebrew, Scoop, AUR, mise or Nix), extract a
+nightly archive into a separate directory and run that binary by its explicit
+path. `--channel nightly` refuses to replace a package manager's binary.
+Package managers and install scripts track stable releases. Remove the separate
+binary to return to the installed stable binary, or use
+`agent-manager update --channel stable` on the separate binary.
 
 ## Checking a download
 

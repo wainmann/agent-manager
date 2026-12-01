@@ -731,3 +731,37 @@ func TestThanksNotesAPartialRange(t *testing.T) {
 		t.Fatalf("an empty Thanks hides that the range is partial:\n%s", strings.Join(rows, "\n"))
 	}
 }
+
+func TestNightlyPaneKeepsUpdateActionAndReturnCommand(t *testing.T) {
+	n := Notice{
+		ID: "update-nightly-abcdef01", Nightly: true, ReleaseNotes: true,
+		Version: "nightly-abcdef01", From: "nightly-12345678",
+		URL:  RepoURL + "/releases/tag/nightly-abcdef01",
+		Body: []string{"agent-manager update --channel stable returns to stable."},
+	}
+	text := strings.Join(paneText(n, TabOverview, "", paneTestWidth), "\n")
+	for _, want := range []string{"Nightly abcdef01", "Update to nightly-abcdef01 and restart", "agent-manager update --channel stable"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("nightly pane lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "WHAT YOU GET") || strings.Contains(text, "Overview") || strings.Contains(text, "vnightly") {
+		t.Fatalf("nightly pane includes stable release presentation:\n%s", text)
+	}
+	_, hits := releaseHead(n, TabOverview, "", paneTestWidth, testTheme(), presentation.DefaultGlyphMode)
+	found := false
+	for _, hit := range hits {
+		found = found || hit.action == StartUpdate
+	}
+	if !found {
+		t.Fatal("nightly update action has no mouse target")
+	}
+	panel := NewPanel(nil, nil)
+	if out := panel.Key(key("u"), []Notice{n}, Frame{}); out.Action != StartUpdate {
+		t.Fatalf("nightly update key = %+v", out)
+	}
+	panel.Key(key("tab"), []Notice{n}, Frame{})
+	if panel.tab != TabOverview || strings.Contains(footText(panel.footActions([]Notice{n}, Frame{}), presentation.DefaultGlyphMode), "section") {
+		t.Fatal("nightly notice exposes release section navigation")
+	}
+}

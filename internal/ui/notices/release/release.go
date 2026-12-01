@@ -168,6 +168,7 @@ func (s *State) Sources() notices.Sources {
 	}
 	return notices.Sources{
 		Update: notices.Update{
+			Nightly:    update.IsNightly(s.Version),
 			Version:    s.Version,
 			Latest:     s.Latest,
 			URL:        s.URL,

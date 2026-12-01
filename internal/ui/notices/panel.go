@@ -75,7 +75,7 @@ func (p *Panel) show(i int) {
 }
 
 func (p Panel) onRelease(notices []Notice) bool {
-	return p.cursor < len(notices) && notices[p.cursor].ReleaseNotes
+	return p.cursor < len(notices) && notices[p.cursor].ReleaseNotes && !notices[p.cursor].Nightly
 }
 
 // Selected is the id of the notice under the cursor, empty when none is.

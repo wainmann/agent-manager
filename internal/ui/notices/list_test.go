@@ -230,3 +230,24 @@ func TestActiveShowsANewCarryOverNoticeAfterTheOldOneWasDismissed(t *testing.T) 
 		t.Fatalf("a different notify_command raised %q after %q was dismissed", again, first)
 	}
 }
+
+func TestActiveNightlyOffersUpdateWithoutReleaseSummaries(t *testing.T) {
+	src := Sources{
+		Store: true,
+		Update: Update{
+			Nightly:   true,
+			Version:   "nightly-12345678",
+			Latest:    "nightly-abcdef01",
+			URL:       RepoURL + "/releases/tag/nightly-abcdef01",
+			Available: ReleaseRange{Releases: []Release{{Headline: "Stable highlights", Highlights: []Highlight{{Text: "Stable detail"}}}}},
+		},
+		WhatsNewVersion: "nightly-12345678",
+	}
+	active := NewPanel(nil, nil).Active(src)
+	if len(active) != 1 || active[0].Title != "Nightly abcdef01 available" || !active[0].IsUpdate() {
+		t.Fatalf("nightly notices = %+v", active)
+	}
+	if len(active[0].Releases) != 0 || active[0].Headline != "" || !strings.Contains(strings.Join(active[0].Body, "\n"), "agent-manager update --channel stable") {
+		t.Fatalf("nightly notice = %+v", active[0])
+	}
+}

@@ -28,6 +28,7 @@ const (
 )
 
 type Notice struct {
+	Nightly      bool
 	ID           string
 	Kind         Kind
 	Subtitle     string

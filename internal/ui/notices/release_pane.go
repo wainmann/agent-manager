@@ -64,6 +64,9 @@ func releaseHead(n Notice, tab Tab, filter string, width int, t Theme, mode pres
 		}
 		rows = append(rows, bar, "")
 	}
+	if n.Nightly {
+		return rows, hits
+	}
 	strip, under, tabHits := tabStrip(n, tab, filter, width, t, mode)
 	for i := range tabHits {
 		tabHits[i].line = len(rows)
@@ -82,6 +85,9 @@ func releaseHead(n Notice, tab Tab, filter string, width int, t Theme, mode pres
 }
 
 func releaseTab(n Notice, tab Tab, filter string, width int, t Theme, mode presentation.GlyphMode) []string {
+	if n.Nightly {
+		return overviewTab(n, width, t, mode)
+	}
 	switch tab {
 	case TabChanges:
 		return changesTab(n, filter, width, t, mode)
@@ -95,7 +101,11 @@ func releaseTab(n Notice, tab Tab, filter string, width int, t Theme, mode prese
 // is on, and the notes link at the right; an available release moves the
 // link into its update bar.
 func versionLine(n Notice, width int, t Theme, mode presentation.GlyphMode) string {
-	line := chip("v"+bareVersion(n.Version), t.Accent, t) + "  " + t.Muted.Render(origin(n))
+	version := "v" + bareVersion(n.Version)
+	if n.Nightly {
+		version = "Nightly " + strings.TrimPrefix(n.Version, "nightly-")
+	}
+	line := chip(version, t.Accent, t) + "  " + t.Muted.Render(origin(n))
 	if n.URL == "" || n.IsUpdate() {
 		return line
 	}

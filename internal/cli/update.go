@@ -10,7 +10,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/update"
 )
 
-const usageUpdate = "update [--json]"
+const usageUpdate = "update [--channel nightly|stable] [--json]"
 
 // The seams let tests steer the update path without hitting GitHub or
 // swapping the running binary.
@@ -50,8 +50,13 @@ func runUpdate(version string) func(out io.Writer, args []string, configDir stri
 	return func(out io.Writer, args []string, configDir string) error {
 		set := newFlagSet(usageUpdate)
 		asJSON := jsonFlag(set)
+		channel := set.String("channel", "", "install from nightly or stable")
 		if _, err := parseCommand(out, set, args, 0, 0); err != nil {
 			return err
+		}
+
+		if *channel != "" && *channel != "nightly" && *channel != "stable" {
+			return errors.New("update: channel must be nightly or stable")
 		}
 
 		execPath, err := updateExecutable()
@@ -60,6 +65,9 @@ func runUpdate(version string) func(out io.Writer, args []string, configDir stri
 		}
 
 		manager := updateDetect(execPath)
+		if (*channel == "nightly" || *channel == "" && update.IsNightly(version)) && manager.Name != "" {
+			return errors.New("update: nightlies install as a separate direct binary. See https://github.com/wainmann/agent-manager/blob/main/docs/install.md#experimental-nightly-archives")
+		}
 		if manager.Advice != "" {
 			return errors.New(manager.Advice)
 		}
@@ -94,7 +102,12 @@ func runUpdate(version string) func(out io.Writer, args []string, configDir stri
 			// compare against or download.
 			return errors.New("update: this build is not a release; reinstall to upgrade")
 		}
-		result, err := updateRefresh(context.Background(), configDir, version)
+		var result update.Result
+		if *channel == "" {
+			result, err = updateRefresh(context.Background(), configDir, version)
+		} else {
+			result, err = update.RefreshChannel(context.Background(), configDir, version, *channel)
+		}
 		if err != nil {
 			return fmt.Errorf("update: could not reach GitHub: %w", err)
 		}

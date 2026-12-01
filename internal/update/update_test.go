@@ -953,6 +953,7 @@ func TestParserNumberPinsTheReleaseShape(t *testing.T) {
 		1: {"version", "url", "headline", "summary", "highlights", "thanks", "changes.kind", "changes.text", "changes.author", "total_changes"},
 		2: {"version", "url", "published_at", "headline", "summary", "highlights.label", "highlights.text", "thanks.handle", "thanks.group", "thanks.text", "thanks.refs", "changes.kind", "changes.scope", "changes.text", "changes.author", "total_changes"},
 	}
+	shapes[3] = shapes[2]
 	want, ok := shapes[catalogParser]
 	if !ok {
 		t.Fatalf("catalogParser %d has no pinned shape: list Release's fields under it here", catalogParser)

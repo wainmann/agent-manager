@@ -145,3 +145,36 @@ func TestDelegatedResultWithoutANoticeChecksAvailability(t *testing.T) {
 		})
 	}
 }
+
+func TestNightlySourcesSelectNightlyPresentation(t *testing.T) {
+	s := State{Version: "nightly-12345678", Latest: "nightly-abcdef01"}
+	if !s.Sources().Update.Nightly {
+		t.Fatal("nightly build did not select nightly notice presentation")
+	}
+}
+
+func TestNightlyApplyUsesTheInPlaceUpdate(t *testing.T) {
+	origDetect, origRefresh, origApply := DetectManager, RefreshForApply, ApplyUpdate
+	t.Cleanup(func() { DetectManager, RefreshForApply, ApplyUpdate = origDetect, origRefresh, origApply })
+	t.Setenv("AGENT_MANAGER_CONFIG_DIR", t.TempDir())
+	DetectManager = func(string) update.Manager { return update.Manager{} }
+	RefreshForApply = func(_ context.Context, _, version string) (update.Result, error) {
+		if version != "nightly-12345678" {
+			t.Fatalf("refresh current version = %q", version)
+		}
+		return update.Result{Latest: "nightly-abcdef01"}, nil
+	}
+	applied := false
+	ApplyUpdate = func(_ context.Context, version, path string) error {
+		if version != "nightly-abcdef01" || path == "" {
+			t.Fatalf("apply version/path = %q/%q", version, path)
+		}
+		applied = true
+		return nil
+	}
+	s := State{Version: "nightly-12345678", Latest: "nightly-abcdef01"}
+	msg := s.Apply()().(AppliedMsg)
+	if !applied || msg.Err != nil || msg.Path == "" {
+		t.Fatalf("nightly apply = %+v, applied %v", msg, applied)
+	}
+}
