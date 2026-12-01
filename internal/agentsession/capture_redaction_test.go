@@ -2,6 +2,7 @@ package agentsession
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -57,5 +58,51 @@ func TestOpencodeListErrorNestedCredentials(t *testing.T) {
 				t.Errorf("%q retained %q", output, secret)
 			}
 		}
+	}
+}
+
+func TestOpencodeListErrorEscapedPasswordQuotes(t *testing.T) {
+	for _, output := range []string{
+		`PASSWORD="first\" second" missing proxy`,
+		`--password "first\" second" missing proxy`,
+		`PASSWORD="first\" second\\" missing proxy`,
+	} {
+		for depth := 0; depth < 4; depth++ {
+			message := opencodeListError(errors.New("list failed"), []byte(output)).Error()
+			if strings.Contains(message, "first") || strings.Contains(message, "second") || !strings.Contains(message, "missing proxy") {
+				t.Errorf("depth %d, %q: diagnostic = %q", depth, output, message)
+			}
+			output = jsonString(output)
+		}
+	}
+}
+
+func TestOpencodeListErrorMultilineFlagAfterHeader(t *testing.T) {
+	for _, header := range []string{"Authorization: Token ", "Proxy-Authorization: Token ", "Cookie: session=value; "} {
+		output := header + "--password \"first\nsecond\" missing proxy"
+		message := opencodeListError(errors.New("list failed"), []byte(output)).Error()
+		if strings.Contains(message, "first") || strings.Contains(message, "second") || !strings.Contains(message, "missing proxy") {
+			t.Errorf("%q: diagnostic = %q", output, message)
+		}
+	}
+}
+
+func TestOpencodeListErrorInputBudget(t *testing.T) {
+	for _, size := range []int{opencodeRedactionInputBytes, opencodeRedactionInputBytes + 1, 16 << 20} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			output := []byte("PASSWORD=" + strings.Repeat("x", size-len("PASSWORD= missing proxy")) + " missing proxy")
+			message := opencodeListError(errors.New("list failed token=error-secret"), output).Error()
+			want := "list failed token=[REDACTED]: [output omitted after input limit]"
+			if size == opencodeRedactionInputBytes {
+				want = "list failed token=[REDACTED]: PASSWORD=[REDACTED] missing proxy"
+			}
+			if message != want {
+				t.Fatalf("diagnostic = %q, want %q", message, want)
+			}
+		})
+	}
+	message := opencodeListError(errors.New("PASSWORD="+strings.Repeat("secret", opencodeRedactionInputBytes)), nil).Error()
+	if message != "[diagnostic omitted after input limit]" {
+		t.Fatalf("oversized error diagnostic = %q", message)
 	}
 }

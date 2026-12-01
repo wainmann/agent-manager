@@ -9,10 +9,10 @@ func opencodeValueEnds(text string) (quoted, literal, secret []int) {
 	secret = make([]int, len(text)+1)
 	continued := make([]int, len(text)+1)
 	continued[len(text)] = len(text)
-	double := opencodeQuoteEnds(text, '"', false)
-	single := opencodeQuoteEnds(text, '\'', false)
-	escapedDouble := opencodeQuoteEnds(text, '"', true)
-	escapedSingle := opencodeQuoteEnds(text, '\'', true)
+	double := opencodeQuoteEnds(text, '"')
+	single := opencodeQuoteEnds(text, '\'')
+	escapedDouble := opencodeEscapedQuoteEnds(text, '"')
+	escapedSingle := opencodeEscapedQuoteEnds(text, '\'')
 	wordEnd, nextNonSlash := len(text), len(text)
 	for index := len(text) - 1; index >= 0; index-- {
 		char := text[index]
@@ -31,9 +31,9 @@ func opencodeValueEnds(text string) (quoted, literal, secret []int) {
 			if nextNonSlash < len(text) {
 				switch text[nextNonSlash] {
 				case '"':
-					quoted[index] = escapedDouble[nextNonSlash+1]
+					quoted[index] = escapedDouble[index]
 				case '\'':
-					quoted[index] = escapedSingle[nextNonSlash+1]
+					quoted[index] = escapedSingle[index]
 				}
 			}
 		}
@@ -69,7 +69,7 @@ func opencodeValueEnds(text string) (quoted, literal, secret []int) {
 	return quoted, literal, secret
 }
 
-func opencodeQuoteEnds(text string, quote byte, escaped bool) []int {
+func opencodeQuoteEnds(text string, quote byte) []int {
 	ends := make([]int, len(text)+1)
 	ends[len(text)] = len(text)
 	for index := len(text) - 1; index >= 0; index-- {
@@ -81,12 +81,35 @@ func opencodeQuoteEnds(text string, quote byte, escaped bool) []int {
 				next += width
 			}
 			ends[index] = ends[next]
-			if escaped && index+1 < len(text) && text[index+1] == quote {
-				ends[index] = index + 2
-			}
-		} else if !escaped && text[index] == quote {
+		} else if text[index] == quote {
 			ends[index] = index + 1
 		}
+	}
+	return ends
+}
+
+func opencodeEscapedQuoteEnds(text string, quote byte) []int {
+	ends := make([]int, len(text)+1)
+	next := make(map[int]int)
+	for index := len(text) - 1; index >= 0; index-- {
+		if text[index] != quote {
+			continue
+		}
+		start := index
+		for start > 0 && text[start-1] == '\\' {
+			start--
+		}
+		for slash := start; slash < index; slash++ {
+			end := next[index-slash]
+			if end == 0 {
+				end = len(text)
+			}
+			ends[slash] = end
+		}
+		width := index - start + 1
+		// Each serialization doubles backslashes and adds one before a double quote.
+		next[(width&-width)-1] = index + 1
+		index = start
 	}
 	return ends
 }

@@ -623,6 +623,8 @@ var opencodeSessionListJSON = func(cwd string, env Env) ([]opencodeListEntry, er
 	return entries, nil
 }
 
+const opencodeRedactionInputBytes = 128 << 10
+
 const opencodeSecretKey = `[a-z0-9_.-]*(?:token|secret|password|passwd|pwd|(?:api[ _-]?)?key|authorization|proxy[ _-]?auth|credential|bearer|pass|auth|cookie|session)[a-z0-9_.-]*`
 
 var (
@@ -648,10 +650,19 @@ func opencodeListError(err error, stdout []byte) error {
 			output = []byte("[stderr omitted after truncation]")
 		}
 	}
+	if len(output) > opencodeRedactionInputBytes {
+		output = []byte("[output omitted after input limit]")
+	}
 	redact := func(text string) string {
+		if len(text) > opencodeRedactionInputBytes {
+			return "[diagnostic omitted after input limit]"
+		}
 		text = ansi.Strip(text)
 		// Redact before unescaping so quotes inside a secret cannot end its value.
 		for {
+			if len(text) > opencodeRedactionInputBytes {
+				return "[diagnostic omitted after input limit]"
+			}
 			// Overlapping matches must not erase a key before its value is redacted.
 			masked := make([]bool, len(text))
 			quotedEnds, literalEnds, secretEnds := opencodeValueEnds(text)
@@ -695,8 +706,8 @@ func opencodeListError(err error, stdout []byte) error {
 				}
 			}
 			coverage := make([]int, len(text)+1)
-			mask := func(matchStart, start, end int) {
-				if boundary := headerEnds[matchStart]; boundary != 0 {
+			mask := func(matchStart, start, end int, clipHeader bool) {
+				if boundary := headerEnds[matchStart]; clipHeader && boundary != 0 {
 					end = min(end, boundary)
 				}
 				if start < end {
@@ -705,10 +716,10 @@ func opencodeListError(err error, stdout []byte) error {
 				}
 			}
 			for _, header := range headerMatches {
-				mask(header[0], header[3], header[1])
+				mask(header[0], header[3], header[1], true)
 			}
 			for _, match := range opencodeURLUserinfo.FindAllStringSubmatchIndex(text, -1) {
-				mask(match[0], match[3], match[1]-1)
+				mask(match[0], match[3], match[1]-1, true)
 			}
 			for _, pattern := range []*regexp.Regexp{opencodeQuotedSecret, opencodeSecretPair, opencodeSecretFlag, opencodeAuthValue} {
 				for _, match := range pattern.FindAllStringSubmatchIndex(text, -1) {
@@ -727,7 +738,8 @@ func opencodeListError(err error, stdout []byte) error {
 					if pattern == opencodeQuotedSecret {
 						end = literalEnds[start]
 					}
-					mask(matchStart, start, end)
+					clipHeader := pattern != opencodeSecretFlag || headerEnds[matchStart] != lineEnds[matchStart]
+					mask(matchStart, start, end, clipHeader)
 				}
 			}
 			depth := 0
