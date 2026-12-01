@@ -662,7 +662,16 @@ func opencodeListError(err error, stdout []byte) error {
 			masked := make([]bool, len(text))
 			headers := append(opencodeAuthHeader.FindAllStringSubmatchIndex(text, -1), opencodeQuotedHeader.FindAllStringSubmatchIndex(text, -1)...)
 			for _, pattern := range []*regexp.Regexp{opencodeQuotedSecret, opencodeSecretPair, opencodeSecretFlag, opencodeURLUserinfo, opencodeAuthHeader, opencodeQuotedHeader, opencodeAuthValue} {
-				for _, match := range pattern.FindAllStringSubmatchIndex(text, -1) {
+				matches := pattern.FindAllStringSubmatchIndex(text, -1)
+				for _, header := range headers {
+					for _, match := range pattern.FindAllStringSubmatchIndex(text[header[1]:], -1) {
+						for index := range match {
+							match[index] += header[1]
+						}
+						matches = append(matches, match)
+					}
+				}
+				for _, match := range matches {
 					start, end := match[3], match[1]
 					for _, header := range headers {
 						if match[0] >= header[3] && match[0] < header[1] {
