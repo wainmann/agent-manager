@@ -219,6 +219,10 @@ func TestOpencodeListErrorRedactsTail(t *testing.T) {
 		{"environment", "ACCESS_TOKEN=access-value API_KEY=key-value PASSWORD=password-value PROXY_AUTH=proxy-value missing proxy", []string{"access-value", "key-value", "password-value", "proxy-value"}},
 		{"keys", "PRIVATE_KEY=private-value access_key: access-value KEY=bare-value missing proxy", []string{"private-value", "access-value", "bare-value"}},
 		{"escaped pair value", `password=\"first second\" missing proxy`, []string{"first", "second"}},
+		{"escaped adjacent pair value", `PASSWORD=prefix\"first second\" missing proxy`, []string{"prefix", "first", "second"}},
+		{"serialized adjacent pair value", jsonString(`PASSWORD=prefix"first second" missing proxy`), []string{"prefix", "first", "second"}},
+		{"nested serialized adjacent pair value", jsonString(jsonString(`PASSWORD=prefix"first second" missing proxy`)), []string{"prefix", "first", "second"}},
+		{"escaped adjacent flag value", `--password prefix\"first second\" missing proxy`, []string{"prefix", "first", "second"}},
 		{"escaped flag value", `--password \"first second\" missing proxy`, []string{"first", "second"}},
 		{"leading backslash", `password=\slash-secret missing proxy`, []string{"slash-secret"}},
 		{"unfinished quoted value", `missing proxy password="unfinished secret`, []string{"unfinished"}},
@@ -256,6 +260,18 @@ func TestOpencodeListErrorRedactsTail(t *testing.T) {
 				t.Errorf("diagnostic is not bounded, single-line UTF-8: %q", message)
 			}
 		})
+	}
+}
+
+func TestOpencodeListErrorQuotedHeadersKeepDiagnostic(t *testing.T) {
+	for _, header := range []string{"cookie", "authorization"} {
+		output := fmt.Sprintf(`{"%s":"Bearer private-value","error":"missing proxy environment"}`, header)
+		for _, serialized := range []string{output, jsonString(output), jsonString(jsonString(output))} {
+			message := opencodeListError(errors.New("list failed"), []byte(serialized)).Error()
+			if !strings.Contains(message, "missing proxy environment") || !strings.Contains(message, "[REDACTED]") || strings.Contains(message, "private-value") {
+				t.Errorf("quoted %s diagnostic = %q", header, message)
+			}
+		}
 	}
 }
 

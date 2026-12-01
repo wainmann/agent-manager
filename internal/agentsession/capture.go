@@ -625,7 +625,8 @@ var opencodeSessionListJSON = func(cwd string, env Env) ([]opencodeListEntry, er
 
 const (
 	opencodeSecretKey    = `[a-z0-9_.-]*(?:token|secret|password|passwd|pwd|(?:api[ _-]?)?key|authorization|proxy[ _-]?auth|credential|bearer|pass|auth|cookie|session)[a-z0-9_.-]*`
-	opencodeQuotedValue  = `(?:"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|'(?:\\[\s\S]|[^'\\])*(?:'|\\?$))`
+	opencodeEscapedQuote = `(?:\\+"(?:\\[^"]|[^\\])*(?:\\+"|\\?$)|\\+'(?:\\[^']|[^\\])*(?:\\+'|\\?$))`
+	opencodeQuotedValue  = `(?:` + opencodeEscapedQuote + `|"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|'(?:\\[\s\S]|[^'\\])*(?:'|\\?$))`
 	opencodeLiteralValue = `(?:` + opencodeQuotedValue + `|[^\s"'\\][^\s]*|\\(?:[^\s"'\\][^\s]*|\s|$))`
 	opencodeSecretValue  = `(?:` + opencodeQuotedValue + `|[^\s"'\\]|\\(?:[^"'\\]|$))(?:` + opencodeQuotedValue + `|[^\s"'\\]|\\(?:[\s\S]|$))*`
 )
@@ -634,7 +635,8 @@ var (
 	opencodeEscapes       = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\/`, `/`, `\'`, `'`)
 	opencodeURLUserinfo   = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/?#"\\]*@`)
 	opencodeAuthValue     = regexp.MustCompile(`(?i)\b((?:bearer|basic)\s+)` + opencodeSecretValue)
-	opencodeAuthHeader    = regexp.MustCompile(`(?i)(["']?(?:proxy[-_])?authorization["']?[ \t]*[:=][ \t]*|["']?(?:set[-_])?cookie["']?[ \t]*:[ \t]*)[^\r\n]+`)
+	opencodeAuthHeader    = regexp.MustCompile(`(?i)((?:proxy[-_])?authorization[ \t]*[:=][ \t]*|(?:set[-_])?cookie[ \t]*:[ \t]*)(?:` + opencodeQuotedValue + `|[^"'\r\n][^\r\n]*)`)
+	opencodeQuotedHeader  = regexp.MustCompile(`(?i)(\\*["'](?:proxy[-_])?authorization\\*["'][ \t]*[:=][ \t]*|\\*["'](?:set[-_])?cookie\\*["'][ \t]*:[ \t]*)` + opencodeQuotedValue)
 	opencodeQuotedSecret  = regexp.MustCompile(`(?i)(["']` + opencodeSecretKey + `["']\s*[:=]\s*)` + opencodeLiteralValue)
 	opencodeSecretPair    = regexp.MustCompile(`(?i)(` + opencodeSecretKey + `\s*[:=]\s*)` + opencodeSecretValue)
 	opencodeSecretFlag    = regexp.MustCompile(`(?i)((?:^|[\s"'])--?` + opencodeSecretKey + `[ \t]+)` + opencodeSecretValue)
@@ -658,15 +660,39 @@ func opencodeListError(err error, stdout []byte) error {
 		for {
 			// Overlapping matches must not erase a key before its value is redacted.
 			masked := make([]bool, len(text))
-			for _, pattern := range []*regexp.Regexp{opencodeQuotedSecret, opencodeSecretPair, opencodeSecretFlag, opencodeURLUserinfo, opencodeAuthHeader, opencodeAuthValue} {
+			headers := append(opencodeAuthHeader.FindAllStringSubmatchIndex(text, -1), opencodeQuotedHeader.FindAllStringSubmatchIndex(text, -1)...)
+			for _, pattern := range []*regexp.Regexp{opencodeQuotedSecret, opencodeSecretPair, opencodeSecretFlag, opencodeURLUserinfo, opencodeAuthHeader, opencodeQuotedHeader, opencodeAuthValue} {
 				for _, match := range pattern.FindAllStringSubmatchIndex(text, -1) {
 					start, end := match[3], match[1]
+					if pattern == opencodeAuthValue {
+						for _, header := range headers {
+							if match[0] >= header[3] && match[0] < header[1] {
+								end = min(end, header[1])
+							}
+						}
+					}
 					if pattern == opencodeURLUserinfo {
 						end--
 					}
 					for index := start; index < end; index++ {
 						masked[index] = true
 					}
+				}
+			}
+			// Keep header delimiters so decoding passes retain the value boundary.
+			for _, header := range headers {
+				start, end := header[3], header[1]
+				value := text[start:end]
+				quoted := strings.TrimLeft(value, `\`)
+				if quoted == "" || quoted[0] != '"' && quoted[0] != '\'' {
+					continue
+				}
+				width := len(value) - len(quoted) + 1
+				if len(value) < 2*width || value[:width] != value[len(value)-width:] {
+					continue
+				}
+				for index := 0; index < width; index++ {
+					masked[start+index], masked[end-index-1] = false, false
 				}
 			}
 			var redacted strings.Builder
