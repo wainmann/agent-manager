@@ -1,6 +1,9 @@
 package agentsession
 
-import "unicode/utf8"
+import (
+	"encoding/json"
+	"unicode/utf8"
+)
 
 // Cache value endpoints so overlapping credentials never rescan the same suffix.
 func opencodeValueEnds(text string) (quoted, literal, secret []int) {
@@ -9,8 +12,9 @@ func opencodeValueEnds(text string) (quoted, literal, secret []int) {
 	secret = make([]int, len(text)+1)
 	continued := make([]int, len(text)+1)
 	continued[len(text)] = len(text)
-	double := opencodeQuoteEnds(text, '"')
-	single := opencodeQuoteEnds(text, '\'')
+	depth := opencodeJSONDepth(text)
+	double := opencodeQuoteEnds(text, '"', 0)
+	single := opencodeQuoteEnds(text, '\'', depth)
 	escapedDouble := opencodeEscapedQuoteEnds(text, '"')
 	escapedSingle := opencodeEscapedQuoteEnds(text, '\'')
 	wordEnd, nextNonSlash := len(text), len(text)
@@ -69,7 +73,20 @@ func opencodeValueEnds(text string) (quoted, literal, secret []int) {
 	return quoted, literal, secret
 }
 
-func opencodeQuoteEnds(text string, quote byte) []int {
+func opencodeJSONDepth(text string) int {
+	depth := 0
+	for len(text) >= 2 && text[0] == '"' && text[len(text)-1] == '"' {
+		var decoded string
+		if err := json.Unmarshal([]byte(text), &decoded); err != nil {
+			break
+		}
+		depth++
+		text = decoded
+	}
+	return depth
+}
+
+func opencodeQuoteEnds(text string, quote byte, depth int) []int {
 	ends := make([]int, len(text)+1)
 	ends[len(text)] = len(text)
 	for index := len(text) - 1; index >= 0; index-- {
@@ -81,11 +98,24 @@ func opencodeQuoteEnds(text string, quote byte) []int {
 				next += width
 			}
 			ends[index] = ends[next]
-		} else if text[index] == quote {
+		} else if text[index] == quote && !opencodeSerializedSingleQuote(text, index, quote, depth) {
 			ends[index] = index + 1
 		}
 	}
 	return ends
+}
+
+// JSON serialization doubles backslashes and leaves single quotes unescaped.
+func opencodeSerializedSingleQuote(text string, index int, quote byte, depth int) bool {
+	if quote != '\'' || depth == 0 {
+		return false
+	}
+	slashes := 0
+	for index > 0 && text[index-1] == '\\' {
+		index--
+		slashes++
+	}
+	return slashes>>depth&1 == 1 || slashes%2 == 1
 }
 
 func opencodeEscapedQuoteEnds(text string, quote byte) []int {
