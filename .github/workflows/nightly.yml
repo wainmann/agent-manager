@@ -47,9 +47,12 @@ jobs:
             fi
           done
           tag="nightly-${sha:0:8}"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null; then
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2> "$RUNNER_TEMP/release-error"; then
             echo "::notice::$tag already exists. Skipping publication."
             exit 0
+          elif ! grep -qx 'release not found' "$RUNNER_TEMP/release-error"; then
+            cat "$RUNNER_TEMP/release-error" >&2
+            exit 1
           fi
           # Confirm absence through a successful API read so lookup errors fail closed.
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
