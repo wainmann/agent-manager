@@ -623,23 +623,17 @@ var opencodeSessionListJSON = func(cwd string, env Env) ([]opencodeListEntry, er
 	return entries, nil
 }
 
-const (
-	opencodeSecretKey    = `[a-z0-9_.-]*(?:token|secret|password|passwd|pwd|(?:api[ _-]?)?key|authorization|proxy[ _-]?auth|credential|bearer|pass|auth|cookie|session)[a-z0-9_.-]*`
-	opencodeEscapedQuote = `(?:\\+"(?:\\[^"]|[^\\])*(?:\\+"|\\?$)|\\+'(?:\\[^']|[^\\])*(?:\\+'|\\?$))`
-	opencodeQuotedValue  = `(?:` + opencodeEscapedQuote + `|"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|'(?:\\[\s\S]|[^'\\])*(?:'|\\?$))`
-	opencodeLiteralValue = `(?:` + opencodeQuotedValue + `|[^\s"'\\][^\s]*|\\(?:[^\s"'\\][^\s]*|\s|$))`
-	opencodeSecretValue  = `(?:` + opencodeQuotedValue + `|[^\s"'\\]|\\(?:[^"'\\]|$))(?:` + opencodeQuotedValue + `|[^\s"'\\]|\\(?:[\s\S]|$))*`
-)
+const opencodeSecretKey = `[a-z0-9_.-]*(?:token|secret|password|passwd|pwd|(?:api[ _-]?)?key|authorization|proxy[ _-]?auth|credential|bearer|pass|auth|cookie|session)[a-z0-9_.-]*`
 
 var (
 	opencodeEscapes       = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\/`, `/`, `\'`, `'`)
 	opencodeURLUserinfo   = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/?#"\\]*@`)
-	opencodeAuthValue     = regexp.MustCompile(`(?i)\b((?:bearer|basic)\s+)` + opencodeSecretValue)
-	opencodeAuthHeader    = regexp.MustCompile(`(?i)((?:proxy[-_])?authorization[ \t]*[:=][ \t]*|(?:set[-_])?cookie[ \t]*:[ \t]*)(?:` + opencodeQuotedValue + `|[^"'\r\n][^\r\n]*)`)
-	opencodeQuotedHeader  = regexp.MustCompile(`(?i)(\\*["'](?:proxy[-_])?authorization\\*["'][ \t]*[:=][ \t]*|\\*["'](?:set[-_])?cookie\\*["'][ \t]*:[ \t]*)` + opencodeQuotedValue)
-	opencodeQuotedSecret  = regexp.MustCompile(`(?i)(["']` + opencodeSecretKey + `["']\s*[:=]\s*)` + opencodeLiteralValue)
-	opencodeSecretPair    = regexp.MustCompile(`(?i)(` + opencodeSecretKey + `\s*[:=]\s*)` + opencodeSecretValue)
-	opencodeSecretFlag    = regexp.MustCompile(`(?i)((?:^|[\s"'])--?` + opencodeSecretKey + `[ \t]+)` + opencodeSecretValue)
+	opencodeAuthValue     = regexp.MustCompile(`(?i)\b((?:bearer|basic)\s+)`)
+	opencodeAuthHeader    = regexp.MustCompile(`(?i)((?:proxy[-_])?authorization[ \t]*[:=][ \t]*|(?:set[-_])?cookie[ \t]*:[ \t]*)`)
+	opencodeQuotedHeader  = regexp.MustCompile(`(?i)(\\*["'](?:proxy[-_])?authorization\\*["'][ \t]*[:=][ \t]*|\\*["'](?:set[-_])?cookie\\*["'][ \t]*:[ \t]*)`)
+	opencodeQuotedSecret  = regexp.MustCompile(`(?i)(["']` + opencodeSecretKey + `["']\s*[:=]\s*)`)
+	opencodeSecretPair    = regexp.MustCompile(`(?i)(` + opencodeSecretKey + `\s*[:=]\s*)`)
+	opencodeSecretFlag    = regexp.MustCompile(`(?i)(--?` + opencodeSecretKey + `[ \t]+)`)
 	opencodeBareToken     = regexp.MustCompile(`(?i)\b(?:sk-|gh[a-z]_|github_pat_|xox[a-z]-|AKIA)[^\s"'\\]+`)
 	opencodeOmittedStderr = regexp.MustCompile(`\n\.\.\. omitting [0-9]+ bytes \.\.\.\n`)
 )
@@ -660,31 +654,86 @@ func opencodeListError(err error, stdout []byte) error {
 		for {
 			// Overlapping matches must not erase a key before its value is redacted.
 			masked := make([]bool, len(text))
-			headers := append(opencodeAuthHeader.FindAllStringSubmatchIndex(text, -1), opencodeQuotedHeader.FindAllStringSubmatchIndex(text, -1)...)
-			for _, pattern := range []*regexp.Regexp{opencodeQuotedSecret, opencodeSecretPair, opencodeSecretFlag, opencodeURLUserinfo, opencodeAuthHeader, opencodeQuotedHeader, opencodeAuthValue} {
-				matches := pattern.FindAllStringSubmatchIndex(text, -1)
-				for _, header := range headers {
-					for _, match := range pattern.FindAllStringSubmatchIndex(text[header[1]:], -1) {
-						for index := range match {
-							match[index] += header[1]
+			quotedEnds, literalEnds, secretEnds := opencodeValueEnds(text)
+			lineEnds := make([]int, len(text)+1)
+			lineEnd := len(text)
+			for index := len(text); index >= 0; index-- {
+				if index < len(text) && (text[index] == '\r' || text[index] == '\n') {
+					lineEnd = index
+				}
+				lineEnds[index] = lineEnd
+			}
+			var headers, headerMatches [][]int
+			for _, pattern := range []*regexp.Regexp{opencodeAuthHeader, opencodeQuotedHeader} {
+				skipUntil := 0
+				for _, match := range pattern.FindAllStringSubmatchIndex(text, -1) {
+					start := match[3]
+					end := quotedEnds[start]
+					if end == 0 && pattern == opencodeAuthHeader {
+						if lineEnds[start] == start && start > 0 && (text[start-1] == ' ' || text[start-1] == '\t') {
+							start--
 						}
-						matches = append(matches, match)
+						end = lineEnds[start]
+					}
+					if end <= start {
+						continue
+					}
+					match[1], match[3] = end, start
+					headerMatches = append(headerMatches, match)
+					if match[0] >= skipUntil {
+						headers = append(headers, match)
+						skipUntil = end
 					}
 				}
-				for _, match := range matches {
-					start, end := match[3], match[1]
-					for _, header := range headers {
-						if match[0] >= header[3] && match[0] < header[1] {
-							end = min(end, header[1])
-						}
-					}
-					if pattern == opencodeURLUserinfo {
-						end--
-					}
-					for index := start; index < end; index++ {
-						masked[index] = true
+			}
+			headerEnds := make([]int, len(text))
+			for _, header := range headers {
+				for index := header[3]; index < header[1]; index++ {
+					if headerEnds[index] == 0 || header[1] < headerEnds[index] {
+						headerEnds[index] = header[1]
 					}
 				}
+			}
+			coverage := make([]int, len(text)+1)
+			mask := func(matchStart, start, end int) {
+				if boundary := headerEnds[matchStart]; boundary != 0 {
+					end = min(end, boundary)
+				}
+				if start < end {
+					coverage[start]++
+					coverage[end]--
+				}
+			}
+			for _, header := range headerMatches {
+				mask(header[0], header[3], header[1])
+			}
+			for _, match := range opencodeURLUserinfo.FindAllStringSubmatchIndex(text, -1) {
+				mask(match[0], match[3], match[1]-1)
+			}
+			for _, pattern := range []*regexp.Regexp{opencodeQuotedSecret, opencodeSecretPair, opencodeSecretFlag, opencodeAuthValue} {
+				for _, match := range pattern.FindAllStringSubmatchIndex(text, -1) {
+					matchStart := match[0]
+					if pattern == opencodeSecretFlag && matchStart != 0 {
+						if !strings.ContainsRune(" \t\n\f\r\"'", rune(text[matchStart-1])) {
+							continue
+						}
+						matchStart--
+						if headerEnds[matchStart] == match[0] {
+							matchStart = match[0]
+						}
+					}
+					start := match[1]
+					end := secretEnds[start]
+					if pattern == opencodeQuotedSecret {
+						end = literalEnds[start]
+					}
+					mask(matchStart, start, end)
+				}
+			}
+			depth := 0
+			for index := range masked {
+				depth += coverage[index]
+				masked[index] = depth > 0
 			}
 			// Keep header delimiters so decoding passes retain the value boundary.
 			for _, header := range headers {

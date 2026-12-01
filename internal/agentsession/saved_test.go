@@ -281,6 +281,28 @@ func TestOpencodeListErrorQuotedHeadersKeepDiagnostic(t *testing.T) {
 	}
 }
 
+func TestOpencodeListErrorManyQuotedHeaders(t *testing.T) {
+	output := strings.Repeat("{\"Authorization\":\"Bearer private-value\"}\n{\"cookie\":\"session=private-value\"}\n", 500)
+	message := opencodeListError(errors.New(output), nil).Error()
+	want := strings.TrimSpace(strings.Repeat(`{"Authorization":"[REDACTED]"} {"cookie":"[REDACTED]"} `, 500))
+	if message != want {
+		t.Fatal("quoted headers lost their boundaries or retained a secret")
+	}
+}
+
+func BenchmarkOpencodeListErrorQuotedHeaders(b *testing.B) {
+	for _, lines := range []int{1000, 2000} {
+		b.Run(fmt.Sprint(lines), func(b *testing.B) {
+			output := []byte(strings.Repeat("{\"Authorization\":\"Bearer private-value\"}\n{\"cookie\":\"session=private-value\"}\n", lines/2))
+			err := errors.New("list failed")
+			b.ResetTimer()
+			for b.Loop() {
+				opencodeListError(err, output)
+			}
+		})
+	}
+}
+
 func TestOpencodeListErrorOtherFailures(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
