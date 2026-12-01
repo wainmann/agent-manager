@@ -265,11 +265,13 @@ func TestOpencodeListErrorRedactsTail(t *testing.T) {
 
 func TestOpencodeListErrorQuotedHeadersKeepDiagnostic(t *testing.T) {
 	for _, header := range []string{"cookie", "authorization"} {
-		output := fmt.Sprintf(`{"%s":"Bearer private-value","error":"missing proxy environment"}`, header)
-		for _, serialized := range []string{output, jsonString(output), jsonString(jsonString(output))} {
-			message := opencodeListError(errors.New("list failed"), []byte(serialized)).Error()
-			if !strings.Contains(message, "missing proxy environment") || !strings.Contains(message, "[REDACTED]") || strings.Contains(message, "private-value") {
-				t.Errorf("quoted %s diagnostic = %q", header, message)
+		for _, value := range []string{"Bearer private-value", "session=private-value"} {
+			output := fmt.Sprintf(`{"%s":"%s","error":"missing proxy environment"}`, header, value)
+			for _, serialized := range []string{output, jsonString(output), jsonString(jsonString(output))} {
+				message := opencodeListError(errors.New("list failed"), []byte(serialized)).Error()
+				if !strings.Contains(message, "missing proxy environment") || !strings.Contains(message, "[REDACTED]") || strings.Contains(message, "private-value") {
+					t.Errorf("quoted %s diagnostic = %q", header, message)
+				}
 			}
 		}
 	}

@@ -664,11 +664,9 @@ func opencodeListError(err error, stdout []byte) error {
 			for _, pattern := range []*regexp.Regexp{opencodeQuotedSecret, opencodeSecretPair, opencodeSecretFlag, opencodeURLUserinfo, opencodeAuthHeader, opencodeQuotedHeader, opencodeAuthValue} {
 				for _, match := range pattern.FindAllStringSubmatchIndex(text, -1) {
 					start, end := match[3], match[1]
-					if pattern == opencodeAuthValue {
-						for _, header := range headers {
-							if match[0] >= header[3] && match[0] < header[1] {
-								end = min(end, header[1])
-							}
+					for _, header := range headers {
+						if match[0] >= header[3] && match[0] < header[1] {
+							end = min(end, header[1])
 						}
 					}
 					if pattern == opencodeURLUserinfo {
