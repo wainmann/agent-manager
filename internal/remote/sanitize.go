@@ -87,6 +87,7 @@ func cleanGroup(g sessioncmd.Group) sessioncmd.Group {
 	g.Path = cleanText(g.Path)
 	g.Directory = cleanText(g.Directory)
 	g.Worktree = cleanText(g.Worktree)
+	g.Base = cleanText(g.Base)
 	return g
 }
 
