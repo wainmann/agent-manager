@@ -1,7 +1,9 @@
 package sessioncmd
 
 import (
+	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -208,5 +210,58 @@ func TestRootedNamesConflictAcrossDirectoriesAndRelativePathsDoNot(t *testing.T)
 	clash := reserveConflicts(t, h, elsewhere, "/live/vps/hermes", "dir/file.md")
 	if len(clash) != 1 || clash[0].Pattern != "/live/vps/hermes" {
 		t.Fatalf("conflicts = %+v, want the /live/ lease alone", clash)
+	}
+}
+
+func TestADirectoryNamedLikeAGlobIsMatchedLiterally(t *testing.T) {
+	for _, patterns := range [][2]string{{"dir/*.md", "dir/file.md"}, {"dir/file.md", "dir/*.md"}} {
+		t.Run(patterns[0]+" first", func(t *testing.T) {
+			h := newStoreSessionHarness(t)
+			parent := t.TempDir()
+			add := func(id, dir string) string {
+				cwd := filepath.Join(parent, dir)
+				if err := os.MkdirAll(cwd, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := h.store.CreateSession(store.Session{
+					ID: id, Name: id, Tool: h.caller.Tool, Cwd: cwd, Status: status.Idle,
+				}); err != nil {
+					t.Fatalf("create session row: %v", err)
+				}
+				return id
+			}
+			holder, rival, sibling := add("cafe0001", "proj[1]"), add("cafe0002", "proj[1]"), add("cafe0003", "proj1")
+
+			reserveConflicts(t, h, holder, patterns[0])
+			if clash := reserveConflicts(t, h, sibling, patterns[1]); len(clash) != 0 {
+				t.Fatalf("proj1 clashed with proj[1]: %+v", clash)
+			}
+			clash := reserveConflicts(t, h, rival, patterns[1])
+			if len(clash) != 1 || clash[0].SessionID != holder {
+				t.Fatalf("conflicts = %+v, want the lease in the same directory", clash)
+			}
+			if want := filepath.Join(parent, "proj[1]", patterns[0]); clash[0].Pattern != want {
+				t.Fatalf("listed pattern = %q, want it unescaped: %q", clash[0].Pattern, want)
+			}
+			if released, err := h.sessions.ReleaseFiles(holder, []string{clash[0].Pattern}); err != nil || released != 1 {
+				t.Fatalf("release by the listed path = %d, %v", released, err)
+			}
+		})
+	}
+}
+
+func TestWindowsPathsShareOneSeparatorForm(t *testing.T) {
+	if goruntime.GOOS != "windows" {
+		t.Skip("drive letters are a Windows path form")
+	}
+	for pattern, want := range map[string]string{
+		"dir/file.md":         `C:\repo\dir\file.md`,
+		"C:/repo/dir/file.md": `C:\repo\dir\file.md`,
+		"C:/repo/dir/*.md":    `C:\repo\dir\*.md`,
+		"/live/vps/hermes":    "/live/vps/hermes",
+	} {
+		if got := AbsolutePattern(`C:\repo`, pattern); got != want {
+			t.Errorf("AbsolutePattern(%q) = %q, want %q", pattern, got, want)
+		}
 	}
 }

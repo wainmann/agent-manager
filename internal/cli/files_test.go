@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -101,5 +103,29 @@ func TestReserveAndReleaseResolvePathsAgainstTheShellDirectory(t *testing.T) {
 	}
 	if len(fake.patterns) != 1 || fake.patterns[0] != want[0] {
 		t.Fatalf("release patterns = %v, want %v", fake.patterns, want[:1])
+	}
+}
+
+func TestReserveAndReleaseRefuseAPathWhenTheShellDirectoryIsGone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows refuses to remove the working directory")
+	}
+	dir := filepath.Join(t.TempDir(), "gone")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeSessions{}
+	if err := runReserve(&bytes.Buffer{}, fake, []string{"file.md"}, "cafe0001"); err == nil {
+		t.Error("reserve resolved a path against a directory that is gone")
+	}
+	if err := runReleaseFiles(&bytes.Buffer{}, fake, []string{"file.md"}, "cafe0001"); err == nil {
+		t.Error("release-files resolved a path against a directory that is gone")
+	}
+	if fake.callerID != "" {
+		t.Errorf("an unresolved path reached the layer: %v", fake.patterns)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -61,10 +62,28 @@ func (r *runtime) reservationInfo(reservation store.Reservation, names map[strin
 // the same from every worktree, and Windows calls it relative.
 func AbsolutePattern(dir, pattern string) string {
 	pattern = strings.TrimSpace(pattern)
+	if filepath.IsAbs(pattern) && filepath.VolumeName(pattern) != "" {
+		// Windows takes C:/repo and C:\repo alike; Join below writes the latter.
+		return filepath.Clean(pattern)
+	}
 	if pattern == "" || filepath.IsAbs(pattern) || os.IsPathSeparator(pattern[0]) {
 		return pattern
 	}
 	return filepath.Join(dir, pattern)
+}
+
+var globEscaper = strings.NewReplacer("[", "[[]", "*", "[*]", "?", "[?]")
+
+// literalGlob escapes the part of a pattern that exists on disk, so a
+// directory named proj[1] matches itself and not proj1.
+func literalGlob(pattern string) string {
+	isSeparator := func(r rune) bool { return r < utf8.RuneSelf && os.IsPathSeparator(uint8(r)) }
+	for end := len(pattern); end > 0; end = strings.LastIndexFunc(pattern[:end], isSeparator) {
+		if _, err := os.Lstat(pattern[:end]); err == nil {
+			return globEscaper.Replace(pattern[:end]) + pattern[end:]
+		}
+	}
+	return pattern
 }
 
 // Reserve declares that this session is working on a set of paths. The
@@ -108,10 +127,12 @@ func (s *Sessions) Reserve(sessionID string, patterns []string, mode, note strin
 	now := time.Now()
 	reservations := make([]store.Reservation, 0, len(cleaned))
 	for _, pattern := range cleaned {
+		pattern = AbsolutePattern(caller.Cwd, pattern)
 		reservations = append(reservations, store.Reservation{
 			ID:         uuid.NewString()[:8],
 			SessionID:  caller.ID,
-			Pattern:    AbsolutePattern(caller.Cwd, pattern),
+			Pattern:    pattern,
+			Glob:       literalGlob(pattern),
 			Mode:       mode,
 			Note:       strings.TrimSpace(note),
 			AcquiredAt: now,
