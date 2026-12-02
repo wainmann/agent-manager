@@ -267,7 +267,7 @@ func TestCaptureCommandCodeSkipsMalformedTranscripts(t *testing.T) {
 func stubOpencodeJSON(t *testing.T, entries []opencodeListEntry) {
 	t.Helper()
 	saved := opencodeSessionListJSON
-	opencodeSessionListJSON = func(string, Env) ([]opencodeListEntry, bool) { return entries, true }
+	opencodeSessionListJSON = func(string, Env) ([]opencodeListEntry, error) { return entries, nil }
 	t.Cleanup(func() { opencodeSessionListJSON = saved })
 }
 

@@ -290,7 +290,7 @@ Every session of an MCP-capable tool carries the agent-manager MCP server on spa
 | `reserve_files` | Declare the files this session is editing, and see who else claims them |
 | `release_files` | Give those claims back |
 | `list_reservations` | See what every session is editing right now |
-| `list_groups` | List groups with their default directories, worktree defaults and session counts |
+| `list_groups` | List groups with their default directories, worktree defaults, base refs and session counts |
 | `create_group` | Add a group, nested with a slash path, to file a fleet under |
 | `delete_group` | Remove a group whose work is done; sessions still filed there move to the root rather than stopping |
 | `list_terminals` | List active managed terminals and their current directories |
