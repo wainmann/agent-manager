@@ -36,8 +36,11 @@ func swapAside(staged, target string, rename func(from, to string) error) error 
 		return err
 	}
 	if err := rename(staged, target); err != nil {
-		rename(old, target)
+		restoreErr := rename(old, target)
 		os.Remove(staged)
+		if restoreErr != nil {
+			return fmt.Errorf("%w; the previous binary could not be put back and remains at %s: %w", err, old, restoreErr)
+		}
 		return err
 	}
 	return nil

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -202,4 +203,32 @@ func TestSwapAsideReportsAccessDeniedAtOnce(t *testing.T) {
 		t.Fatal("access denied was retried")
 	}
 	assertBinary(t, target, "old build")
+}
+
+func TestSwapAsideNamesTheOldBinaryWhenItCannotBePutBack(t *testing.T) {
+	staged, target := swapFixture(t)
+	refused := func(from, to string) error {
+		switch from {
+		case target:
+			return os.Rename(from, to)
+		case staged:
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: windows.ERROR_ACCESS_DENIED}
+		}
+		return sharingViolation(from, to)
+	}
+	err := swapAside(staged, target, refused)
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) || !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("err = %v, want the install and the restore failures", err)
+	}
+	aside := asideBinaries(t, target)
+	if len(aside) != 1 {
+		t.Fatalf("binaries moved aside = %v, want the old one kept", aside)
+	}
+	assertBinary(t, aside[0], "old build")
+	if !strings.Contains(err.Error(), aside[0]) {
+		t.Fatalf("err = %v, want it to name %s", err, aside[0])
+	}
+	if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
+		t.Fatalf("target should be missing: %v", statErr)
+	}
 }
