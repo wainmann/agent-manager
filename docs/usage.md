@@ -553,6 +553,10 @@ the newest stable release. The running version selects the channel for later
 updates. Package-manager installs use a separate direct binary for nightlies, as
 described in [Installation](install.md#experimental-nightly-archives).
 
+Nightly update notices list the changes since the previous nightly, with their
+scope and author. The first nightly uses the latest stable release as its base.
+The messages panel marks a partial history when older nightlies have expired.
+
 ## Reporting a bug or an idea
 
 Settings (`s`) has a row that opens the bug report form and one that opens the feature request form in your browser. Over SSH they print the link on the plain terminal instead, the same way a clicked link does. From a shell, `agent-manager issue "<title>" --body "<text>"` drafts a bug report and `agent-manager feature "<title>" --body "<text>"` a feature request; both print a preview with the context the forms ask for (version, OS, tmux version, and the CLI of the session the command runs in) and post nothing. Rerun with `--confirm <preview-id>`, passing the id the preview printed, to file it: through `gh` as your own account when it is installed and logged in, otherwise the command prints the prefilled issue form URL to open. The id is refused once anything it covers has changed, so what gets filed is what you read. `--json` prints the preview or the filed result as a record. Agents reach the same flow through the `report_issue` MCP tool.

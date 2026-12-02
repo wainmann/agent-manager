@@ -231,7 +231,7 @@ func TestActiveShowsANewCarryOverNoticeAfterTheOldOneWasDismissed(t *testing.T) 
 	}
 }
 
-func TestActiveNightlyOffersUpdateWithoutReleaseSummaries(t *testing.T) {
+func TestActiveNightlyOffersUpdateWithChanges(t *testing.T) {
 	src := Sources{
 		Store: true,
 		Update: Update{
@@ -239,15 +239,14 @@ func TestActiveNightlyOffersUpdateWithoutReleaseSummaries(t *testing.T) {
 			Version:   "nightly-12345678",
 			Latest:    "nightly-abcdef01",
 			URL:       RepoURL + "/releases/tag/nightly-abcdef01",
-			Available: ReleaseRange{Releases: []Release{{Headline: "Stable highlights", Highlights: []Highlight{{Text: "Stable detail"}}}}},
+			Available: ReleaseRange{Releases: []Release{{Headline: "Nightly abcdef01", Changes: []Change{{Kind: KindFix, Text: "Keep nightly changes"}}}}},
 		},
-		WhatsNewVersion: "nightly-12345678",
 	}
 	active := NewPanel(nil, nil).Active(src)
 	if len(active) != 1 || active[0].Title != "Nightly abcdef01 available" || !active[0].IsUpdate() {
 		t.Fatalf("nightly notices = %+v", active)
 	}
-	if len(active[0].Releases) != 0 || active[0].Headline != "" || !strings.Contains(strings.Join(active[0].Body, "\n"), "agent-manager update --channel stable") {
+	if len(active[0].Releases) != 1 || active[0].Headline != "Nightly abcdef01" || !strings.Contains(strings.Join(active[0].Body, "\n"), "agent-manager update --channel stable") {
 		t.Fatalf("nightly notice = %+v", active[0])
 	}
 }

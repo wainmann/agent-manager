@@ -72,7 +72,6 @@ func (p Panel) Active(src Sources) []Notice {
 		var body []string
 		if src.Update.Nightly {
 			title = "Nightly " + strings.TrimPrefix(src.Update.Latest, "nightly-") + " available"
-			releaseRange = ReleaseRange{}
 			body = []string{"agent-manager update --channel stable returns to stable."}
 		} else if len(releaseRange.Releases) == 0 {
 			body = []string{"The generated change summary is not available yet; r refreshes it now."}
@@ -93,20 +92,27 @@ func (p Panel) Active(src Sources) []Notice {
 			URL:           src.Update.URL,
 		})
 	}
-	if !src.Update.Nightly && src.WhatsNewVersion == src.Update.Version {
+	if src.WhatsNewVersion == src.Update.Version {
 		releaseRange := src.Update.Installed
 		title := "Updated to " + src.Update.Version
 		if len(releaseRange.Releases) > 1 {
 			title = "Updated across " + releaseCountLabel(releaseRange) + " releases · " + src.Update.Version
 		}
 		var body []string
+		url := RepoURL + "/releases/tag/v" + strings.TrimPrefix(src.Update.Version, "v")
+		if src.Update.Nightly {
+			title = "Updated to Nightly " + strings.TrimPrefix(src.Update.Version, "nightly-")
+			url = RepoURL + "/releases/tag/" + src.Update.Version
+			body = []string{"agent-manager update --channel stable returns to stable."}
+		}
 		if len(releaseRange.Releases) == 0 && !src.Update.Checked {
-			body = []string{"Loading the change summary from GitHub…"}
+			body = append(body, "Loading the change summary from GitHub…")
 		} else if len(releaseRange.Releases) == 0 {
-			body = []string{"No generated change summary was found; r refreshes GitHub now."}
+			body = append(body, "No generated change summary was found; r refreshes GitHub now.")
 		}
 		notices = append(notices, Notice{
 			ID:            "whatsnew-" + src.Update.Version,
+			Nightly:       src.Update.Nightly,
 			Kind:          KindRelease,
 			Subtitle:      newestHeadline(releaseRange.Releases),
 			Title:         title,
@@ -117,7 +123,7 @@ func (p Panel) Active(src Sources) []Notice {
 			RangeComplete: releaseRange.Complete,
 			Version:       src.Update.Version,
 			From:          src.WhatsNewFrom,
-			URL:           RepoURL + "/releases/tag/v" + strings.TrimPrefix(src.Update.Version, "v"),
+			URL:           url,
 		})
 	}
 	for _, msg := range src.Feed {

@@ -1,0 +1,166 @@
+package update_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/ui/notices"
+	releaseui "github.com/YoanWai/agent-manager/internal/ui/notices/release"
+	"github.com/YoanWai/agent-manager/internal/update"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+)
+
+type noticeRoot struct{ testing *testing.T }
+
+func (r noticeRoot) ApplyNotices(apply func())        { apply() }
+func (r noticeRoot) KeepNoticeSelection(apply func()) { apply() }
+func (r noticeRoot) ReportErr(message string)         { r.testing.Error(message) }
+func (r noticeRoot) ReportDone(string)                {}
+func (r noticeRoot) Quit() tea.Cmd                    { return nil }
+
+func TestNightlyNoticePath(t *testing.T) {
+	raw, err := os.ReadFile("testdata/nightly-releases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixtures []json.RawMessage
+	if err := json.Unmarshal(raw, &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	originalURL, originalDetect := *update.TestReleasesURL, releaseui.DetectManager
+	t.Cleanup(func() { *update.TestReleasesURL, releaseui.DetectManager = originalURL, originalDetect })
+	releaseui.DetectManager = func(string) update.Manager { return update.Manager{} }
+	for _, test := range []struct {
+		name, current string
+		complete      bool
+		first         bool
+		rows          int
+		want, absent  []string
+	}{
+		{name: "normal", current: "nightly-ffffffff", complete: true, rows: 3, want: []string{"Show the nightly history", "Keep changes readable", "Explain nightly updates", "@alice", "@bob", "@carol", "Workspace", "UI", "Update"}, absent: []string{"Keep older shells usable"}},
+		{name: "aged out running tag", current: "nightly-00000000", rows: 4, want: []string{"Keep older shells usable", "Show the nightly history", "Keep changes readable", "@older", "covers part of this range"}},
+		{name: "first nightly since stable", current: "nightly-00000000", first: true, rows: 2, want: []string{"Keep changes readable", "Explain nightly updates", "@bob", "@carol"}, absent: []string{"Show the nightly history", "Keep stable notices"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := raw
+			if test.first {
+				body, err = json.Marshal(fixtures[3:])
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				if request.Method != http.MethodGet {
+					t.Errorf("unexpected method %s", request.Method)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.Write(body)
+			}))
+			defer server.Close()
+			*update.TestReleasesURL = server.URL
+			dir := t.TempDir()
+			t.Setenv("AGENT_MANAGER_CONFIG_DIR", dir)
+			settings, err := store.Open(filepath.Join(dir, "state.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer settings.Close()
+			if err := settings.SetSetting(releaseui.LastSeenSetting, test.current); err != nil {
+				t.Fatal(err)
+			}
+			state := releaseui.New(settings, test.current)
+			state.Route(noticeRoot{t}, state.Check()())
+			state.Route(noticeRoot{t}, state.CheckStartupFeed()())
+			if state.FeedPending || len(state.Feed) != 0 {
+				t.Fatal("nightly feed did not finish empty")
+			}
+			panel := notices.NewPanel(nil, nil)
+			source := state.Sources()
+			source.Store = true
+			active := panel.Active(source)
+			if len(active) != 1 || !active[0].IsUpdate() || active[0].Version != "nightly-1234abcd" {
+				t.Fatalf("available notices = %+v", active)
+			}
+			checkNightlyNotice(t, &panel, active, test.complete, test.rows, test.want, test.absent)
+
+			if test.first {
+				if err := settings.SetSetting(releaseui.LastSeenSetting, "v0.50.0"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			installed := releaseui.New(settings, "nightly-1234abcd")
+			installed.UseCached(dir)
+			greeting, err := installed.Greet(settings)
+			if err != nil || greeting != "whatsnew-nightly-1234abcd" {
+				t.Fatalf("installed greeting %q, %v", greeting, err)
+			}
+			source = installed.Sources()
+			source.Store = true
+			active = panel.Active(source)
+			if len(active) != 1 || active[0].IsUpdate() || !strings.HasSuffix(active[0].URL, "/nightly-1234abcd") {
+				t.Fatalf("installed notices = %+v", active)
+			}
+			checkNightlyNotice(t, &panel, active, test.complete, test.rows, test.want, test.absent)
+			if greeting, err = installed.Greet(settings); greeting != "" || err != nil {
+				t.Fatalf("repeated greeting %q, %v", greeting, err)
+			}
+			reopened := releaseui.New(settings, "nightly-1234abcd")
+			reopened.UseCached(dir)
+			reopened.IndexRanges()
+			source = reopened.Sources()
+			source.Store = true
+			if active = panel.Active(source); len(active) != 1 || len(active[0].Releases) == 0 {
+				t.Fatal("installed notice lost on restart")
+			}
+		})
+	}
+}
+
+func checkNightlyNotice(t *testing.T, panel *notices.Panel, active []notices.Notice, complete bool, count int, want, absent []string) {
+	t.Helper()
+	notice := active[0]
+	if notice.RangeComplete != complete {
+		t.Fatalf("complete = %v, want %v", notice.RangeComplete, complete)
+	}
+	total := 0
+	for _, release := range notice.Releases {
+		total += release.TotalChanges
+		if release.Headline != "Nightly "+strings.TrimPrefix(release.Version, "nightly-") || len(release.Highlights) != 0 || len(release.Thanks) != 0 || release.Summary != "" {
+			t.Fatalf("unexpected editorial notes %+v", release)
+		}
+	}
+	if total != count {
+		t.Fatalf("changes = %d, want %d", total, count)
+	}
+	frame := notices.Frame{Width: 120, Height: 60, Theme: notices.PanelTheme()}
+	panel.Open(active, notice.ID)
+	overview := ansi.Strip(strings.Join(panel.View(active, frame), "\n"))
+	for _, text := range []string{"Nightly 1234abcd", "agent-manager update --channel stable", "Overview", "Changes"} {
+		if !strings.Contains(overview, text) {
+			t.Fatalf("overview lacks %q:\n%s", text, overview)
+		}
+	}
+	panel.Key(tea.KeyMsg{Type: tea.KeyTab}, active, frame)
+	changes := ansi.Strip(strings.Join(panel.View(active, frame), "\n"))
+	for _, text := range want {
+		if !strings.Contains(changes, text) {
+			t.Fatalf("changes lack %q:\n%s", text, changes)
+		}
+	}
+	for _, text := range append(absent, "Thanks", "Unused editorial", "unused editorial", "Verify archive") {
+		if strings.Contains(changes, text) {
+			t.Fatalf("changes contain %q:\n%s", text, changes)
+		}
+	}
+	panel.Key(tea.KeyMsg{Type: tea.KeyTab}, active, frame)
+	if got := ansi.Strip(strings.Join(panel.View(active, frame), "\n")); got != overview {
+		t.Fatalf("nightly tabs did not cycle to Overview:\n%s", got)
+	}
+}

@@ -745,7 +745,7 @@ func TestNightlyPaneKeepsUpdateActionAndReturnCommand(t *testing.T) {
 			t.Fatalf("nightly pane lacks %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "WHAT YOU GET") || strings.Contains(text, "Overview") || strings.Contains(text, "vnightly") {
+	if strings.Contains(text, "WHAT YOU GET") || strings.Contains(text, "Thanks") || strings.Contains(text, "vnightly") {
 		t.Fatalf("nightly pane includes stable release presentation:\n%s", text)
 	}
 	_, hits := releaseHead(n, TabOverview, "", paneTestWidth, testTheme(), presentation.DefaultGlyphMode)
@@ -761,7 +761,40 @@ func TestNightlyPaneKeepsUpdateActionAndReturnCommand(t *testing.T) {
 		t.Fatalf("nightly update key = %+v", out)
 	}
 	panel.Key(key("tab"), []Notice{n}, Frame{})
-	if panel.tab != TabOverview || strings.Contains(footText(panel.footActions([]Notice{n}, Frame{}), presentation.DefaultGlyphMode), "section") {
-		t.Fatal("nightly notice exposes release section navigation")
+	if panel.tab != TabChanges || !strings.Contains(footText(panel.footActions([]Notice{n}, Frame{}), presentation.DefaultGlyphMode), "section") {
+		t.Fatal("nightly notice lacks release section navigation")
 	}
+}
+
+func TestNightlyTabsHaveMatchingKeyboardAndMouseNavigation(t *testing.T) {
+	n := Notice{ID: "update-nightly-1234abcd", Nightly: true, ReleaseNotes: true, Version: "nightly-1234abcd", Releases: []Release{{Changes: []Change{{Kind: KindFix, Scope: "UI", Text: "Keep nightly changes", Author: "@bob"}}}}}
+	panel := NewPanel(nil, nil)
+	messages := []Notice{n}
+	frame := Frame{Width: 110, Height: 40, Theme: testTheme()}
+	for _, direction := range []string{"tab", "shift+tab", "left", "right"} {
+		panel.Open(messages, n.ID)
+		panel.Key(key(direction), messages, frame)
+		if panel.tab != TabChanges {
+			t.Fatalf("%s selected %v", direction, panel.tab)
+		}
+		rows := plainRows(panel.View(messages, frame))
+		if !strings.Contains(strings.Join(rows, "\n"), "Keep nightly changes") {
+			t.Fatal("changes key hides rows")
+		}
+		panel.Key(key(direction), messages, frame)
+		if panel.tab != TabOverview {
+			t.Fatalf("%s reached Thanks", direction)
+		}
+	}
+	panel.View(messages, frame)
+	for _, hit := range panel.hits {
+		if hit.tab == TabChanges && hit.action == Stay {
+			panel.Click(hit.x0, hit.line, messages, frame)
+			if panel.tab != TabChanges {
+				t.Fatal("changes tab is not clickable")
+			}
+			return
+		}
+	}
+	t.Fatal("changes tab has no mouse target")
 }

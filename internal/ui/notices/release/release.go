@@ -136,7 +136,7 @@ func (s *State) Greet(st Store) (string, error) {
 		}
 		return SetupGreeting, nil
 	}
-	if !update.Newer(s.Version, seen) {
+	if !update.Newer(s.Version, seen) && !(update.IsNightly(s.Version) && update.IsRelease(seen)) {
 		return "", st.SetSetting(LastSeenSetting, s.Version)
 	}
 	for _, write := range [][2]string{{WhatsNewFromSetting, seen}, {WhatsNewSetting, s.Version}, {LastSeenSetting, s.Version}} {
@@ -197,8 +197,12 @@ func noticeKind(kind string) notices.Kind {
 // IndexRanges keeps catalog scans out of the paint path. It runs only when
 // startup state or a background GitHub result changes.
 func (s *State) IndexRanges() {
-	s.Available = releaseRange(update.Between(s.Releases, s.Version, s.Latest))
-	s.Installed = releaseRange(update.Between(s.Releases, s.WhatsNewFrom, s.Version))
+	between := update.Between
+	if update.IsNightly(s.Version) {
+		between = update.NightlyBetween
+	}
+	s.Available = releaseRange(between(s.Releases, s.Version, s.Latest))
+	s.Installed = releaseRange(between(s.Releases, s.WhatsNewFrom, s.Version))
 }
 
 func releaseRange(catalog update.ReleaseRange) notices.ReleaseRange {
@@ -347,6 +351,9 @@ func forInstall(dir, version string, force bool, result update.Result) (update.R
 }
 
 func fetchFeed(version string, force bool) FeedMsg {
+	if update.IsNightly(version) {
+		return FeedMsg{Manual: force}
+	}
 	dir, err := config.Dir()
 	if err != nil {
 		return FeedMsg{Failed: true, Manual: force, Err: err}

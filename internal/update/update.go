@@ -27,7 +27,7 @@ const (
 	cacheFile       = "release-catalog.json"
 	legacyCacheFile = "update-check.json"
 	// catalogParser pins catalog parsing, including which releases it retains.
-	catalogParser        = 3
+	catalogParser        = 4
 	checkInterval        = 10 * time.Minute
 	requestBudget        = 4 * time.Second
 	refreshBudget        = 2 * time.Minute
@@ -161,7 +161,7 @@ type Result struct {
 	Releases []Release
 }
 
-// ReleaseRange is the stable release history inside an exclusive/inclusive
+// ReleaseRange is the release history inside an exclusive/inclusive
 // version range. Releases are ordered oldest first for reading. Complete is
 // false when GitHub's bounded catalog did not reach one of the range edges.
 type ReleaseRange struct {
@@ -403,7 +403,12 @@ func fetchReleases(ctx context.Context, etag string, budget time.Duration) ([]Re
 				if !item.Prerelease || item.Author.Login != "github-actions[bot]" || nightlyCount == maxReleases {
 					continue
 				}
-				releases = append(releases, Release{Version: item.TagName, URL: item.HTMLURL, PublishedAt: item.PublishedAt})
+				changes, total := extractChanges(strings.ReplaceAll(item.Body, "## Changes", changesHeading))
+				releases = append(releases, Release{
+					Version: item.TagName, URL: item.HTMLURL, PublishedAt: item.PublishedAt,
+					Headline: "Nightly " + strings.TrimPrefix(item.TagName, "nightly-"),
+					Changes:  changes, TotalChanges: total,
+				})
 				nightlyCount++
 			} else {
 				if _, ok := parseVersion(item.TagName); !ok || item.Prerelease || stableCount == maxReleases {
@@ -748,6 +753,36 @@ func Between(releases []Release, after, through string) ReleaseRange {
 		}
 	}
 	result.Complete = lowerCovered && upperCovered
+	return result
+}
+
+// NightlyBetween selects nightlies by publication time, oldest first.
+func NightlyBetween(releases []Release, after, through string) ReleaseRange {
+	if !IsRelease(after) || !IsNightly(through) {
+		return ReleaseRange{}
+	}
+	var lower, upper Release
+	for _, release := range releases {
+		if release.Version == after && IsNightly(after) {
+			lower = release
+		}
+		if release.Version == through {
+			upper = release
+		}
+	}
+	if upper.Version == "" || lower.PublishedAt.After(upper.PublishedAt) {
+		return ReleaseRange{}
+	}
+	result := ReleaseRange{Complete: lower.Version != ""}
+	for _, release := range releases {
+		if IsNightly(release.Version) && !release.PublishedAt.After(upper.PublishedAt) &&
+			(lower.Version == "" || release.PublishedAt.After(lower.PublishedAt)) {
+			result.Releases = append(result.Releases, release)
+		}
+	}
+	sort.SliceStable(result.Releases, func(i, j int) bool {
+		return result.Releases[i].PublishedAt.Before(result.Releases[j].PublishedAt)
+	})
 	return result
 }
 
