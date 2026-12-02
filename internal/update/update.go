@@ -170,10 +170,13 @@ type ReleaseRange struct {
 }
 
 type cache struct {
-	CheckedAt time.Time     `json:"checked_at"`
-	Parser    int           `json:"parser"`
-	Pages     []releasePage `json:"pages,omitempty"`
-	Releases  []Release     `json:"releases,omitempty"`
+	CheckedAt time.Time `json:"checked_at"`
+	// CheckedFor is the running version whose check wrote the catalog, so a
+	// build the release list no longer holds still waits out the interval.
+	CheckedFor string        `json:"checked_for,omitempty"`
+	Parser     int           `json:"parser"`
+	Pages      []releasePage `json:"pages,omitempty"`
+	Releases   []Release     `json:"releases,omitempty"`
 }
 
 // legacyCache is update-check.json from releases before v0.40.0, whose change rows carry no kind and seed as other.
@@ -278,7 +281,8 @@ func check(ctx context.Context, configDir, current string, force bool, channel s
 	if IsNightly(current) {
 		coversCurrent = catalogHas(cached.Releases, current)
 	}
-	if !force && parsedHere && haveCatalog && cacheFresh(cached.CheckedAt, time.Now()) && coversCurrent {
+	answersCurrent := coversCurrent || cached.CheckedFor == current
+	if !force && parsedHere && haveCatalog && cacheFresh(cached.CheckedAt, time.Now()) && answersCurrent {
 		return resultForChannel(current, cached.Releases, channel), nil
 	}
 
@@ -300,10 +304,11 @@ func check(ctx context.Context, configDir, current string, force bool, channel s
 		return Result{}, err
 	}
 	_ = atomicfile.WriteJSON(cachePath, cache{
-		CheckedAt: time.Now(),
-		Parser:    catalogParser,
-		Pages:     nextPages,
-		Releases:  releases,
+		CheckedAt:  time.Now(),
+		CheckedFor: current,
+		Parser:     catalogParser,
+		Pages:      nextPages,
+		Releases:   releases,
 	}, 0o644)
 	return resultForChannel(current, releases, channel), nil
 }

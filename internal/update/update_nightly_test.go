@@ -1,7 +1,9 @@
 package update
 
 import (
+	"context"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -76,5 +78,26 @@ func TestNightlyBetweenEqualPublicationBounds(t *testing.T) {
 	}
 	if got := resultFor("nightly-33333333", releases); got.Latest != "" {
 		t.Fatalf("current equal-time nightly offered %q", got.Latest)
+	}
+}
+
+func TestUnlistedNightlyWaitsOutTheCheckInterval(t *testing.T) {
+	dir := t.TempDir()
+	var calls atomic.Int32
+	server := releaseServer(t, &calls, "v1.0.0")
+	defer server.Close()
+	defer swapReleasesURL(server.URL)()
+
+	for range 2 {
+		result, err := Check(context.Background(), dir, "nightly-ffffffff")
+		if err != nil || result.Latest != "" {
+			t.Fatalf("result=%+v err=%v", result, err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls=%d, want the second check answered from the catalog the first one wrote", calls.Load())
+	}
+	if _, err := Check(context.Background(), dir, "nightly-eeeeeeee"); err != nil || calls.Load() != 2 {
+		t.Fatalf("err=%v calls=%d, want a fetch for a newly installed nightly", err, calls.Load())
 	}
 }
