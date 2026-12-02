@@ -737,10 +737,10 @@ func TestNightlyPaneKeepsUpdateActionAndReturnCommand(t *testing.T) {
 		ID: "update-nightly-abcdef01", Nightly: true, ReleaseNotes: true,
 		Version: "nightly-abcdef01", From: "nightly-12345678",
 		URL:  RepoURL + "/releases/tag/nightly-abcdef01",
-		Body: []string{"agent-manager update --channel stable returns to stable."},
+		Body: []string{nightlyReturn},
 	}
 	text := strings.Join(paneText(n, TabOverview, "", paneTestWidth), "\n")
-	for _, want := range []string{"Nightly abcdef01", "Update to nightly-abcdef01 and restart", "agent-manager update --channel stable"} {
+	for _, want := range []string{"Nightly abcdef01", "Update to nightly-abcdef01 and restart", "explains how to return to stable"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("nightly pane lacks %q:\n%s", want, text)
 		}

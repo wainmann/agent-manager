@@ -246,8 +246,30 @@ func TestActiveNightlyOffersUpdateWithChanges(t *testing.T) {
 	if len(active) != 1 || active[0].Title != "Nightly abcdef01 available" || !active[0].IsUpdate() {
 		t.Fatalf("nightly notices = %+v", active)
 	}
-	if len(active[0].Releases) != 1 || active[0].Headline != "Nightly abcdef01" || !strings.Contains(strings.Join(active[0].Body, "\n"), "agent-manager update --channel stable") {
+	if len(active[0].Releases) != 1 || active[0].Headline != "Nightly abcdef01" {
 		t.Fatalf("nightly notice = %+v", active[0])
+	}
+	assertGuideWithoutCommand(t, active[0].Body, "return to stable")
+
+	src.Update.Latest = ""
+	src.WhatsNewVersion = src.Update.Version
+	active = NewPanel(nil, nil).Active(src)
+	if len(active) != 1 || active[0].Title != "Updated to Nightly 12345678" {
+		t.Fatalf("installed nightly notices = %+v", active)
+	}
+	assertGuideWithoutCommand(t, active[0].Body, "return to stable")
+}
+
+func assertGuideWithoutCommand(t *testing.T, lines []string, wants ...string) {
+	t.Helper()
+	body := strings.Join(lines, " ")
+	if strings.Contains(body, "agent-manager ") || strings.Contains(body, "--channel") {
+		t.Fatalf("notice body %q spells out a command", body)
+	}
+	for _, want := range append(wants, "installation guide") {
+		if !strings.Contains(body, want) {
+			t.Fatalf("notice body %q lacks %q", body, want)
+		}
 	}
 }
 
@@ -257,11 +279,9 @@ func TestActiveUnlistedNightlyExplainsRecoveryWithoutOfferingAnUpdate(t *testing
 	if len(active) != 1 || active[0].IsUpdate() || active[0].Kind != KindHeadsUp || active[0].Title != "Nightly 12345678 is no longer listed" {
 		t.Fatalf("unlisted notices = %+v", active)
 	}
-	body := strings.Join(active[0].Body, " ")
-	for _, want := range []string{"agent-manager update --channel nightly", "which can be older", "agent-manager update --channel stable"} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("unlisted body %q lacks %q", body, want)
-		}
+	assertGuideWithoutCommand(t, active[0].Body, "latest published nightly", "which can be older", "return to stable")
+	if active[0].Action != "Read about nightly builds" || !strings.HasSuffix(active[0].URL, "/docs/install.md#experimental-nightly-archives") {
+		t.Fatalf("unlisted notice points at %q via %q, want the nightly section of the installation guide", active[0].URL, active[0].Action)
 	}
 	dismissed := NewPanel(map[string]bool{active[0].ID: true}, nil).Active(src)
 	if len(dismissed) != 0 {

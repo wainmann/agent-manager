@@ -59,6 +59,8 @@ func releaseCountLabel(releaseRange ReleaseRange) string {
 	return count
 }
 
+const nightlyReturn = "This build follows nightlies. The installation guide explains how to return to stable."
+
 func unlistedNightly(version string) Notice {
 	return Notice{
 		ID:       "nightly-unlisted-" + version,
@@ -69,9 +71,8 @@ func unlistedNightly(version string) Notice {
 			"The release list no longer includes this nightly, so no published",
 			"nightly can be confirmed newer and none is offered here.",
 			"",
-			"agent-manager update --channel nightly installs the latest published",
-			"nightly, which can be older. agent-manager update --channel stable",
-			"returns to stable.",
+			"The installation guide explains how to install the latest",
+			"published nightly, which can be older, or return to stable.",
 		},
 		URL:    RepoURL + "/blob/main/docs/install.md#experimental-nightly-archives",
 		Action: "Read about nightly builds",
@@ -93,7 +94,7 @@ func (p Panel) Active(src Sources) []Notice {
 		var body []string
 		if src.Update.Nightly {
 			title = "Nightly " + strings.TrimPrefix(src.Update.Latest, "nightly-") + " available"
-			body = []string{"agent-manager update --channel stable returns to stable."}
+			body = []string{nightlyReturn}
 		} else if len(releaseRange.Releases) == 0 {
 			body = []string{"The generated change summary is not available yet; r refreshes it now."}
 		}
@@ -127,7 +128,7 @@ func (p Panel) Active(src Sources) []Notice {
 		if src.Update.Nightly {
 			title = "Updated to Nightly " + strings.TrimPrefix(src.Update.Version, "nightly-")
 			url = RepoURL + "/releases/tag/" + src.Update.Version
-			body = []string{"agent-manager update --channel stable returns to stable."}
+			body = []string{nightlyReturn}
 		}
 		if len(releaseRange.Releases) == 0 && !src.Update.Checked {
 			body = append(body, "Loading the change summary from GitHub…")

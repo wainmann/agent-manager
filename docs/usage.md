@@ -553,8 +553,9 @@ the newest stable release. The running version selects the channel for later
 updates. A nightly update needs the release list to still hold the running
 nightly, so it can confirm the candidate was published after it. When the
 running nightly has expired or been withdrawn, `agent-manager update` exits
-without installing and names the recovery command, and the messages panel shows
-the same advice. `agent-manager update --channel nightly` installs the latest
+without installing and names the recovery command. The messages panel explains
+the same and links to [Installation](install.md#experimental-nightly-archives),
+where the commands are. `agent-manager update --channel nightly` installs the latest
 published nightly, which can be older than the installed build. Package-manager installs use a separate direct binary for nightlies, as
 described in [Installation](install.md#experimental-nightly-archives).
 

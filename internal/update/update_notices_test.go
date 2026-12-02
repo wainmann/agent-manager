@@ -108,7 +108,7 @@ func TestNightlyNoticePath(t *testing.T) {
 				}
 				checkNightlyNotice(t, &panel, active, test.complete, test.rows, test.want, test.absent)
 			} else if len(active) != 1 || active[0].IsUpdate() || active[0].ID != "nightly-unlisted-"+test.current ||
-				!strings.Contains(strings.Join(active[0].Body, " "), "agent-manager update --channel nightly") {
+				!strings.Contains(strings.Join(active[0].Body, " "), "latest published nightly, which can be older") {
 				t.Fatalf("an unlisted running nightly offered %+v, want only the recovery heads-up", active)
 			}
 
@@ -164,7 +164,7 @@ func checkNightlyNotice(t *testing.T, panel *notices.Panel, active []notices.Not
 	frame := notices.Frame{Width: 120, Height: 60, Theme: notices.PanelTheme()}
 	panel.Open(active, notice.ID)
 	overview := ansi.Strip(strings.Join(panel.View(active, frame), "\n"))
-	for _, text := range []string{"Nightly 1234abcd", "agent-manager update --channel stable", "Overview", "Changes"} {
+	for _, text := range []string{"Nightly 1234abcd", "explains how to return to stable", "Overview", "Changes"} {
 		if !strings.Contains(overview, text) {
 			t.Fatalf("overview lacks %q:\n%s", text, overview)
 		}
