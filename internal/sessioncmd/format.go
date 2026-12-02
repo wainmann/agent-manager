@@ -258,6 +258,9 @@ func FormatGroupList(groups []Group) string {
 		if group.Worktree != "" {
 			line += "; worktree=" + group.Worktree
 		}
+		if group.Base != "" {
+			line += "; base=" + group.Base
+		}
 		if group.Archived {
 			line += "; archived"
 		}

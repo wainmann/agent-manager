@@ -17,6 +17,37 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 )
 
+func TestGroupsJSONKeepsStoredWorktreeAndBase(t *testing.T) {
+	for _, worktree := range []string{"on", "off", ""} {
+		t.Run("worktree="+worktree, func(t *testing.T) {
+			configDir := t.TempDir()
+			st := settingsStore(t, configDir)
+			if err := st.AddGroup("project", "", worktree, "main", ""); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			sessions := sessioncmd.NewSessions(configDir, sessioncmd.CLIVocabulary())
+			if err := runGroups(&out, sessions, []string{"--json"}, ""); err != nil {
+				t.Fatal(err)
+			}
+			var groups []map[string]any
+			if err := json.Unmarshal(out.Bytes(), &groups); err != nil {
+				t.Fatal(err)
+			}
+			if len(groups) != 1 || groups[0]["path"] != "project" || groups[0]["base"] != "main" {
+				t.Fatalf("groups JSON = %s", &out)
+			}
+			if got, present := groups[0]["worktree"]; worktree == "" {
+				if present {
+					t.Fatalf("inherited worktree should be omitted: %s", &out)
+				}
+			} else if got != worktree {
+				t.Fatalf("worktree = %v, want %q", got, worktree)
+			}
+		})
+	}
+}
+
 type exitStatus int
 
 func (e exitStatus) Error() string { return "exit status " + strconv.Itoa(int(e)) }

@@ -81,6 +81,14 @@ type Launch struct {
 
 // Saved reports whether a tool started as launch saved conversation id there.
 func Saved(sessionStore, sessionReport, id string, launch Launch) (bool, error) {
+	if sessionStore == "opencode" {
+		snapshot, err := snapshotOpencode(launch.Cwd, launch.Env)
+		if err != nil {
+			return false, fmt.Errorf("cannot read the conversations opencode saved: %w", err)
+		}
+		_, saved := snapshot[id]
+		return saved, nil
+	}
 	if sessionStore != "" {
 		snapshot, ok := snapshotUnder(sessionStore, launch.Cwd, launch.Profile, launch.Env)
 		if !ok {

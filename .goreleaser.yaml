@@ -2,6 +2,9 @@ version: 2
 
 project_name: agent-manager
 
+snapshot:
+  version_template: "nightly-{{ .ShortCommit }}"
+
 builds:
   - env:
       - CGO_ENABLED=0

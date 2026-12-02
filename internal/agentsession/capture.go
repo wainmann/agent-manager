@@ -15,11 +15,15 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	_ "modernc.org/sqlite"
 )
 
@@ -100,7 +104,8 @@ func snapshotUnder(sessionStore, cwd, profile string, env Env) (map[string]int64
 	case "codex":
 		return snapshotCodex(codexRoot(env), cwd)
 	case "opencode":
-		return snapshotOpencode(cwd, env)
+		snapshot, err := snapshotOpencode(cwd, env)
+		return snapshot, err == nil
 	case "gemini":
 		return snapshotGemini(geminiRoot(env), cwd)
 	case "hermes":
@@ -262,10 +267,10 @@ func recaptureCommandCode(root, cwd string, snapshot map[string]int64, claimed m
 	return recaptureCandidates(cands, err, snapshot)
 }
 
-func snapshotOpencode(cwd string, env Env) (map[string]int64, bool) {
-	entries, ok := opencodeSessionListJSON(cwd, env)
-	if !ok {
-		return nil, false
+func snapshotOpencode(cwd string, env Env) (map[string]int64, error) {
+	entries, err := opencodeSessionListJSON(cwd, env)
+	if err != nil {
+		return nil, err
 	}
 	wantCwd := resolvePath(cwd)
 	snapshot := map[string]int64{}
@@ -275,14 +280,14 @@ func snapshotOpencode(cwd string, env Env) (map[string]int64, bool) {
 		}
 		snapshot[e.ID] = e.Updated * int64(time.Millisecond)
 	}
-	return snapshot, true
+	return snapshot, nil
 }
 
 // recaptureOpencode is the snapshot's counterpart: the same one-subprocess
 // list, admitting the conversation whose update time outran the snapshot.
 func recaptureOpencode(cwd string, snapshot map[string]int64, claimed map[string]bool) []candidate {
-	entries, ok := opencodeSessionListJSON(cwd, managerEnv)
-	if !ok {
+	entries, err := opencodeSessionListJSON(cwd, managerEnv)
+	if err != nil {
 		return nil
 	}
 	wantCwd := resolvePath(cwd)
@@ -606,16 +611,198 @@ type opencodeListEntry struct {
 }
 
 // A package variable so tests substitute canned output.
-var opencodeSessionListJSON = func(cwd string, env Env) ([]opencodeListEntry, bool) {
+var opencodeSessionListJSON = func(cwd string, env Env) ([]opencodeListEntry, error) {
 	out, err := runOpencode(cwd, env, "session", "list", "--format", "json", "--standalone")
 	if err != nil {
-		return nil, false
+		return nil, opencodeListError(err, out)
 	}
 	var entries []opencodeListEntry
 	if err := json.Unmarshal(out, &entries); err != nil {
-		return nil, false
+		return nil, opencodeListError(err, out)
 	}
-	return entries, true
+	return entries, nil
+}
+
+const opencodeRedactionInputBytes = 128 << 10
+
+const opencodeSecretKey = `[a-z0-9_.-]*(?:token|secret|password|passwd|pwd|(?:api[ _-]?)?key|authorization|proxy[ _-]?auth|credential|bearer|pass|auth|cookie|session)[a-z0-9_.-]*`
+
+var (
+	opencodeEscapes       = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\/`, `/`, `\'`, `'`)
+	opencodeURLUserinfo   = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/?#"\\]*@`)
+	opencodeAuthValue     = regexp.MustCompile(`(?i)\b((?:bearer|basic)\s+)`)
+	opencodeAuthHeader    = regexp.MustCompile(`(?i)((?:proxy[-_])?authorization[ \t]*[:=][ \t]*|(?:set[-_])?cookie[ \t]*:[ \t]*)`)
+	opencodeQuotedHeader  = regexp.MustCompile(`(?i)(\\*["'](?:proxy[-_])?authorization\\*["'][ \t]*[:=][ \t]*|\\*["'](?:set[-_])?cookie\\*["'][ \t]*:[ \t]*)`)
+	opencodeQuotedSecret  = regexp.MustCompile(`(?i)(["']` + opencodeSecretKey + `["']\s*[:=]\s*)`)
+	opencodeSecretPair    = regexp.MustCompile(`(?i)(` + opencodeSecretKey + `\s*[:=]\s*)`)
+	opencodeSecretFlag    = regexp.MustCompile(`(?i)(--?` + opencodeSecretKey + `[ \t]+)`)
+	opencodeBareToken     = regexp.MustCompile(`(?i)\b(?:sk-|gh[a-z]_|github_pat_|xox[a-z]-|AKIA)[^\s"'\\]+`)
+	opencodeOmittedStderr = regexp.MustCompile(`\n\.\.\. omitting [0-9]+ bytes \.\.\.\n`)
+)
+
+func opencodeListError(err error, stdout []byte) error {
+	output := stdout
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && len(strings.TrimSpace(string(exitErr.Stderr))) != 0 {
+		output = exitErr.Stderr
+		// The omitted middle may hold the key needed to redact the retained suffix.
+		if opencodeOmittedStderr.Match(output) {
+			output = []byte("[stderr omitted after truncation]")
+		}
+	}
+	if len(output) > opencodeRedactionInputBytes {
+		output = []byte("[output omitted after input limit]")
+	}
+	redact := func(text string) string {
+		if len(text) > opencodeRedactionInputBytes {
+			return "[diagnostic omitted after input limit]"
+		}
+		text = ansi.Strip(text)
+		// Redact before unescaping so quotes inside a secret cannot end its value.
+		for {
+			if len(text) > opencodeRedactionInputBytes {
+				return "[diagnostic omitted after input limit]"
+			}
+			// Overlapping matches must not erase a key before its value is redacted.
+			masked := make([]bool, len(text))
+			quotedEnds, literalEnds, secretEnds := opencodeValueEnds(text)
+			lineEnds := make([]int, len(text)+1)
+			lineEnd := len(text)
+			for index := len(text); index >= 0; index-- {
+				if index < len(text) && (text[index] == '\r' || text[index] == '\n') {
+					lineEnd = index
+				}
+				lineEnds[index] = lineEnd
+			}
+			var headers, headerMatches [][]int
+			for _, pattern := range []*regexp.Regexp{opencodeAuthHeader, opencodeQuotedHeader} {
+				skipUntil := 0
+				for _, match := range pattern.FindAllStringSubmatchIndex(text, -1) {
+					start := match[3]
+					end := quotedEnds[start]
+					if end == 0 && pattern == opencodeAuthHeader {
+						if lineEnds[start] == start && start > 0 && (text[start-1] == ' ' || text[start-1] == '\t') {
+							start--
+						}
+						end = lineEnds[start]
+					}
+					if end <= start {
+						continue
+					}
+					match[1], match[3] = end, start
+					headerMatches = append(headerMatches, match)
+					if match[0] >= skipUntil {
+						headers = append(headers, match)
+						skipUntil = end
+					}
+				}
+			}
+			headerEnds := make([]int, len(text))
+			for _, header := range headers {
+				for index := header[3]; index < header[1]; index++ {
+					if headerEnds[index] == 0 || header[1] < headerEnds[index] {
+						headerEnds[index] = header[1]
+					}
+				}
+			}
+			coverage := make([]int, len(text)+1)
+			mask := func(matchStart, start, end int, clipHeader bool) {
+				if boundary := headerEnds[matchStart]; clipHeader && boundary != 0 {
+					end = min(end, boundary)
+				}
+				if start < end {
+					coverage[start]++
+					coverage[end]--
+				}
+			}
+			for _, header := range headerMatches {
+				mask(header[0], header[3], header[1], true)
+			}
+			for _, match := range opencodeURLUserinfo.FindAllStringSubmatchIndex(text, -1) {
+				mask(match[0], match[3], match[1]-1, true)
+			}
+			for _, pattern := range []*regexp.Regexp{opencodeQuotedSecret, opencodeSecretPair, opencodeSecretFlag, opencodeAuthValue} {
+				for _, match := range pattern.FindAllStringSubmatchIndex(text, -1) {
+					matchStart := match[0]
+					if pattern == opencodeSecretFlag && matchStart != 0 {
+						if !strings.ContainsRune(" \t\n\f\r\"'", rune(text[matchStart-1])) {
+							continue
+						}
+						matchStart--
+						if headerEnds[matchStart] == match[0] {
+							matchStart = match[0]
+						}
+					}
+					start := match[1]
+					end := secretEnds[start]
+					if pattern == opencodeQuotedSecret {
+						end = literalEnds[start]
+					}
+					clipHeader := pattern != opencodeSecretFlag || headerEnds[matchStart] != lineEnds[matchStart]
+					mask(matchStart, start, end, clipHeader)
+				}
+			}
+			depth := 0
+			for index := range masked {
+				depth += coverage[index]
+				masked[index] = depth > 0
+			}
+			// Keep header delimiters so decoding passes retain the value boundary.
+			for _, header := range headers {
+				start, end := header[3], header[1]
+				value := text[start:end]
+				quoted := strings.TrimLeft(value, `\`)
+				if quoted == "" || quoted[0] != '"' && quoted[0] != '\'' {
+					continue
+				}
+				width := len(value) - len(quoted) + 1
+				if len(value) < 2*width || value[:width] != value[len(value)-width:] {
+					continue
+				}
+				for index := 0; index < width; index++ {
+					masked[start+index], masked[end-index-1] = false, false
+				}
+			}
+			var redacted strings.Builder
+			for index := 0; index < len(text); index++ {
+				if !masked[index] {
+					redacted.WriteByte(text[index])
+				} else if index == 0 || !masked[index-1] {
+					redacted.WriteString("[REDACTED]")
+				}
+			}
+			text = redacted.String()
+			unescaped := opencodeEscapes.Replace(text)
+			if unescaped == text {
+				break
+			}
+			text = unescaped
+		}
+		// Token-like field names must survive decoding until their values are masked.
+		text = opencodeBareToken.ReplaceAllString(text, "[REDACTED]")
+		text = strings.Map(func(char rune) rune {
+			if unicode.IsControl(char) {
+				return ' '
+			}
+			return char
+		}, text)
+		return strings.Join(strings.Fields(text), " ")
+	}
+	detail := redact(string(output))
+	// Keep the final 384 bytes so the failure survives verbose startup logs in MCP errors.
+	const tailBytes = 384
+	if len(detail) > tailBytes {
+		detail = detail[len(detail)-tailBytes:]
+		for !utf8.RuneStart(detail[0]) {
+			detail = detail[1:]
+		}
+		detail = "..." + detail
+	}
+	message := redact(err.Error())
+	if detail != "" {
+		message += ": " + detail
+	}
+	return errors.New(message)
 }
 
 // candidate is a store entry that could be the session's conversation,
@@ -738,8 +925,8 @@ func codexMeta(path string) (id, cwd string, err error) {
 // keeps those whose directory matches and that were created at or after
 // launch, and returns the earliest such conversation not already claimed.
 func captureOpencode(cwd string, launchedAt time.Time, claimed map[string]bool) (string, bool) {
-	entries, ok := opencodeSessionListJSON(cwd, managerEnv)
-	if !ok {
+	entries, err := opencodeSessionListJSON(cwd, managerEnv)
+	if err != nil {
 		return "", false
 	}
 	cutoff := launchedAt.Add(-clockSlack)
