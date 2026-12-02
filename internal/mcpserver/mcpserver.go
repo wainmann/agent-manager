@@ -722,7 +722,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 
 	addTool(server, noCaller, &mcp.Tool{
 		Name: "list_groups",
-		Description: "List the groups sessions and terminals are filed under, with each group's default directory, worktree default and session count. " +
+		Description: "List the groups sessions and terminals are filed under, with each group's default directory, worktree default, base ref and session count. " +
 			"Call before passing a group to create_session or create_terminal, since a group must already exist. " +
 			"Groups on the user's SSH connections follow this machine's with host set; pass that host beside the path.",
 		Annotations: toolAnnotations(true, false, false),

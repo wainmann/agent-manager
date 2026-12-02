@@ -2,7 +2,7 @@
 * @YoanWai @wainmann/collaborators
 
 # Maintainer-only: everything under .github (workflows, this file, templates),
-# security, governance, installers, Go modules, license, and release publishing.
+# security, governance, installers, license, and release publishing.
 /.github/ @YoanWai
 /SECURITY.md @YoanWai
 /GOVERNANCE.md @YoanWai
@@ -10,7 +10,9 @@
 /.goreleaser.yaml @YoanWai
 /install.sh @YoanWai
 /install.ps1 @YoanWai
-/go.mod @YoanWai
-/go.sum @YoanWai
+# Go module files: maintainer or the review team, so dependency updates
+# get a reviewer request and can merge after approval and green checks.
+/go.mod @YoanWai @wainmann/collaborators
+/go.sum @YoanWai @wainmann/collaborators
 /LICENSE @YoanWai
 /NOTICE @YoanWai
