@@ -550,12 +550,20 @@ A stable build follows stable releases. A nightly build follows newer nightlies.
 For a direct install, `agent-manager update --channel nightly` opts in to the
 newest published nightly, and `agent-manager update --channel stable` returns to
 the newest stable release. The running version selects the channel for later
-updates. Package-manager installs use a separate direct binary for nightlies, as
+updates. A nightly update needs the release list to still hold the running
+nightly, so it can confirm the candidate was published after it. When the
+running nightly has expired or been withdrawn, `agent-manager update` exits
+without installing and names the recovery command, and the messages panel shows
+the same advice. `agent-manager update --channel nightly` installs the latest
+published nightly, which can be older than the installed build. Package-manager installs use a separate direct binary for nightlies, as
 described in [Installation](install.md#experimental-nightly-archives).
 
 Nightly update notices list the changes since the previous nightly, with their
 scope and author. The first nightly uses the latest stable release as its base.
-The messages panel marks a partial history when older nightlies have expired.
+The messages panel marks a partial history when older nightlies have expired,
+and notes when a nightly's notes list only its latest 100 commits. Moving
+between stable and nightly shows what is now installed. A move to an older
+build on the same channel shows nothing.
 
 ## Reporting a bug or an idea
 

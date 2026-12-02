@@ -41,10 +41,12 @@ func TestNightlyNoticePath(t *testing.T) {
 		name, current string
 		complete      bool
 		first         bool
+		capped        bool
 		rows          int
 		want, absent  []string
 	}{
-		{name: "normal", current: "nightly-ffffffff", complete: true, rows: 3, want: []string{"Show the nightly history", "Keep changes readable", "Explain nightly updates", "@alice", "@bob", "@carol", "Workspace", "UI", "Update"}, absent: []string{"Keep older shells usable"}},
+		{name: "normal", current: "nightly-ffffffff", complete: true, rows: 3, want: []string{"Show the nightly history", "Keep changes readable", "Explain nightly updates", "@alice", "@bob", "@carol", "Workspace", "UI", "Update"}, absent: []string{"Keep older shells usable", "commits are listed"}},
+		{name: "capped changes", current: "nightly-ffffffff", complete: true, capped: true, rows: 3, want: []string{"Keep changes readable", "Only the latest 2 commits are listed."}},
 		{name: "aged out running tag", current: "nightly-00000000", rows: 4, want: []string{"Keep older shells usable", "Show the nightly history", "Keep changes readable", "@older", "covers part of this range"}},
 		{name: "first nightly since stable", current: "nightly-00000000", first: true, rows: 2, want: []string{"Keep changes readable", "Explain nightly updates", "@bob", "@carol"}, absent: []string{"Show the nightly history", "Keep stable notices"}},
 	} {
@@ -52,6 +54,21 @@ func TestNightlyNoticePath(t *testing.T) {
 			body := raw
 			if test.first {
 				body, err = json.Marshal(fixtures[3:])
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.capped {
+				var releases []map[string]any
+				if err := json.Unmarshal(body, &releases); err != nil {
+					t.Fatal(err)
+				}
+				for _, release := range releases {
+					if release["tag_name"] == "nightly-1234abcd" {
+						release["body"] = strings.Replace(release["body"].(string), "\n\n## Verify", "\n\nShowing the latest 100 first-parent commits.\n\n## Verify", 1)
+					}
+				}
+				body, err = json.Marshal(releases)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -85,10 +102,15 @@ func TestNightlyNoticePath(t *testing.T) {
 			source := state.Sources()
 			source.Store = true
 			active := panel.Active(source)
-			if len(active) != 1 || !active[0].IsUpdate() || active[0].Version != "nightly-1234abcd" {
-				t.Fatalf("available notices = %+v", active)
+			if test.complete {
+				if len(active) != 1 || !active[0].IsUpdate() || active[0].Version != "nightly-1234abcd" {
+					t.Fatalf("available notices = %+v", active)
+				}
+				checkNightlyNotice(t, &panel, active, test.complete, test.rows, test.want, test.absent)
+			} else if len(active) != 1 || active[0].IsUpdate() || active[0].ID != "nightly-unlisted-"+test.current ||
+				!strings.Contains(strings.Join(active[0].Body, " "), "agent-manager update --channel nightly") {
+				t.Fatalf("an unlisted running nightly offered %+v, want only the recovery heads-up", active)
 			}
-			checkNightlyNotice(t, &panel, active, test.complete, test.rows, test.want, test.absent)
 
 			if test.first {
 				if err := settings.SetSetting(releaseui.LastSeenSetting, "v0.50.0"); err != nil {

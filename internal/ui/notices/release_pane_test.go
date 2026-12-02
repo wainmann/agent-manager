@@ -798,3 +798,26 @@ func TestNightlyTabsHaveMatchingKeyboardAndMouseNavigation(t *testing.T) {
 	}
 	t.Fatal("changes tab has no mouse target")
 }
+
+func TestTruncatedNightlyChangesDiscloseCommitCap(t *testing.T) {
+	const note = "Only the latest 2 commits are listed."
+	release := Release{
+		Version:          "nightly-1234abcd",
+		Changes:          []Change{{Kind: KindFix, Text: "Keep the pane readable"}, {Kind: KindOther, Text: "Tidy the docs"}},
+		TotalChanges:     2,
+		ChangesTruncated: true,
+	}
+	for _, filter := range []string{"", KindFix, KindOther} {
+		rows := paneText(updatedNotice(t, release), TabChanges, filter, paneTestWidth)
+		if rowIndex(rows, note) < 0 {
+			t.Fatalf("filter %q lost the cap disclosure:\n%s", filter, strings.Join(rows, "\n"))
+		}
+	}
+	if rows := paneText(updatedNotice(t, release), TabChanges, KindFeature, paneTestWidth); rowIndex(rows, note) >= 0 {
+		t.Fatalf("a filter with no rows still shows the cap:\n%s", strings.Join(rows, "\n"))
+	}
+	release.ChangesTruncated = false
+	if rows := paneText(updatedNotice(t, release), TabChanges, "", paneTestWidth); rowIndex(rows, "commits are listed") >= 0 {
+		t.Fatalf("uncapped release has a cap disclosure:\n%s", strings.Join(rows, "\n"))
+	}
+}

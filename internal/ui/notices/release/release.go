@@ -136,8 +136,15 @@ func (s *State) Greet(st Store) (string, error) {
 		}
 		return SetupGreeting, nil
 	}
-	if !update.Newer(s.Version, seen) && !(update.IsNightly(s.Version) && update.IsRelease(seen)) {
-		return "", st.SetSetting(LastSeenSetting, s.Version)
+	if !upgraded(s.Releases, seen, s.Version) {
+		for _, write := range [][2]string{{WhatsNewFromSetting, ""}, {WhatsNewSetting, ""}, {LastSeenSetting, s.Version}} {
+			if err := st.SetSetting(write[0], write[1]); err != nil {
+				return "", err
+			}
+		}
+		s.WhatsNewFrom, s.WhatsNewVersion = "", ""
+		s.IndexRanges()
+		return "", nil
 	}
 	for _, write := range [][2]string{{WhatsNewFromSetting, seen}, {WhatsNewSetting, s.Version}, {LastSeenSetting, s.Version}} {
 		if err := st.SetSetting(write[0], write[1]); err != nil {
@@ -148,6 +155,22 @@ func (s *State) Greet(st Store) (string, error) {
 	s.WhatsNewVersion = s.Version
 	s.IndexRanges()
 	return "whatsnew-" + s.Version, nil
+}
+
+// upgraded is true for a channel move or a newer build. A nightly the catalog
+// cannot place before seen counts as newer, since boundaries expire.
+func upgraded(releases []update.Release, seen, current string) bool {
+	if !update.IsRelease(seen) || !update.IsRelease(current) {
+		return false
+	}
+	if update.IsNightly(seen) != update.IsNightly(current) {
+		return true
+	}
+	if !update.IsNightly(current) {
+		return update.Newer(current, seen)
+	}
+	older := update.NightlyBetween(releases, current, seen)
+	return !older.Complete || len(older.Releases) == 0
 }
 
 func (s *State) Sources() notices.Sources {
@@ -169,6 +192,7 @@ func (s *State) Sources() notices.Sources {
 	return notices.Sources{
 		Update: notices.Update{
 			Nightly:    update.IsNightly(s.Version),
+			Unlisted:   s.Checked && update.NightlyUnlisted(s.Releases, s.Version),
 			Version:    s.Version,
 			Latest:     s.Latest,
 			URL:        s.URL,
@@ -203,6 +227,9 @@ func (s *State) IndexRanges() {
 	}
 	s.Available = releaseRange(between(s.Releases, s.Version, s.Latest))
 	s.Installed = releaseRange(between(s.Releases, s.WhatsNewFrom, s.Version))
+	if update.IsNightly(s.WhatsNewFrom) && !update.IsNightly(s.Version) {
+		s.Installed = releaseRange(update.Only(s.Releases, s.Version))
+	}
 }
 
 func releaseRange(catalog update.ReleaseRange) notices.ReleaseRange {
@@ -221,15 +248,16 @@ func releaseRange(catalog update.ReleaseRange) notices.ReleaseRange {
 			thanks[i] = notices.Thanks{Handle: entry.Handle, Group: entry.Group, Text: entry.Text, Refs: entry.Refs}
 		}
 		out.Releases = append(out.Releases, notices.Release{
-			Version:      release.Version,
-			URL:          release.URL,
-			PublishedAt:  release.PublishedAt,
-			Headline:     release.Headline,
-			Summary:      release.Summary,
-			Highlights:   highlights,
-			Thanks:       thanks,
-			Changes:      changes,
-			TotalChanges: release.TotalChanges,
+			Version:          release.Version,
+			URL:              release.URL,
+			PublishedAt:      release.PublishedAt,
+			Headline:         release.Headline,
+			Summary:          release.Summary,
+			Highlights:       highlights,
+			Thanks:           thanks,
+			Changes:          changes,
+			TotalChanges:     release.TotalChanges,
+			ChangesTruncated: release.ChangesTruncated,
 		})
 	}
 	return out

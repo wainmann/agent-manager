@@ -13,7 +13,9 @@ import (
 // Update is what the root knows of releases: this build, a newer release,
 // the ranges either side of it, and the refresh and self-update in flight.
 type Update struct {
-	Nightly    bool
+	Nightly bool
+	// Unlisted is a running nightly the checked release list no longer holds.
+	Unlisted   bool
 	Version    string
 	Latest     string
 	URL        string
@@ -57,6 +59,25 @@ func releaseCountLabel(releaseRange ReleaseRange) string {
 	return count
 }
 
+func unlistedNightly(version string) Notice {
+	return Notice{
+		ID:       "nightly-unlisted-" + version,
+		Kind:     KindHeadsUp,
+		Subtitle: "Newer nightlies cannot be confirmed",
+		Title:    "Nightly " + strings.TrimPrefix(version, "nightly-") + " is no longer listed",
+		Body: []string{
+			"The release list no longer includes this nightly, so no published",
+			"nightly can be confirmed newer and none is offered here.",
+			"",
+			"agent-manager update --channel nightly installs the latest published",
+			"nightly, which can be older. agent-manager update --channel stable",
+			"returns to stable.",
+		},
+		URL:    RepoURL + "/blob/main/docs/install.md#experimental-nightly-archives",
+		Action: "Read about nightly builds",
+	}
+}
+
 // Active is every notice the user has not dismissed, in display order.
 func (p Panel) Active(src Sources) []Notice {
 	if !src.Store {
@@ -91,6 +112,9 @@ func (p Panel) Active(src Sources) []Notice {
 			From:          src.Update.Version,
 			URL:           src.Update.URL,
 		})
+	}
+	if src.Update.Unlisted {
+		notices = append(notices, unlistedNightly(src.Update.Version))
 	}
 	if src.WhatsNewVersion == src.Update.Version {
 		releaseRange := src.Update.Installed

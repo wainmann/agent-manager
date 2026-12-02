@@ -250,3 +250,25 @@ func TestActiveNightlyOffersUpdateWithChanges(t *testing.T) {
 		t.Fatalf("nightly notice = %+v", active[0])
 	}
 }
+
+func TestActiveUnlistedNightlyExplainsRecoveryWithoutOfferingAnUpdate(t *testing.T) {
+	src := Sources{Store: true, Update: Update{Nightly: true, Unlisted: true, Version: "nightly-12345678", Checked: true}}
+	active := NewPanel(nil, nil).Active(src)
+	if len(active) != 1 || active[0].IsUpdate() || active[0].Kind != KindHeadsUp || active[0].Title != "Nightly 12345678 is no longer listed" {
+		t.Fatalf("unlisted notices = %+v", active)
+	}
+	body := strings.Join(active[0].Body, " ")
+	for _, want := range []string{"agent-manager update --channel nightly", "which can be older", "agent-manager update --channel stable"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("unlisted body %q lacks %q", body, want)
+		}
+	}
+	dismissed := NewPanel(map[string]bool{active[0].ID: true}, nil).Active(src)
+	if len(dismissed) != 0 {
+		t.Fatalf("dismissed unlisted notice came back: %+v", dismissed)
+	}
+	src.Update.Unlisted = false
+	if active := NewPanel(nil, nil).Active(src); len(active) != 0 {
+		t.Fatalf("listed nightly shows %+v", active)
+	}
+}

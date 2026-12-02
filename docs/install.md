@@ -233,7 +233,13 @@ Verify provenance with `gh attestation verify <archive> --repo wainmann/agent-ma
 For a direct install, opt in with `agent-manager update --channel nightly`.
 The installed binary's version selects the update channel. A `nightly-<8 hex>`
 build checks for newer published nightlies, and both `agent-manager update` and
-the TUI update action install them in place. Release highlights and
+the TUI update action install them in place. A nightly counts as newer only when
+the release list still holds the running nightly and the candidate was published
+after it. When the running nightly has expired or been withdrawn, the release
+list can no longer prove a newer build, so neither path updates on its own. The
+messages panel says so, and `agent-manager update` exits with the recovery
+command. `agent-manager update --channel nightly` then installs the latest
+published nightly, which can be older. Release highlights and
 version-bounded feed messages stay stable-only. Return to the newest stable
 release with `agent-manager update --channel stable`.
 

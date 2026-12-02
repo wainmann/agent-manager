@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/feed"
+	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/ui/notices"
 	"github.com/YoanWai/agent-manager/internal/update"
 )
@@ -176,5 +177,94 @@ func TestNightlyApplyUsesTheInPlaceUpdate(t *testing.T) {
 	msg := s.Apply()().(AppliedMsg)
 	if !applied || msg.Err != nil || msg.Path == "" {
 		t.Fatalf("nightly apply = %+v, applied %v", msg, applied)
+	}
+}
+
+func TestGreetChannelChangesAndDowngrades(t *testing.T) {
+	published := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
+	catalog := []update.Release{
+		{Version: "v0.50.0", Changes: []update.Change{{Kind: update.KindFix, Text: "Installed stable change"}}, TotalChanges: 1},
+		{Version: "v0.49.0"},
+		{Version: "nightly-11111111", ID: 1, PublishedAt: published},
+		{Version: "nightly-22222222", ID: 2, PublishedAt: published},
+	}
+	for _, test := range []struct {
+		name, seen, current string
+		greet               bool
+	}{
+		{name: "stable to nightly", seen: "v0.50.0", current: "nightly-22222222", greet: true},
+		{name: "nightly to stable", seen: "nightly-22222222", current: "v0.50.0", greet: true},
+		{name: "stable downgrade", seen: "v0.50.0", current: "v0.49.0"},
+		{name: "nightly downgrade at equal timestamp", seen: "nightly-22222222", current: "nightly-11111111"},
+		{name: "nightly upgrade at equal timestamp", seen: "nightly-11111111", current: "nightly-22222222", greet: true},
+		{name: "nightly unknown boundary", seen: "nightly-00000000", current: "nightly-22222222", greet: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			settings, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer settings.Close()
+			for _, write := range [][2]string{{LastSeenSetting, test.seen}, {WhatsNewSetting, test.seen}, {WhatsNewFromSetting, "v0.48.0"}} {
+				if err := settings.SetSetting(write[0], write[1]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			state := New(settings, test.current)
+			state.Releases = catalog
+			greeting, err := state.Greet(settings)
+			wantID, wantFrom, wantVersion := "", "", ""
+			if test.greet {
+				wantID, wantFrom, wantVersion = "whatsnew-"+test.current, test.seen, test.current
+			}
+			if err != nil || greeting != wantID {
+				t.Fatalf("greeting = %q, %v, want %q", greeting, err, wantID)
+			}
+			for _, check := range [][2]string{{LastSeenSetting, test.current}, {WhatsNewSetting, wantVersion}, {WhatsNewFromSetting, wantFrom}} {
+				if value, err := settings.Setting(check[0]); err != nil || value != check[1] {
+					t.Fatalf("%s = %q, %v, want %q", check[0], value, err, check[1])
+				}
+			}
+			if test.greet {
+				panel := notices.NewPanel(nil, nil)
+				source := state.Sources()
+				source.Store = true
+				active := panel.Active(source)
+				if len(active) != 1 || active[0].ID != wantID || len(active[0].Releases) == 0 {
+					t.Fatalf("installed notice = %+v", active)
+				}
+				if test.name == "nightly to stable" && (len(active[0].Releases) != 1 || !active[0].RangeComplete) {
+					t.Fatalf("a move to stable shows %d releases, complete=%v, want only the installed one", len(active[0].Releases), active[0].RangeComplete)
+				}
+				last := active[0].Releases[len(active[0].Releases)-1]
+				if last.Version != test.current {
+					t.Fatalf("installed notice ends at %q, want %q", last.Version, test.current)
+				}
+			}
+			if state.WhatsNewFrom != wantFrom || state.WhatsNewVersion != wantVersion {
+				t.Fatalf("in-memory greeting = %q -> %q, want %q -> %q", state.WhatsNewFrom, state.WhatsNewVersion, wantFrom, wantVersion)
+			}
+			reopened := New(settings, test.current)
+			if greeting, err := reopened.Greet(settings); err != nil || greeting != "" {
+				t.Fatalf("restart repeated greeting %q, %v", greeting, err)
+			}
+		})
+	}
+}
+
+func TestUnlistedNightlyWaitsForACheckedCatalog(t *testing.T) {
+	settings, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer settings.Close()
+	state := New(settings, "nightly-ffffffff")
+	state.Releases = []update.Release{{Version: "nightly-1234abcd", PublishedAt: time.Now()}}
+	if state.Sources().Update.Unlisted {
+		t.Fatal("a cached catalog from before this install marked it unlisted")
+	}
+	state.Checked = true
+	if !state.Sources().Update.Unlisted {
+		t.Fatal("a checked catalog without the running nightly did not mark it unlisted")
 	}
 }
