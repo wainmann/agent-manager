@@ -295,7 +295,7 @@ $entries = @($userPath -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $
 
 ### Settings and state
 
-Removing the binary keeps your settings, sessions and caches. They live in one directory. It is `AGENT_MANAGER_CONFIG_DIR` when that is set, otherwise `agent-manager` under `XDG_CONFIG_HOME` when that is set, otherwise `agent-manager` under your OS user config directory. It holds `state.db`, the release and message caches, and the generated hook and MCP files the launches load. On macOS it also holds the notification helper app. Delete it to remove everything:
+Removing the binary keeps your settings, sessions and caches. They live in one directory. It is `AGENT_MANAGER_CONFIG_DIR` when that is set, otherwise `agent-manager` under `XDG_CONFIG_HOME` when that is set (it must be an absolute path, and a relative value is an error), otherwise `agent-manager` under your OS user config directory. It holds `state.db`, the release and message caches, and the generated hook and MCP files the launches load. On macOS it also holds the notification helper app. Delete it to remove everything:
 
 ```bash
 rm -rf ~/Library/Application\ Support/agent-manager        # macOS
