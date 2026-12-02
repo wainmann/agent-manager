@@ -90,6 +90,8 @@ jobs:
           echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum -c -
           tar -xzf actionlint.tar.gz -C "$RUNNER_TEMP" actionlint
           rm actionlint.tar.gz
+      - name: Test nightly notes selectors
+        run: python3 tools/testing/test_nightly_notes.py
       - name: Lint workflows
         run: '"$RUNNER_TEMP/actionlint" -color'
 

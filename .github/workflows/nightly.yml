@@ -145,8 +145,9 @@ jobs:
           if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json" &&
             previous=$(jq -r '
               [.[][] | select(.draft | not)] as $published
-              | ($published | map(select(.prerelease and (.tag_name | test("^nightly-[0-9a-f]{8}$"))))
-                | max_by(.published_at) | .tag_name)
+              | ($published | map(select(.prerelease and .author.login == "github-actions[bot]"
+                  and (.tag_name | test("^nightly-[0-9a-f]{8}$"))))
+                | max_by([.published_at, .id, .tag_name]) | .tag_name)
               // ($published | map(select((.prerelease | not) and (.tag_name | test("^v?[0-9]+\\.[0-9]+\\.[0-9]+$"))))
                 | max_by(.tag_name | ltrimstr("v") | split(".") | map(tonumber)) | .tag_name)
               // empty
@@ -213,7 +214,7 @@ jobs:
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
           jq -r '[.[][] | select(.tag_name | startswith("nightly-"))
             | select(.prerelease and (.draft | not) and .author.login == "github-actions[bot]")]
-            | sort_by(.published_at) | reverse | .[5:][] | .tag_name' \
+            | sort_by([.published_at, .id, .tag_name]) | reverse | .[5:][] | .tag_name' \
             "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/expired-nightlies.txt"
           while IFS= read -r tag; do
             gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag -y
