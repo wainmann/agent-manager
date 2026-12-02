@@ -79,8 +79,15 @@ func runUpdateCommand(t *testing.T, executable, base, version, configDir string,
 	t.Helper()
 	commandArgs := []string{"-test.run=^TestUpdateCommandProcess$", "--", base, version, configDir}
 	command := exec.Command(executable, append(commandArgs, args...)...)
-	output, err := command.CombinedOutput()
-	return string(output), err
+	var stdout, stderr bytes.Buffer
+	command.Stdout, command.Stderr = &stdout, &stderr
+	err := command.Run()
+	for _, arg := range args {
+		if arg == "--json" && err == nil && !json.Valid(stdout.Bytes()) {
+			t.Fatalf("JSON command stdout = %q, stderr = %q", stdout.String(), stderr.String())
+		}
+	}
+	return stdout.String() + stderr.String(), err
 }
 
 func copyUpdateCommand(t *testing.T, managed bool) string {
@@ -145,11 +152,20 @@ func TestUpdateCommandChannels(t *testing.T) {
 		install     bool
 		wrongSigner bool
 		managed     bool
+		// withdrawn drops the running nightly-ffffffff from the list and keeps
+		// an older nightly in its place; newerRunning publishes it after commandNightly.
+		withdrawn    bool
+		newerRunning bool
+		wantErr      bool
 	}{
 		{name: "stable follows stable on page two", version: "v0.48.0", want: "updated to v0.49.0", install: true},
 		{name: "current stable never sees nightly", version: "v0.49.0", want: "already up to date"},
 		{name: "nightly follows published date", version: "nightly-ffffffff", want: "updated to " + commandNightly, install: true},
-		{name: "aged out nightly", version: "nightly-00000000", want: "updated to " + commandNightly, install: true},
+		{name: "withdrawn newer nightly does not roll back", version: "nightly-ffffffff", withdrawn: true, want: "no longer includes nightly-ffffffff", wantErr: true},
+		{name: "explicit recovery after withdrawal", version: "nightly-ffffffff", withdrawn: true, args: []string{"--channel", "nightly"}, want: "which can be older.\nupdating to " + commandNightly, install: true},
+		{name: "explicit recovery json keeps stdout to the record", version: "nightly-ffffffff", withdrawn: true, args: []string{"--channel", "nightly", "--json"}, want: "{\n  \"version\": \"" + commandNightly + "\"\n}\nthe release list no longer includes", install: true},
+		{name: "listed newer running nightly stays", version: "nightly-ffffffff", newerRunning: true, want: "already up to date"},
+		{name: "explicit channel never rolls back a listed nightly", version: "nightly-ffffffff", newerRunning: true, args: []string{"--channel", "nightly"}, want: "already up to date"},
 		{name: "same nightly", version: commandNightly, want: "already up to date"},
 		{name: "opt in", version: "v0.49.0", args: []string{"--channel", "nightly"}, want: "updated to " + commandNightly, install: true},
 		{name: "return stable", version: commandNightly, args: []string{"--channel", "stable"}, want: "updated to v0.49.0", install: true},
@@ -167,7 +183,14 @@ func TestUpdateCommandChannels(t *testing.T) {
 					pages.Add(1)
 					if r.URL.Query().Get("page") == "1" {
 						w.Header().Set("Link", "</releases?page=2>; rel=\"next\"")
-						fmt.Fprint(w, `[{"tag_name":"nightly-ffffffff","prerelease":true,"author":{"login":"github-actions[bot]"},"html_url":"https://github.com/wainmann/agent-manager/releases/tag/nightly-ffffffff","published_at":"2026-11-01T00:00:00Z"},{"tag_name":"nightly-eeeeeeee","prerelease":true,"author":{"login":"somebody"},"html_url":"https://github.com/wainmann/agent-manager/releases/tag/nightly-eeeeeeee","published_at":"2026-12-03T00:00:00Z"},{"tag_name":"nightly-dddddddd","prerelease":true,"draft":true,"author":{"login":"github-actions[bot]"},"html_url":"https://github.com/wainmann/agent-manager/releases/tag/nightly-dddddddd","published_at":"2026-12-04T00:00:00Z"}]`)
+						listedTag, listedAt := "nightly-ffffffff", "2026-11-01T00:00:00Z"
+						if test.withdrawn {
+							listedTag = "nightly-99999999"
+						}
+						if test.newerRunning {
+							listedAt = "2026-12-05T00:00:00Z"
+						}
+						fmt.Fprintf(w, `[{"tag_name":%q,"prerelease":true,"author":{"login":"github-actions[bot]"},"html_url":"https://github.com/wainmann/agent-manager/releases/tag/%s","published_at":%q},{"tag_name":"nightly-eeeeeeee","prerelease":true,"author":{"login":"somebody"},"html_url":"https://github.com/wainmann/agent-manager/releases/tag/nightly-eeeeeeee","published_at":"2026-12-03T00:00:00Z"},{"tag_name":"nightly-dddddddd","prerelease":true,"draft":true,"author":{"login":"github-actions[bot]"},"html_url":"https://github.com/wainmann/agent-manager/releases/tag/nightly-dddddddd","published_at":"2026-12-04T00:00:00Z"}]`, listedTag, listedTag, listedAt)
 					} else {
 						fmt.Fprintf(w, `[{"tag_name":%q,"prerelease":true,"author":{"login":"github-actions[bot]"},"html_url":"https://github.com/wainmann/agent-manager/releases/tag/%s","published_at":"2026-12-02T00:00:00Z"},{"tag_name":"v0.49.0","html_url":"https://github.com/wainmann/agent-manager/releases/tag/v0.49.0"}]`, commandNightly, commandNightly)
 					}
@@ -208,7 +231,7 @@ func TestUpdateCommandChannels(t *testing.T) {
 				expected = updateCommandDigest(t, executable)
 			}
 			output, err := runUpdateCommand(t, executable, base, test.version, t.TempDir(), test.args...)
-			wantErr := test.wrongSigner || test.managed
+			wantErr := test.wrongSigner || test.managed || test.wantErr
 			if (err != nil) != wantErr || !strings.Contains(output, test.want) {
 				t.Fatalf("update output %q, error %v, want %q (error %v)", output, err, test.want, wantErr)
 			}
@@ -240,14 +263,17 @@ func TestUpdateCommandNotModified(t *testing.T) {
 	var base string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pages.Add(1)
-		if r.Header.Get("If-None-Match") == `"catalog"` {
+		etag := `"page-` + r.URL.Query().Get("page") + `"`
+		if r.URL.Query().Get("page") == "1" {
+			w.Header().Set("Link", "</releases?page=2>; rel=\"next\"")
+		}
+		if r.Header.Get("If-None-Match") == etag {
 			conditional.Add(1)
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		w.Header().Set("ETag", `"catalog"`)
+		w.Header().Set("ETag", etag)
 		if r.URL.Query().Get("page") == "1" {
-			w.Header().Set("Link", "</releases?page=2>; rel=\"next\"")
 			fmt.Fprint(w, `[]`)
 			return
 		}
@@ -256,13 +282,17 @@ func TestUpdateCommandNotModified(t *testing.T) {
 	defer server.Close()
 	base = server.URL
 	executable, configDir := copyUpdateCommand(t, false), t.TempDir()
+	originalDigest := updateCommandDigest(t, executable)
 	for range 2 {
 		output, err := runUpdateCommand(t, executable, base, "v0.49.0", configDir)
 		if err != nil || !strings.Contains(output, "already up to date") {
 			t.Fatalf("update %q, %v", output, err)
 		}
 	}
-	if pages.Load() != 3 || conditional.Load() != 1 {
+	if got := updateCommandDigest(t, executable); !bytes.Equal(got, originalDigest) {
+		t.Fatalf("up-to-date binary changed from %x to %x", originalDigest, got)
+	}
+	if pages.Load() != 4 || conditional.Load() != 2 {
 		t.Fatalf("requests %d, conditional %d", pages.Load(), conditional.Load())
 	}
 }

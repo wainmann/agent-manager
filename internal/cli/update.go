@@ -112,7 +112,19 @@ func runUpdate(version string) func(out io.Writer, args []string, configDir stri
 			return fmt.Errorf("update: could not reach GitHub: %w", err)
 		}
 		if result.Latest == "" {
+			if result.Chronology == update.ChronologyUnknown {
+				return fmt.Errorf("update: the release list no longer includes %s, so no published nightly can be confirmed newer. agent-manager update --channel nightly installs the latest published nightly, which can be older", version)
+			}
 			return emit(out, *asJSON, updateReport{UpToDate: true}, "already up to date")
+		}
+		if result.Chronology == update.ChronologyUnknown {
+			notice := out
+			if *asJSON {
+				notice = os.Stderr
+			}
+			if _, err := fmt.Fprintf(notice, "the release list no longer includes %s. Installing the latest published nightly, %s, which can be older.\n", version, result.Latest); err != nil {
+				return err
+			}
 		}
 		// The download can take a while, so say what is coming; --json keeps
 		// stdout to the single record.
