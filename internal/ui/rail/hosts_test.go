@@ -252,7 +252,7 @@ func TestConnectionMenusOfferOnlyRemoteActions(t *testing.T) {
 	model.openMenu(far, 0, 0, false)
 	ctx := hostsContext(48, 14)
 	ctx.ListKeys = keys
-	if menu := ansi.Strip(strings.Join(renderer{model: model, ctx: ctx, palette: newPalette(ctx.Theme)}.renderMenu(), "\n")); !regexp.MustCompile(`Move to group +M `).MatchString(menu) {
+	if menu := ansi.Strip(strings.Join(renderer{model: model, ctx: ctx, palette: newPalette(ctx.Theme)}.renderMenu(0, len(model.menu.items)), "\n")); !regexp.MustCompile(`Move to group +M `).MatchString(menu) {
 		t.Errorf("remote session menu with move on M:\n%s", menu)
 	}
 	if decision := model.menuKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("M")}, KeyContext{ListKeys: keys}); decision.Intent != (Intent{Kind: MoveToGroup, Target: far}) {

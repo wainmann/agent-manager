@@ -35,6 +35,7 @@ type reorderState struct {
 	lift       int
 	key        string
 	dragging   bool
+	fromBody   bool
 	moved      bool
 	offset     int
 	drop       *dropTarget
@@ -93,6 +94,8 @@ const (
 	OpenReview
 	CancelEnd
 	NewConnection
+	MoveUp
+	MoveDown
 )
 
 type Intent struct {

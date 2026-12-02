@@ -484,6 +484,7 @@ func TestDoubleClickFocusesTheRowUnderThePointer(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if !m.focused() {
 		t.Fatalf("double click should focus, screen = %v, err = %q", m.screenID(), m.errBar.text)
 	}
@@ -535,6 +536,7 @@ func TestDoubleClickPairsAcrossARebuild(t *testing.T) {
 	}, ctx)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, tea.MouseMsg{X: 2, Y: y0 + line, Button: tea.MouseButtonLeft})
 	if !m.focused() {
 		t.Fatalf("the pair should survive a rebuild, screen = %v, err = %q", m.screenID(), m.errBar.text)
 	}
@@ -639,6 +641,7 @@ func TestDoubleClickFocusesTheRowJustSelected(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if !m.focused() {
 		t.Fatalf("double click should focus alpha, screen = %v, err = %q", m.screenID(), m.errBar.text)
 	}
@@ -666,6 +669,7 @@ func TestDoubleClickFocusesWhenEnterAttaches(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if !m.focused() {
 		t.Fatalf("double click should focus even when Enter attaches, screen = %v, err = %q", m.screenID(), m.errBar.text)
 	}
@@ -723,6 +727,7 @@ func TestClickOnSelectedGroupTogglesCollapse(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if !m.rail.IsCollapsed("work") {
 		t.Fatal("double click on the selected group should fold it")
 	}
@@ -740,6 +745,7 @@ func TestClickOnSelectedGroupTogglesCollapse(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if m.rail.IsCollapsed("work") {
 		t.Fatal("a second double click should unfold it")
 	}
@@ -2978,4 +2984,16 @@ func TestPreviewPressOnALinkOpensIt(t *testing.T) {
 	if !m.focused() || opened != "https://example.com/docs" {
 		t.Fatalf("a press on a hidden-target label should focus, focused=%v opened=%q", m.focused(), opened)
 	}
+}
+
+// releaseList lets the left button up where press went down, the way a real
+// double click ends; the rail acts on a draggable row's double click then.
+func (m *Model) releaseList(t *testing.T, press tea.MouseMsg) *Model {
+	t.Helper()
+	press.Action = tea.MouseActionRelease
+	updated, _ := m.listMouse(press)
+	m.drainEffects(t)
+	m = updated.(*Model)
+	m.drainEffects(t)
+	return m
 }
