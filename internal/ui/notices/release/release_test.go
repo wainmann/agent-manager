@@ -13,6 +13,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/ui/notices"
 	"github.com/YoanWai/agent-manager/internal/update"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 func TestDelegatedResult(t *testing.T) {
@@ -252,19 +253,41 @@ func TestGreetChannelChangesAndDowngrades(t *testing.T) {
 	}
 }
 
-func TestUnlistedNightlyWaitsForACheckedCatalog(t *testing.T) {
-	settings, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
+type applyingRoot struct{}
+
+func (applyingRoot) ApplyNotices(apply func())        { apply() }
+func (applyingRoot) KeepNoticeSelection(apply func()) { apply() }
+func (applyingRoot) ReportErr(string)                 {}
+func (applyingRoot) ReportDone(string)                {}
+func (applyingRoot) Quit() tea.Cmd                    { return nil }
+
+func TestUnlistedNightlyWaitsForACompletedCheck(t *testing.T) {
+	configDir := t.TempDir()
+	catalog := `{"checked_at":"2026-11-07T00:00:00Z","parser":5,"releases":[{"version":"nightly-1234abcd","published_at":"2026-11-06T00:00:00Z"}]}`
+	if err := os.WriteFile(filepath.Join(configDir, "release-catalog.json"), []byte(catalog), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	defer settings.Close()
-	state := New(settings, "nightly-ffffffff")
-	state.Releases = []update.Release{{Version: "nightly-1234abcd", PublishedAt: time.Now()}}
-	if state.Sources().Update.Unlisted {
-		t.Fatal("a cached catalog from before this install marked it unlisted")
+	state := State{Version: "nightly-ffffffff"}
+	state.UseCached(configDir)
+	if len(state.Releases) != 1 || state.Sources().Update.Unlisted {
+		t.Fatalf("a catalog on disk from before this install marked it unlisted: %+v", state)
 	}
-	state.Checked = true
+	without := []update.Release{{Version: "nightly-1234abcd", PublishedAt: time.Now()}}
+	state.Route(applyingRoot{}, UpdateMsg{Releases: without, Failed: true, Stale: true, Err: errors.New("offline")})
+	if state.Sources().Update.Unlisted {
+		t.Fatal("a check that failed marked the running nightly unlisted from the catalog on disk")
+	}
+	state.Route(applyingRoot{}, UpdateMsg{Releases: without})
 	if !state.Sources().Update.Unlisted {
-		t.Fatal("a checked catalog without the running nightly did not mark it unlisted")
+		t.Fatal("a completed check without the running nightly did not mark it unlisted")
+	}
+	state.Route(applyingRoot{}, UpdateMsg{Releases: without, Failed: true, Stale: true, Err: errors.New("offline")})
+	if !state.Sources().Update.Unlisted {
+		t.Fatal("a failed check cleared what the completed one established")
+	}
+	with := append(without, update.Release{Version: "nightly-ffffffff", PublishedAt: time.Now()})
+	state.Route(applyingRoot{}, UpdateMsg{Releases: with})
+	if state.Sources().Update.Unlisted {
+		t.Fatal("a completed check that lists the running nightly kept it unlisted")
 	}
 }

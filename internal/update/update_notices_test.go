@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -184,5 +185,56 @@ func checkNightlyNotice(t *testing.T, panel *notices.Panel, active []notices.Not
 	panel.Key(tea.KeyMsg{Type: tea.KeyTab}, active, frame)
 	if got := ansi.Strip(strings.Join(panel.View(active, frame), "\n")); got != overview {
 		t.Fatalf("nightly tabs did not cycle to Overview:\n%s", got)
+	}
+}
+
+func TestUnlistedNightlyWaitsForTheListToAnswer(t *testing.T) {
+	raw, err := os.ReadFile("testdata/nightly-releases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalURL, originalDetect := *update.TestReleasesURL, releaseui.DetectManager
+	t.Cleanup(func() { *update.TestReleasesURL, releaseui.DetectManager = originalURL, originalDetect })
+	releaseui.DetectManager = func(string) update.Manager { return update.Manager{} }
+	var offline atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if offline.Load() {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(raw)
+	}))
+	defer server.Close()
+	*update.TestReleasesURL = server.URL
+	dir := t.TempDir()
+	t.Setenv("AGENT_MANAGER_CONFIG_DIR", dir)
+	settings, err := store.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer settings.Close()
+
+	listed := releaseui.New(settings, "nightly-1234abcd")
+	listed.Route(noticeRoot{t}, listed.Check()())
+	if listed.Sources().Update.Unlisted {
+		t.Fatal("a listed nightly was reported unlisted")
+	}
+
+	offline.Store(true)
+	fresh := releaseui.New(settings, "nightly-00000000")
+	fresh.UseCached(dir)
+	if len(fresh.Releases) == 0 || fresh.Sources().Update.Unlisted {
+		t.Fatalf("the catalog on disk marked a newer install unlisted: %+v", fresh.Releases)
+	}
+	fresh.Route(noticeRoot{t}, fresh.Check()())
+	if len(fresh.Releases) == 0 || fresh.Sources().Update.Unlisted {
+		t.Fatal("a failed check marked the install unlisted from the catalog on disk")
+	}
+
+	offline.Store(false)
+	fresh.Route(noticeRoot{t}, fresh.Check()())
+	if !fresh.Sources().Update.Unlisted {
+		t.Fatal("a completed check without the running nightly did not mark it unlisted")
 	}
 }

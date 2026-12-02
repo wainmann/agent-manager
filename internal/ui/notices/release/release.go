@@ -50,6 +50,9 @@ type State struct {
 	FeedPending bool
 	Applying    bool
 	RestartPath string
+	// Unlisted comes only from a completed check. A catalog read back from
+	// disk can predate the running nightly.
+	Unlisted bool
 	// WhatsNewVersion mirrors the persisted whats_new_version setting so
 	// the notices list, rebuilt every frame, never reads the database.
 	WhatsNewVersion string
@@ -192,7 +195,7 @@ func (s *State) Sources() notices.Sources {
 	return notices.Sources{
 		Update: notices.Update{
 			Nightly:    update.IsNightly(s.Version),
-			Unlisted:   s.Checked && update.NightlyUnlisted(s.Releases, s.Version),
+			Unlisted:   s.Unlisted,
 			Version:    s.Version,
 			Latest:     s.Latest,
 			URL:        s.URL,
@@ -272,6 +275,8 @@ type UpdateMsg struct {
 	Failed   bool
 	Manual   bool
 	Err      error
+	// Stale marks Releases as the catalog on disk after the check failed.
+	Stale bool
 }
 
 type FeedMsg struct {
@@ -354,6 +359,7 @@ func fetchUpdates(version string, force bool) tea.Msg {
 	} else {
 		result, err = update.Check(context.Background(), dir, version)
 	}
+	stale := err != nil
 	result, channelErr := forInstall(dir, version, force, result)
 	if err == nil {
 		err = channelErr
@@ -361,7 +367,7 @@ func fetchUpdates(version string, force bool) tea.Msg {
 	if err != nil {
 		return UpdateMsg{
 			Latest: result.Latest, URL: result.URL, Releases: result.Releases,
-			Failed: true, Manual: force, Err: err,
+			Failed: true, Stale: stale, Manual: force, Err: err,
 		}
 	}
 	return UpdateMsg{Latest: result.Latest, URL: result.URL, Releases: result.Releases, Manual: force}
@@ -415,6 +421,9 @@ func (s *State) Route(root Root, msg tea.Msg) (tea.Cmd, bool) {
 			s.URL = msg.URL
 			s.Releases = msg.Releases
 			s.Checked = true
+			if !msg.Stale {
+				s.Unlisted = update.NightlyUnlisted(msg.Releases, s.Version)
+			}
 			s.IndexRanges()
 		})
 		if msg.Manual && msg.Err != nil {
