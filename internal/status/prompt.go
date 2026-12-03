@@ -21,10 +21,10 @@ func HasTextBeforeCaret(engine *Engine, tool, row string, caretX int) bool {
 // is a draft unless it is the hint a tool draws into an empty composer:
 // wording input_placeholder matches, or text in a faint, italic or
 // bright-black pen, which no tool draws typed text in. A pane that shows
-// no composer at or above the caret holds none. A caret off the captured
-// rows, which a pane and a caret read in two calls allow, read nothing and
-// counts as a draft, so that nothing is typed on a guess. styled is the
-// pane as captured, escapes included.
+// no composer at or above the caret holds none. A caret below the
+// captured rows, which a pane and a caret read in two calls allow, sits on
+// rows the capture left blank. styled is the pane as captured, escapes
+// included.
 func ComposerHoldsDraft(engine *Engine, tool, styled string, caretY int) bool {
 	tr, ok := engine.tools[tool]
 	if !ok {
@@ -32,8 +32,11 @@ func ComposerHoldsDraft(engine *Engine, tool, styled string, caretY int) bool {
 	}
 	pane := composerPane{engine: engine, tool: tool, styled: styled, rows: strings.Split(engine.Plain(tool, styled), "\n")}
 	rows := pane.rows
-	if caretY < 0 || caretY >= len(rows) {
-		return true
+	if caretY < 0 {
+		return false
+	}
+	for caretY >= len(rows) {
+		rows = append(rows, "")
 	}
 	// cursor and command-code park the caret below their footer. A caret
 	// on a blank row with nothing but blank rows up to a marker row is

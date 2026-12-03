@@ -215,7 +215,8 @@ func TestComposerTellsADraftFromTheHint(t *testing.T) {
 		{"cursor faint hint under its painted caret, caret parked below", "cursor", []string{"  → " + inverse + "A" + reset + faint + "dd a follow-up — /plan to review and build" + reset, "", "  Auto", "", ""}, 4, false},
 		{"cursor draft, caret parked below", "cursor", []string{"  → fix the login bug", "", "  Auto", "", ""}, 4, true},
 		{"command-code draft, caret parked below", "command-code", []string{rule, "❯ fix the login bug", rule, "  ? for shortcuts", "", ""}, 5, true},
-		{"caret off the captured rows", "claude", []string{rule, "❯\u00a0"}, 5, true},
+		{"caret below the captured rows of an empty composer", "claude", []string{rule, "❯\u00a0"}, 5, false},
+		{"caret below the captured rows of a parked draft", "command-code", []string{"❯ fix the login bug", "", "  ? for shortcuts"}, 6, true},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
