@@ -207,10 +207,11 @@ compare-and-set before the paste and records it delivered, unsubmitted or
 dropped after. A paste last seen unsent in the composer is unsubmitted, is
 not pasted again, and holds the session's queue like any text in the
 composer. The gate reads the composer from one capture that carries the
-caret (`tmux.CaretFrame`) and counts text after the caret unless it is the
-tool's empty-composer hint (`composer_hint`), so the hold outlives the
-manager. For a tool without that rule the hold is the remembered composer
-row, kept in memory, which ends with the manager. A claim left behind by a manager that died between
+caret (`tmux.CaretFrame`) and counts any text on the composer row that is
+not the tool's empty-composer hint (`composer_hint`), wherever the caret
+sits, so the hold outlives the manager. Where that rule cannot read the
+row, the gate counts text before the caret and the hold is the remembered
+composer row, kept in memory, which ends with the manager. A claim left behind by a manager that died between
 the two is retired, never typed again: a message once its claim is older than
 `inboxClaimGrace`, a pending input on the next poll. Older and newer binaries
 can share a profile: an unsubmitted message is dropped as well, which is how

@@ -189,9 +189,10 @@ func TestDraftBeforeCaretReadsADraftThatEndsInALineBreak(t *testing.T) {
 }
 
 // Rows shaped as tmux captures them with escapes: a pen is written where it
-// changes, so the row above the caret's can set the pen the caret's row
-// starts in.
-func TestDraftAfterCaretTellsATypedDraftFromTheHint(t *testing.T) {
+// changes, so the row above the composer's can set the pen it starts in.
+// The caret sits at the end of the row in every case, where a tool caught
+// part way through a redraw leaves it, so only the hint rule tells.
+func TestComposerRowTellsADraftFromTheHint(t *testing.T) {
 	engine, err := NewEngine(config.Config{Tools: map[string]config.Tool{
 		"muted":       {ActivityCutoff: "(?m)^❯", ComposerHint: HintMuted},
 		"placeholder": {ActivityCutoff: "(?m)^›", InputPlaceholder: "^Ask anything", ComposerHint: HintPlaceholder},
@@ -202,32 +203,31 @@ func TestDraftAfterCaretTellsATypedDraftFromTheHint(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := []struct {
-		name, tool string
-		styled     []string
-		caretX     int
-		want       bool
+		name, tool    string
+		styled        []string
+		draft, judged bool
 	}{
-		{"faint hint", "muted", []string{"\x1b[38;5;244m────", "\x1b[39m❯ \x1b[2mTry \"fix lint errors\"\x1b[0m"}, 2, false},
-		{"bright-black hint", "muted", []string{"────", "\x1b[94m❯\x1b[39m \x1b[90mAuto mode: edits\x1b[39m"}, 2, false},
-		{"draft at the caret", "muted", []string{"\x1b[38;5;244m────", "\x1b[39m❯ fix the login bug"}, 2, true},
-		{"collapsed paste at the caret", "muted", []string{"────", "\x1b[39m❯ [Pasted text #1 +6 lines]"}, 2, true},
-		{"faint pen carried from the row above", "muted", []string{"\x1b[2m────", "❯ Try \"fix lint errors\"\x1b[0m"}, 2, false},
-		{"draft whose pen the row above reset", "muted", []string{"\x1b[2m────\x1b[0m", "❯ fix the login bug"}, 2, true},
-		{"no pens anywhere, as under NO_COLOR", "muted", []string{"────", "❯ Try \"fix lint errors\""}, 2, false},
-		{"empty composer", "muted", []string{"\x1b[2m────\x1b[0m", "❯ "}, 2, false},
-		{"hint words", "placeholder", []string{"────", "› Ask anything… \"Fix a TODO\""}, 2, false},
-		{"draft words", "placeholder", []string{"────", "› fix the login bug"}, 2, true},
-		{"draft in a composer that draws no hint", "none", []string{"────", "❯ fix the login bug"}, 2, true},
-		{"bare marker", "none", []string{"────", "❯"}, 2, false},
-		{"tool with no composer_hint", "unread", []string{"────", "❯ fix the login bug"}, 2, false},
-		{"caret off the composer row", "none", []string{"❯ fix the login bug", "────"}, 0, false},
+		{"faint hint", "muted", []string{"\x1b[38;5;244m────", "\x1b[39m❯ \x1b[2mTry \"fix lint errors\"\x1b[0m"}, false, true},
+		{"bright-black hint", "muted", []string{"────", "\x1b[94m❯\x1b[39m \x1b[90mAuto mode: edits\x1b[39m"}, false, true},
+		{"draft", "muted", []string{"\x1b[38;5;244m────", "\x1b[39m❯ fix the login bug"}, true, true},
+		{"collapsed paste", "muted", []string{"────", "\x1b[39m❯ [Pasted text #1 +6 lines]"}, true, true},
+		{"faint pen carried from the row above", "muted", []string{"\x1b[2m────", "❯ Try \"fix lint errors\"\x1b[0m"}, false, true},
+		{"draft whose pen the row above reset", "muted", []string{"\x1b[2m────\x1b[0m", "❯ fix the login bug"}, true, true},
+		{"no pens anywhere, as under NO_COLOR", "muted", []string{"────", "❯ Try \"fix lint errors\""}, false, false},
+		{"empty composer", "muted", []string{"\x1b[2m────\x1b[0m", "❯ "}, false, true},
+		{"hint words", "placeholder", []string{"────", "› Ask anything… \"Fix a TODO\""}, false, true},
+		{"draft words", "placeholder", []string{"────", "› fix the login bug"}, true, true},
+		{"draft in a composer that draws no hint", "none", []string{"────", "❯ fix the login bug"}, true, true},
+		{"bare marker", "none", []string{"────", "❯"}, false, true},
+		{"tool with no composer_hint", "unread", []string{"────", "❯ fix the login bug"}, false, false},
+		{"caret off the composer row", "none", []string{"❯ fix the login bug", "────"}, false, false},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			styled := strings.Join(test.styled, "\n")
 			rows := strings.Split(ansi.Strip(styled), "\n")
-			if got := HasDraftAfterCaret(engine, test.tool, styled, rows, test.caretX, 1); got != test.want {
-				t.Fatalf("draft after caret = %v, want %v", got, test.want)
+			if draft, judged := DraftOnComposerRow(engine, test.tool, styled, rows, 1); draft != test.draft || judged != test.judged {
+				t.Fatalf("composer row read draft %v judged %v, want %v %v", draft, judged, test.draft, test.judged)
 			}
 		})
 	}

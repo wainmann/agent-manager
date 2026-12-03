@@ -2,12 +2,19 @@
 # with its caret where the tool left it (FRAMES/carets: frame, x, y). It
 # starts on the frame START. A paste lands as the draft with the caret after
 # it, and the Enter that follows submits it. Ctrl+U clears the composer.
+# Each frame reaches the pane in one write with its caret, as a TUI writes
+# a frame, so no capture reads a frame with the caret of the one before.
 # usage: sh replay-composer.sh FRAMES START
 frames=$1
+drawn=$(mktemp)
+trap 'rm -f "$drawn"' EXIT
 show() {
-	printf '\033[2J\033[H'
-	awk 'NR > 1 { printf "\r\n" } { printf "%s", $0 }' "$frames/$1.txt"
-	printf '\033[%sH' "$(awk -v frame="$1" '$1 == frame { print $3 + 1 ";" $2 + 1 }' "$frames/carets")"
+	{
+		printf '\033[2J\033[H'
+		awk 'NR > 1 { printf "\r\n" } { printf "%s", $0 }' "$frames/$1.txt"
+		printf '\033[%sH' "$(awk -v frame="$1" '$1 == frame { print $3 + 1 ";" $2 + 1 }' "$frames/carets")"
+	} >"$drawn"
+	cat "$drawn"
 }
 stty raw -echo
 printf '\033[?2004h'

@@ -44,32 +44,37 @@ func HasDraftBeforeCaret(engine *Engine, tool string, rows []string, caretX, car
 	return false
 }
 
-// HasDraftAfterCaret reports text after the caret on the composer's marker
-// row that is not the hint the tool draws into its empty composer, which is
-// a draft whose caret sits at its start. styled is the pane rows were
-// stripped from: a tool whose hint is told by its pen needs the pens.
-func HasDraftAfterCaret(engine *Engine, tool, styled string, rows []string, caretX, caretY int) bool {
+// DraftOnComposerRow judges the composer's marker row under the caret by
+// the hint the tool draws into its empty composer: any text on it that is
+// not that hint is a draft, wherever the caret sits in it. judged is false
+// where the rule cannot tell, for a tool with no composer_hint, a caret off
+// a marker row, or a muted hint in a pane drawn with no pens at all, as
+// under NO_COLOR. styled is the pane rows were stripped from.
+func DraftOnComposerRow(engine *Engine, tool, styled string, rows []string, caretY int) (draft, judged bool) {
 	tr, ok := engine.tools[tool]
 	if !ok || tr.composerHint == "" {
-		return false
+		return false, false
 	}
 	row := rows[caretY]
 	prefix, ok := engine.InputPrefix(tool, row)
 	if !ok {
-		return false
+		return false, false
 	}
-	start := max(caretX, ansi.StringWidth(prefix))
-	after := textFrom(row, start)
-	if strings.TrimSpace(after) == "" {
-		return false
+	if tr.composerHint == HintMuted && !strings.Contains(styled, "\x1b[") {
+		return false, false
+	}
+	start := ansi.StringWidth(prefix)
+	text := strings.TrimSpace(textFrom(row, start))
+	if text == "" {
+		return false, true
 	}
 	switch tr.composerHint {
 	case HintPlaceholder:
-		return !tr.placeholder.MatchString(strings.TrimSpace(after))
+		return !tr.placeholder.MatchString(text), true
 	case HintMuted:
-		return drawnUnmuted(styled, start, caretY)
+		return drawnUnmuted(styled, start, caretY), true
 	}
-	return true
+	return true, true
 }
 
 // The values composer_hint takes.
@@ -86,13 +91,8 @@ func textFrom(row string, column int) string {
 }
 
 // drawnUnmuted reports a visible cell from column on, on row y of a styled
-// pane, drawn in a pen other than a faint or a bright-black one. A pane that
-// carries no pen at all, as under NO_COLOR, cannot tell a hint from a draft
-// this way, so it reports none.
+// pane, drawn in a pen other than a faint or a bright-black one.
 func drawnUnmuted(styled string, column, y int) bool {
-	if !strings.Contains(styled, "\x1b[") {
-		return false
-	}
 	// tmux writes a pen only where it changes, across rows too, so the
 	// rows above the caret's are what set the pen its row starts in.
 	lines := strings.Split(styled, "\n")[:y+1]

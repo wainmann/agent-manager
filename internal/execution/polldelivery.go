@@ -216,10 +216,10 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 // written at the session's prompt, in a pane they attached to or one they
 // are driving from the manager's own focus view. Delivery presses Enter, so
 // a message pasted onto that line would submit their text mixed with the
-// sender's. Text before the caret is a draft, and so is text after it that
-// is not the hint the tool draws into an empty composer. A paste an earlier
-// delivery left unsent is such a line too, wherever its caret is now, which
-// for a tool whose hint is unknown only the remembered row tells.
+// sender's. Text on the composer row that is not the hint the tool draws
+// into an empty composer is a draft, wherever the caret sits in it. Where
+// that hint cannot be read, text before the caret is, and a paste an
+// earlier delivery left unsent is told by the row it was remembered on.
 func (p *Runner) promptCarriesTypedText(sess store.Session) (bool, error) {
 	composer, err := p.readComposer(sess)
 	if err != nil || composer.typed {
@@ -236,9 +236,11 @@ func (p *Runner) promptCarriesTypedText(sess store.Session) (bool, error) {
 
 // composerRead is one look at a session's composer.
 type composerRead struct {
-	// typed reports a draft: text before the caret, or text after it
-	// that is not the tool's hint.
-	typed bool
+	// typed reports a draft. judged reports that the tool's hint rule
+	// read it, so it holds wherever the caret is and no remembered row is
+	// needed.
+	typed  bool
+	judged bool
 	// head is the text on the marker row the draft starts on, and
 	// caretOnHead whether the caret sits on that row.
 	head        string
@@ -251,9 +253,12 @@ type composerRead struct {
 // holds reports whether the caret's row still reads as it did with paste on
 // it. One cursor key moves the caret across a collapsed paste to its start,
 // where no text sits before the caret; the text a tool draws into an empty
-// composer sits there too, and only the remembered row tells them apart.
+// composer sits there too, and where the hint rule cannot read the row
+// only the remembered row tells them apart. Where it can, the remembered
+// row would also hold an empty composer whose hint a redraw was caught
+// part way through drawing, for as long as that hint shows.
 func (c composerRead) holds(paste string) bool {
-	return paste != "" && c.caretOnHead && c.head == paste
+	return !c.judged && paste != "" && c.caretOnHead && c.head == paste
 }
 
 // readComposer reads the composer from a capture of its own, which carries
@@ -273,9 +278,11 @@ func (p *Runner) readComposer(sess store.Session) (composerRead, error) {
 	if caretY < 0 || caretY >= len(rows) {
 		return composerRead{caretOffPane: true}, nil
 	}
-	typed := status.HasDraftBeforeCaret(p.engine, sess.Tool, rows, caretX, caretY) ||
-		status.HasDraftAfterCaret(p.engine, sess.Tool, pane, rows, caretX, caretY)
-	composer := composerRead{typed: typed}
+	typed, judged := status.DraftOnComposerRow(p.engine, sess.Tool, pane, rows, caretY)
+	if !judged {
+		typed = status.HasDraftBeforeCaret(p.engine, sess.Tool, rows, caretX, caretY)
+	}
+	composer := composerRead{typed: typed, judged: judged}
 	composer.head, composer.caretOnHead = status.DraftHead(p.engine, sess.Tool, rows, caretY)
 	return composer, nil
 }
