@@ -293,6 +293,37 @@ func TestMarkDroppedRetiresTheMessageForGood(t *testing.T) {
 	}
 }
 
+// MarkUnsubmitted retires a message as a drop does, which is how a manager
+// from before the state reads it, and stamps what tells the two apart.
+func TestMarkUnsubmittedRetiresTheMessageAsADropWithItsOwnStamp(t *testing.T) {
+	st := newTestStore(t)
+	now := time.Now()
+
+	id, err := st.Enqueue(message("rebase on main", now), DefaultInboxLimits)
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if err := st.MarkUnsubmitted(id, now); err != nil {
+		t.Fatalf("MarkUnsubmitted: %v", err)
+	}
+	if _, ok, err := st.HeadMessage("target01"); err != nil || ok {
+		t.Fatalf("an unsubmitted message is still queued: ok=%v err=%v", ok, err)
+	}
+	state, err := st.Message(id, "sender01")
+	if err != nil {
+		t.Fatalf("Message: %v", err)
+	}
+	if state.UnsubmittedAt.IsZero() || state.DroppedAt.IsZero() || state.DeliveredAt.IsZero() {
+		t.Fatalf("an unsubmitted message was not retired as a drop: %+v", state)
+	}
+	if err := st.MarkDelivered(id, now.Add(time.Minute)); err != nil {
+		t.Fatalf("MarkDelivered: %v", err)
+	}
+	if again, err := st.Message(id, "sender01"); err != nil || !again.DeliveredAt.Equal(state.DeliveredAt) {
+		t.Fatalf("a retired message was recorded again: %+v err %v", again, err)
+	}
+}
+
 // Two managers starting against one store must not both come away holding
 // it: the loser would speak for the same unclaimed sessions from a tmux
 // server that cannot see their panes.

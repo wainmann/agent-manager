@@ -269,3 +269,26 @@ func TestUpdateReportsProgressWriteFailures(t *testing.T) {
 		t.Fatal("apply ran despite the failed progress write")
 	}
 }
+
+func TestUpdateNightlyRefusesPackageManagers(t *testing.T) {
+	for _, name := range []string{"Homebrew", "Scoop", "pacman", "mise", "Nix"} {
+		t.Run(name, func(t *testing.T) {
+			swapUpdateSeams(t, "agent-manager", update.Manager{Name: name}, update.Result{}, nil)
+			updateRefresh = func(context.Context, string, string) (update.Result, error) {
+				t.Fatal("managed nightly fetched releases")
+				return update.Result{}, nil
+			}
+			err := runUpdate("v0.49.0")(&bytes.Buffer{}, []string{"--channel", "nightly"}, t.TempDir())
+			if err == nil || !strings.Contains(err.Error(), "separate direct binary") || !strings.Contains(err.Error(), "docs/install.md") {
+				t.Fatalf("%s: %v", name, err)
+			}
+		})
+	}
+}
+
+func TestUpdateRejectsUnknownChannel(t *testing.T) {
+	err := runUpdate("v0.49.0")(&bytes.Buffer{}, []string{"--channel", "preview"}, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "channel must be nightly or stable") {
+		t.Fatalf("invalid channel: %v", err)
+	}
+}

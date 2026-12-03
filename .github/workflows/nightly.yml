@@ -141,6 +141,42 @@ jobs:
           cat > "$RUNNER_TEMP/nightly-notes.md" <<EOF
           Prerelease build of main at $SOURCE_SHA. Not a stable release.
 
+          EOF
+          if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json" &&
+            previous=$(jq -r '
+              [.[][] | select(.draft | not)] as $published
+              | ($published | map(select(.prerelease and .author.login == "github-actions[bot]"
+                  and (.tag_name | test("^nightly-[0-9a-f]{8}$"))))
+                | max_by([.published_at, .id, .tag_name]) | .tag_name)
+              // ($published | map(select((.prerelease | not) and (.tag_name | test("^v?[0-9]+\\.[0-9]+\\.[0-9]+$"))))
+                | max_by(.tag_name | ltrimstr("v") | split(".") | map(tonumber)) | .tag_name)
+              // empty
+            ' "$RUNNER_TEMP/releases.json") && [[ -n "$previous" ]] &&
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/compare/$previous...$SOURCE_SHA?per_page=100" > "$RUNNER_TEMP/compare.json" &&
+            jq -er --arg head "$SOURCE_SHA" '
+              .[0].base_commit.sha as $base
+              | (reduce .[].commits[] as $commit ({}; .[$commit.sha] = $commit)) as $commits
+              | def first_parent($sha):
+                  if $sha == $base then empty
+                  elif $commits[$sha] == null then error("incomplete first-parent history")
+                  else $commits[$sha], first_parent($commits[$sha].parents[0].sha)
+                  end;
+                [first_parent($head)] as $changes
+              | "## Changes\n\n" + ($changes[:100] | reverse | map(
+                  "* " + (.commit.message | split("\n")[0] | rtrimstr("\r"))
+                  + if .author.login == null then "" else " by @" + .author.login + " in " + .html_url end
+                ) | join("\n"))
+                + (if ($changes | length) > 100 then "\n\nShowing the latest 100 first-parent commits." else "" end)
+                + "\n\n**Full Changelog**: " + .[0].html_url + "\n"
+            ' "$RUNNER_TEMP/compare.json" > "$RUNNER_TEMP/nightly-changes.md"; then
+            cat "$RUNNER_TEMP/nightly-changes.md" >> "$RUNNER_TEMP/nightly-notes.md"
+          else
+            echo '::warning::Could not build nightly changes. Publishing verification notes only.'
+          fi
+          cat >> "$RUNNER_TEMP/nightly-notes.md" <<EOF
+
+          ## Verify
+
           Download the archive for your platform and checksums.txt into one directory.
           Verify the archive with sha256sum --ignore-missing -c checksums.txt (Linux),
           shasum -a 256 -c checksums.txt (macOS, check the selected archive), or
@@ -178,7 +214,7 @@ jobs:
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
           jq -r '[.[][] | select(.tag_name | startswith("nightly-"))
             | select(.prerelease and (.draft | not) and .author.login == "github-actions[bot]")]
-            | sort_by(.published_at) | reverse | .[5:][] | .tag_name' \
+            | sort_by([.published_at, .id, .tag_name]) | reverse | .[5:][] | .tag_name' \
             "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/expired-nightlies.txt"
           while IFS= read -r tag; do
             gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag -y

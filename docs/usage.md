@@ -277,7 +277,7 @@ Every session of an MCP-capable tool carries the agent-manager MCP server on spa
 | `create_session` | Start another agent CLI on a named task, optionally in its own git worktree |
 | `read_session` | Read what another agent's screen currently shows |
 | `send_session` | Queue a message for another agent, delivered once it is at rest |
-| `message_status` | Check whether a message is queued, held, delivered, dropped or answered |
+| `message_status` | Check whether a message is queued, held, delivered, unsubmitted, dropped or answered |
 | `wait_for_session` | Park until another session stops working, instead of polling it |
 | `revive_session` | Bring a dead session back, resuming the conversation it held |
 | `kill_session` | Stop a running agent, keeping its row and last screen |
@@ -321,11 +321,11 @@ An agent ends its own session with `archive_self` or `kill_self` (`agent-manager
 
 ### Messages between agents
 
-`send_session` queues a message rather than typing it immediately. Several agent CLIs keep their input line drawn underneath an approval dialog, so a message written at that moment would answer the dialog instead of being read. The manager holds it and types it in on the first poll where the target is at rest: its input region is drawn, its status is not mid-turn, its own rules report no dialog on screen, and nobody has a line part way written at its prompt. Delivery is at most once, and a message the manager cannot prove reached the pane is retired as `dropped` rather than repeated, so its sender knows to send it again. The list shows `✉` in Advanced mode or `@` in Compatible mode, with the waiting count on the recipient's row until that paste lands.
+`send_session` queues a message rather than typing it immediately. Several agent CLIs keep their input line drawn underneath an approval dialog, so a message written at that moment would answer the dialog instead of being read. The manager holds it and types it in on the first poll where the target is at rest: its input region is drawn, its status is not mid-turn, its own rules report no dialog on screen, and nobody has a line part way written at its prompt. Delivery is at most once, and a message the manager cannot prove reached the pane is retired as `dropped` rather than repeated, so its sender knows to send it again. A message pasted into the prompt and last seen still there unsent is retired as `unsubmitted`. It is not pasted again, and an Enter pressed in that session may still send it. While the manager keeps running, later messages to that session wait until its prompt changes. The list shows `✉` in Advanced mode or `@` in Compatible mode, with the waiting count on the recipient's row until that paste lands.
 
 The gate is the recipient tool's own rules, because text typed onto a dialog picks an option: while one is on screen the queue waits, and `message_status` reports those messages as `held`, naming the session to go and answer. A question the agent left at a resting prompt trips no rule, and a message goes in there as an ordinary turn would, labelled as coming from another agent. `held` also covers a recipient the manager will never type into as things stand, a session archived or stopped since the message was queued, and says which it is.
 
-The message arrives labelled as coming from another of the user's agent sessions, with the sender's name and the id to answer on. The sender's own text sits inside a fence the manager mints at delivery, so a message written to imitate that label reads as what it is: the sender wrote it before the fence existed and cannot reproduce it. A receiving agent treats it as an instruction from the same operator and does the ordinary work the message asks. Permission prompts and that session's CLI settings stay with the person at the keyboard. Commit, push, merge, publish, and delete wait for them too. The envelope names how to reply when something is still needed, and tells the recipient to stop when the work is done. Queue caps, a per-sender rate limit, a size cap on one message and a whitespace-insensitive fingerprint keep two agents from talking each other into a loop. `message_status` reports whether a message is queued, held, delivered, dropped or answered; answering a session acknowledges everything it sent.
+The message arrives labelled as coming from another of the user's agent sessions, with the sender's name and the id to answer on. The sender's own text sits inside a fence the manager mints at delivery, so a message written to imitate that label reads as what it is: the sender wrote it before the fence existed and cannot reproduce it. A receiving agent treats it as an instruction from the same operator and does the ordinary work the message asks. Permission prompts and that session's CLI settings stay with the person at the keyboard. Commit, push, merge, publish, and delete wait for them too. The envelope names how to reply when something is still needed, and tells the recipient to stop when the work is done. Queue caps, a per-sender rate limit, a size cap on one message and a whitespace-insensitive fingerprint keep two agents from talking each other into a loop. `message_status` reports whether a message is queued, held, delivered, unsubmitted, dropped or answered; answering a session acknowledges everything it sent.
 
 Delivery needs the manager running, since its poller is what types the message in. A message queued while Agent Manager is closed waits until it opens again, and `send_session` says so in its result rather than implying the message landed. A target that could never be reached is refused outright rather than queued: a session that is not running, an archived one, which the poller skips, and a tool declaring no `activity_cutoff`, which leaves nothing to read readiness from.
 
@@ -545,6 +545,26 @@ A running manager shows the change the next time Settings (`s`) is opened and us
 ## Updates
 
 `agent-manager update` brings the installed binary to the newest release from a shell, without opening the manager. An install owned by a package manager (Homebrew, mise, Arch) hands the terminal to that manager's upgrade command; a direct install downloads the newest release, verifies its checksum, and swaps the binary in place. `--json` prints the outcome as a record instead of a sentence.
+
+A stable build follows stable releases. A nightly build follows newer nightlies.
+For a direct install, `agent-manager update --channel nightly` opts in to the
+newest published nightly, and `agent-manager update --channel stable` returns to
+the newest stable release. The running version selects the channel for later
+updates. A nightly update needs the release list to still hold the running
+nightly, so it can confirm the candidate was published after it. When the
+running nightly has expired or been withdrawn, `agent-manager update` exits
+without installing and names the recovery command. The messages panel explains
+the same and links to [Installation](install.md#experimental-nightly-archives),
+where the commands are. `agent-manager update --channel nightly` installs the latest
+published nightly, which can be older than the installed build. Package-manager installs use a separate direct binary for nightlies, as
+described in [Installation](install.md#experimental-nightly-archives).
+
+Nightly update notices list the changes since the previous nightly, with their
+scope and author. The first nightly uses the latest stable release as its base.
+The messages panel marks a partial history when older nightlies have expired,
+and notes when a nightly's notes list only its latest 100 commits. Moving
+between stable and nightly shows what is now installed. A move to an older
+build on the same channel shows nothing.
 
 ## Reporting a bug or an idea
 

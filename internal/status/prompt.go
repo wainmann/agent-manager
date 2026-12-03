@@ -43,6 +43,18 @@ func HasDraftBeforeCaret(engine *Engine, tool string, rows []string, caretX, car
 	return false
 }
 
+// DraftHead is what follows the prompt marker on the row a draft under the
+// caret starts on, the nearest marker row at or above it, and whether that
+// is the caret's own row.
+func DraftHead(engine *Engine, tool string, rows []string, caretY int) (head string, underCaret bool) {
+	for y := caretY; y >= 0; y-- {
+		if prefix, ok := engine.InputPrefix(tool, rows[y]); ok {
+			return strings.TrimSpace(rows[y][len(prefix):]), y == caretY
+		}
+	}
+	return "", false
+}
+
 func blankRows(rows []string) bool {
 	for _, row := range rows {
 		if strings.TrimSpace(row) != "" {

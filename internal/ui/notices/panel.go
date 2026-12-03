@@ -186,7 +186,7 @@ func (p *Panel) Key(msg tea.KeyMsg, notices []Notice, f Frame) Outcome {
 	case "tab", "right", "l":
 		p.stepTab(notices, 1)
 	case "shift+tab", "left", "h":
-		p.stepTab(notices, len(tabLabels)-1)
+		p.stepTab(notices, -1)
 	case "f":
 		if p.onRelease(notices) && p.tab == TabChanges {
 			p.filter = changeFilters[(slices.Index(changeFilters, p.filter)+1)%len(changeFilters)]
@@ -223,7 +223,8 @@ func (p *Panel) Key(msg tea.KeyMsg, notices []Notice, f Frame) Outcome {
 
 func (p *Panel) stepTab(notices []Notice, step int) {
 	if p.onRelease(notices) {
-		p.tab = Tab((int(p.tab) + step) % len(tabLabels))
+		count := len(notices[p.cursor].tabs())
+		p.tab = Tab((int(p.tab) + step + count) % count)
 		p.scroll = 0
 	}
 }
