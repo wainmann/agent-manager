@@ -223,8 +223,7 @@ func TestWaitLooksPastTheRestItsOwnQueuedMessageIsAboutToEnd(t *testing.T) {
 		t.Fatalf("Wait: %v", err)
 	}
 	if result.Reached || result.Outcome != WaitTimedOut || result.Session.Status != status.Finished {
-		pane, _, caretY, paneErr := h.driver.CaretFrame(worker.ID)
-		t.Fatalf("the wait took the rest before its own message was typed in: %+v\ncaret row %d of pane (%v):\n%q", result, caretY, paneErr, pane)
+		t.Fatalf("the wait took the rest before its own message was typed in: %+v", result)
 	}
 
 	// Typed in, with the pass that did it yet to write the status: the row
