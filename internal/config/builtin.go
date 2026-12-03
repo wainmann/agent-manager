@@ -78,12 +78,10 @@ blinking_marker = "⏺"
 tool_result = "^\\s*⎿"
 # a submitted prompt echoes into the transcript on its own ❯ line
 user_echo = "^❯ "
-# the composer's placeholder while messages sit queued; without it the
-# wording reads back as a typed draft
-input_placeholder = "^Press up to (?:edit queued messages|select a queued message)"
-# every hint the empty composer shows is faint, and a draft or a collapsed
-# paste never is
-composer_hint = "muted"
+# the composer's placeholder while messages sit queued, and the example a
+# new session opens on; without it the wording reads back as a typed draft
+# where no faint pen marks it, as under NO_COLOR
+input_placeholder = "^(?:Press up to (?:edit queued messages|select a queued message)|Try \"[^\"]+\"$)"
 rules = [
   # selection dialogs (trust prompt, permission asks, questions) block on the user;
   # a live dialog indents at most one column, while a message quoting one sits
@@ -149,7 +147,6 @@ chrome_line = "^\\s*(┃.*)?$|^\\s{60,}\\S.*$"
 # "Fix a TODO in the codebase""), or a command in shell mode; its pen is the
 # theme's muted color, so the words are what tell it from a draft
 input_placeholder = "^(?:Ask anything|Run a command)(?:…|\\.\\.\\.)"
-composer_hint = "placeholder"
 # a submitted prompt echoes into the transcript inside the same ┃ gutter
 # the composer draws; the composer's own block hugs the cutoff and is
 # trimmed before the echo is read
@@ -211,8 +208,6 @@ message_start = "^• "
 # a command's output is drawn under this glyph, on its own indented row
 tool_result = "^\\s*└ "
 input_placeholder = "^Ask Codex to do anything"
-# the empty composer's hint is dim, whichever one it shows, NO_COLOR included
-composer_hint = "muted"
 # a submitted prompt echoes into the transcript on its own › line
 user_echo = "^› "
 limit_line = "(?m)You've hit your usage limit"
@@ -359,10 +354,9 @@ chrome_block = "^\\s*Queued \\(press ↑ to edit\\):"
 dialog_question = "(?m)^│ ([^?│\\s][^│]*\\?)\\s*│\\s*$"
 # model replies open on a "✦ " glyph
 message_start = "^\\s*✦ "
-# the hint follows the mode: shell mode, the vim modes and voice input each
-# name their own; its pen is the theme's secondary color
+# the hint follows the mode: shell mode and the vim modes each name their
+# own; its pen is the theme's secondary color
 input_placeholder = "^(?:Type your (?:message or |shell command)|Press '(?:i|Esc)' for (?:INSERT|NORMAL) mode)"
-composer_hint = "placeholder"
 # a submitted prompt echoes into the transcript on its own "> " line
 user_echo = "^\\s*> "
 rules = [
@@ -407,8 +401,6 @@ chrome_line = "^\\s*─*\\s*$|^\\s*[▄▀]{2}"
 chrome_block = "^▸ "
 # accept-edits and plan modes name themselves inside the empty composer
 input_placeholder = "^\\S+ mode: .+ \\(shift\\+tab to cycle\\)$"
-# that hint is drawn bright black, and a draft in the default pen
-composer_hint = "muted"
 # a submitted prompt echoes into the transcript on its own ">" row; replies
 # carry no marker of their own
 user_echo = "^> "
@@ -504,8 +496,6 @@ default_status = "finished"
 # the row is the prompt head, and text before the caret is what rules a
 # draft out.
 input_prefix = "^"
-# the empty composer row holds only the block cursor
-composer_hint = "none"
 # Start the activity region at the pane origin. Pane reflow then cannot look
 # like streaming output when Agent Manager attaches or detaches. The rows
 # that bound the composer are the plain rule and, since pi 0.85, the top
@@ -546,6 +536,10 @@ default_status = "finished"
 # caret sits on. The activity region starts at the pane origin, as for pi,
 # so the rules below decide every state and a reflow is never streaming.
 input_prefix = "^╰─ ?"
+# an empty composer docks a tip at its right edge, with the key in an accent
+# pen: the effort key before the first message, the agents key while
+# subagents run
+input_placeholder = "^(?:\\S+ to change thinking effort|\\S+ to see \\d+ running agents?)$"
 activity_cutoff = "(?ms)\\A.*^╰─(?:[ \\t][^\\n]*)?$"
 # rules, the status band, and the session title omp docks at the right edge
 chrome_line = "^[ \\t]*─{8,}[ \\t]*$|^ [^ \\n](?: \\d+[smh])? [^\\n]*─{4,}[^\\n]*$|^[ \\t]{20,}\\S[^\\n]*$"
@@ -694,8 +688,6 @@ default_status = "idle"
 # The composer is the only "❯" row at column zero: an echoed prompt, a
 # thought summary and a dialog's selected option are all indented.
 activity_cutoff = "(?m)^❯"
-# the empty composer is the bare marker
-composer_hint = "none"
 # the transcript's scrollbar, in the pane's last column
 scrollbar = "[ \\t]+┃$"
 # The workspace row above the composer counts the session's AI credits,

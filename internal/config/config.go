@@ -159,13 +159,7 @@ type Tool struct {
 	// placeholder is the evidence that it sits at the head of an empty
 	// prompt. Left unfocuses only while the placeholder is on screen.
 	ComposerPlaceholder string `toml:"composer_placeholder"`
-	// ComposerHint says how the tool draws the hint its empty composer
-	// shows, which is how the delivery gate tells that hint from a draft
-	// with the caret at its start: "muted" for a faint or bright-black pen,
-	// "placeholder" for the words input_placeholder matches, "none" for a
-	// composer left blank. Unset, only the text before the caret is read.
-	ComposerHint string `toml:"composer_hint"`
-	Rules        []Rule `toml:"rules"`
+	Rules               []Rule `toml:"rules"`
 	// FitsHeight lets the manager shrink a normal-screen pane to the
 	// preview's height, not only grow it. A tool opts in once a height
 	// shrink is measured to keep its scrollback. Codex clears it (#369).

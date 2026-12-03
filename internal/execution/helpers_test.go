@@ -142,10 +142,13 @@ func buildModel(t *testing.T) *harness {
 				Command:       "sh -c 'stty -ixon -iexten; exec cat -v'",
 				DefaultStatus: status.Idle,
 			},
+			// Its tests type "› ask anything" rows into it to stand for an
+			// empty composer showing its hint.
 			"quietchat": {
-				Command:        "cat",
-				DefaultStatus:  status.Idle,
-				ActivityCutoff: "(?m)^›",
+				Command:          "cat",
+				DefaultStatus:    status.Idle,
+				ActivityCutoff:   "(?m)^›",
+				InputPlaceholder: "^ask anything$",
 			},
 			// Composes on a bare blank row between rules, marking the caret
 			// cell with a reverse-video space, the way pi does;
@@ -245,8 +248,9 @@ func buildModel(t *testing.T) *harness {
 			cfg.Tools[frames.replay(start)] = replayComposer(t, frames, start)
 		}
 	}
-	noColor := composerFrame{"claude", "2.1.335"}
-	cfg.Tools[noColor.replay("composer-empty-no-color")] = replayComposer(t, noColor, "composer-empty-no-color")
+	for _, start := range []string{"composer-empty-no-color", "composer-draft-start-no-color"} {
+		cfg.Tools[claudeNoColor.replay(start)] = replayComposer(t, claudeNoColor, start)
+	}
 	// Windows has no cat or sh: the tools run the test binary's stand-ins.
 	if runtime.GOOS == "windows" {
 		for _, name := range testfixture.Tools() {
@@ -634,7 +638,6 @@ func paneRules(tool config.Tool, command string) config.Tool {
 		UserEcho:         tool.UserEcho,
 		Scrollbar:        tool.Scrollbar,
 		InputPlaceholder: tool.InputPlaceholder,
-		ComposerHint:     tool.ComposerHint,
 		Rules:            tool.Rules,
 	}
 }
@@ -654,6 +657,10 @@ var composerFrames = []composerFrame{
 	{"pi", "1.8.0"},
 	{"copilot", "1.0.119"},
 }
+
+// claudeNoColor holds Claude Code's composer as it draws it under NO_COLOR,
+// beside the colored frames.
+var claudeNoColor = composerFrame{"claude", "2.1.335"}
 
 // replay is the test tool that starts on one of these frames.
 func (f composerFrame) replay(start string) string {

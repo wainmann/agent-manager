@@ -485,7 +485,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		Name: "message_status",
 		Description: "Check what happened to a message send_session queued: still queued, held, delivered into the agent's prompt, unsubmitted, dropped, or answered. " +
 			"Call it when you need to know a handoff landed before you build on it, instead of reading the other agent's screen. " +
-			"Held means nothing will type it in as things stand: the recipient's screen is showing a dialog that has to be answered first, or its session is archived or no longer running, and reason says which. " +
+			"Held means nothing will type it in as things stand: the recipient's screen is showing a dialog that has to be answered first, its prompt holds text that has to be sent or cleared first, or its session is archived or no longer running, and reason says which. " +
 			"Unsubmitted means it was pasted into the prompt and was last seen still sitting there unsent. It will not be retried, and an Enter pressed in that session may still send it, so read that session before sending it again. " +
 			"Dropped means it never reached the prompt and will not be retried, so send it again.",
 		Annotations: toolAnnotations(true, false, false),

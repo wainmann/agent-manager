@@ -309,7 +309,7 @@ func (r *runtime) heldReason(sessionID string) (string, error) {
 	if target.Status == status.Errored {
 		return fmt.Sprintf("session %s is errored, so nothing will type this in until it recovers; read its screen with %s", sessionID, r.words.Read), nil
 	}
-	pane, err := r.driver.CapturePane(target.ID)
+	pane, _, caretY, err := r.driver.CaretFrame(target.ID)
 	if err != nil {
 		return "", err
 	}
@@ -317,17 +317,23 @@ func (r *runtime) heldReason(sessionID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if engine.TypingHold(target.Tool, ansi.Strip(pane)) != status.Waiting {
+	if engine.TypingHold(target.Tool, ansi.Strip(pane)) == status.Waiting {
+		return fmt.Sprintf("session %s is sitting on a dialog, and nothing is typed into a session while one is on its screen; read that screen and answer it", sessionID), nil
+	}
+	if target.Status != status.Idle && target.Status != status.Finished && target.Status != status.Waiting {
 		return "", nil
 	}
-	return fmt.Sprintf("session %s is sitting on a dialog, and nothing is typed into a session while one is on its screen; read that screen and answer it", sessionID), nil
+	if status.ComposerHoldsDraft(engine, target.Tool, pane, caretY) {
+		return fmt.Sprintf("session %s has text in its prompt, and nothing is typed onto text that is already there; it is typed in once that prompt is empty, so read that screen and send or clear what it holds", sessionID), nil
+	}
+	return "", nil
 }
 
 type MessageState struct {
 	MessageID   int64  `json:"message_id"`
 	SessionID   string `json:"session_id" jsonschema:"session the message was addressed to"`
 	Body        string `json:"body"`
-	State       string `json:"state" jsonschema:"queued (waiting for the agent to be at rest), held (nothing will type it in as things stand: the recipient is sitting on a dialog, archived or not running, and reason says which), delivered (typed into its prompt), unsubmitted (pasted into its prompt and last seen still unsent there, and not retried), dropped (it never reached the prompt and is not retried), or answered (it has since messaged back)"`
+	State       string `json:"state" jsonschema:"queued (waiting for the agent to be at rest), held (nothing will type it in as things stand: the recipient is sitting on a dialog, has text in its prompt, is archived or not running, and reason says which), delivered (typed into its prompt), unsubmitted (pasted into its prompt and last seen still unsent there, and not retried), dropped (it never reached the prompt and is not retried), or answered (it has since messaged back)"`
 	DeliveredAt string `json:"delivered_at,omitempty" jsonschema:"RFC3339 time the message reached the prompt"`
 	Reason      string `json:"reason,omitempty" jsonschema:"why the message is in that state, and what to do about it"`
 }

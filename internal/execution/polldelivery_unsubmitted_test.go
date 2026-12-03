@@ -173,58 +173,6 @@ func TestInboxHoldsTheQueueBehindALaunchInputLeftAtTheDeadline(t *testing.T) {
 	}
 }
 
-// A row that only looks like a draft is told from the paste by what the
-// composer read with the paste on it.
-func TestComposerHoldsAPasteOnlyOnTheRowItLandedOn(t *testing.T) {
-	paste := "[Pasted text #1 +6 lines]"
-	cases := []struct {
-		name     string
-		composer composerRead
-		paste    string
-		want     bool
-	}{
-		{"caret at the start of the paste", composerRead{head: paste, caretOnHead: true}, paste, true},
-		{"hint in an empty composer", composerRead{head: `Try "write a test for <filepath>"`, caretOnHead: true}, paste, false},
-		{"empty composer", composerRead{caretOnHead: true}, paste, false},
-		{"caret below a prompt echo of the same text", composerRead{head: paste}, paste, false},
-		{"no paste seen", composerRead{caretOnHead: true}, "", false},
-	}
-	for _, test := range cases {
-		if got := test.composer.holds(test.paste); got != test.want {
-			t.Errorf("%s: holds = %v, want %v", test.name, got, test.want)
-		}
-	}
-}
-
-// A send follows its paste from the read that shows it to the read that
-// shows the composer empty. A read whose caret is off the captured rows saw
-// neither, and leaves the paste where the last read found it.
-func TestPasteWatchKeepsItsLastReadWhenTheCaretIsOffTheCapturedRows(t *testing.T) {
-	paste := "[Pasted text #1 +6 lines]"
-	watch := &pasteWatch{}
-	steps := []struct {
-		name     string
-		composer composerRead
-		held     bool
-	}{
-		{"empty before the paste", composerRead{caretOnHead: true}, false},
-		{"caret off the rows before the paste", composerRead{caretOffPane: true}, false},
-		{"paste with the caret after it", composerRead{typed: true, head: paste, caretOnHead: true}, true},
-		{"caret moved to its start", composerRead{head: paste, caretOnHead: true}, true},
-		{"caret off the rows", composerRead{caretOffPane: true}, true},
-		{"composer emptied", composerRead{caretOnHead: true}, false},
-		{"caret off the rows after it emptied", composerRead{caretOffPane: true}, false},
-	}
-	for _, step := range steps {
-		if held := watch.see(step.composer); held != step.held {
-			t.Fatalf("%s: held = %v, want %v", step.name, held, step.held)
-		}
-	}
-	if watch.landed != paste {
-		t.Fatalf("the watch remembers %q as the row the paste landed on", watch.landed)
-	}
-}
-
 // senderSession is a session of its own, the sender message-status answers
 // to.
 func senderSession(t *testing.T, m *harness) string {
