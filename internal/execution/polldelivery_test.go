@@ -822,7 +822,7 @@ func inboxStall(t *testing.T, m *harness, sessionID string) string {
 	}
 	clean := ansi.Strip(pane)
 	fmt.Fprintf(&report, "typingHold=%q\n", m.poller.engine.TypingHold(sess.Tool, clean))
-	if typed, err := m.poller.promptCarriesTypedText(sess, clean); err != nil {
+	if typed, err := m.poller.promptCarriesTypedText(sess); err != nil {
 		fmt.Fprintf(&report, "promptCarriesTypedText: %v\n", err)
 	} else {
 		fmt.Fprintf(&report, "promptCarriesTypedText=%v\n", typed)

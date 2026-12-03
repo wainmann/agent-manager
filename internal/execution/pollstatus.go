@@ -75,8 +75,10 @@ func (p *Runner) paneVerdict(sess store.Session, pane string, agentAlive bool, p
 			if err := p.hooks.Remove(sess.ID); err != nil {
 				return "", err
 			}
-		} else if hookStatus, ok := p.hooks.Read(sess.ID); ok {
-			return p.applyHookStatus(sess, text, hookStatus), nil
+		} else if report, ok := p.hooks.Read(sess.ID); ok && report.State != hooks.Submitted {
+			// A submit can be turned away by a hook, which leaves nothing
+			// after it, so the pane decides until a turn event lands.
+			return p.applyHookStatus(sess, text, report.State), nil
 		}
 	}
 	newStatus, matched := p.engine.Match(sess.Tool, text)

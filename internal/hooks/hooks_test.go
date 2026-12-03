@@ -124,6 +124,11 @@ func TestWriteSettingsWritesValidHookJSON(t *testing.T) {
 	if command := hookScript(t, stopFailure.Hooks[0].Command); !strings.Contains(command, stateWrite(status.Errored)) {
 		t.Fatalf("StopFailure command = %q, want a plain %s write", command, status.Errored)
 	}
+	// A prompt a hook of the user's blocks fires nothing after this one, so
+	// it must not claim the turn is running.
+	if command := hookScript(t, parsed.Hooks["UserPromptSubmit"][0].Hooks[0].Command); !strings.Contains(command, stateWrite(Submitted)) {
+		t.Fatalf("UserPromptSubmit command = %q, want a plain %s write", command, Submitted)
+	}
 }
 
 // /background reruns a conversation under Claude Code's daemon, whose environment is another session's.
@@ -266,28 +271,65 @@ func TestReadWhitelist(t *testing.T) {
 		}
 	}
 
-	for _, valid := range []string{status.Working, status.Waiting, status.Finished, status.Idle, status.Errored} {
+	for _, valid := range []string{Submitted, status.Working, status.Waiting, status.Finished, status.Idle, status.Errored} {
 		writeStatus(valid)
 		got, ok := manager.Read("x")
-		if !ok || got != valid {
-			t.Fatalf("Read(%q) = %q, %v; want value, true", valid, got, ok)
+		if !ok || got.State != valid {
+			t.Fatalf("Read(%q) = %q, %v; want value, true", valid, got.State, ok)
 		}
 	}
 
 	writeStatus("working\n")
-	if got, ok := manager.Read("x"); !ok || got != status.Working {
-		t.Fatalf("trailing newline should trim to working, got %q, %v", got, ok)
+	if got, ok := manager.Read("x"); !ok || got.State != status.Working {
+		t.Fatalf("trailing newline should trim to working, got %q, %v", got.State, ok)
 	}
 
 	for _, invalid := range []string{"garbage", "", "dead"} {
 		writeStatus(invalid)
 		if got, ok := manager.Read("x"); ok {
-			t.Fatalf("Read(%q) accepted %q, want rejection", invalid, got)
+			t.Fatalf("Read(%q) accepted %q, want rejection", invalid, got.State)
 		}
 	}
 
 	if _, ok := manager.Read("no-such-session"); ok {
 		t.Fatal("missing file should not read ok")
+	}
+}
+
+// A send tells a new report from the one it read before by when the hooks
+// wrote it, so the time read back is the write's own.
+func TestReadReportsWhenTheHookWrote(t *testing.T) {
+	manager := NewManager(t.TempDir())
+	if err := os.MkdirAll(filepath.Dir(manager.StatusFile("x")), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(manager.StatusFile("x"), []byte(Submitted), 0o644); err != nil {
+		t.Fatalf("write status: %v", err)
+	}
+	written := time.Date(2026, 12, 3, 18, 54, 55, 0, time.UTC)
+	if err := os.Chtimes(manager.StatusFile("x"), written, written); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	got, ok := manager.Read("x")
+	if !ok || got.State != Submitted || !got.At.Equal(written) {
+		t.Fatalf("Read = %+v, %v; want %s written at %s", got, ok, Submitted, written)
+	}
+}
+
+// Only an event inside a turn proves the prompt before it started one: a
+// submit can still be turned away, and a session start runs no turn.
+func TestReportTurnStartedOnlyOnTurnEvents(t *testing.T) {
+	for state, want := range map[string]bool{
+		Submitted:       false,
+		status.Idle:     false,
+		status.Working:  true,
+		status.Waiting:  true,
+		status.Finished: true,
+		status.Errored:  true,
+	} {
+		if got := (Report{State: state}).TurnStarted(); got != want {
+			t.Fatalf("TurnStarted for %s = %v, want %v", state, got, want)
+		}
 	}
 }
 
@@ -788,8 +830,8 @@ func TestStopFailureWritesErroredForEveryErrorType(t *testing.T) {
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("run StopFailure hook: %v: %s", err, out)
 			}
-			if got, ok := manager.Read("fail1234"); !ok || got != status.Errored {
-				t.Fatalf("status after StopFailure %s = %q, %v, want %s", errorType, got, ok, status.Errored)
+			if got, ok := manager.Read("fail1234"); !ok || got.State != status.Errored {
+				t.Fatalf("status after StopFailure %s = %q, %v, want %s", errorType, got.State, ok, status.Errored)
 			}
 		})
 	}
