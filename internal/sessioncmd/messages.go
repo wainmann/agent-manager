@@ -256,6 +256,9 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	switch {
 	// A drop stamps the delivery column as well, so that a message nothing
 	// will ever type leaves the queue, and is read first for that reason.
+	case !msg.UnsubmittedAt.IsZero():
+		state.State = "unsubmitted"
+		state.Reason = "Agent Manager pasted it into the prompt, but it is still there unsent after every Enter it pressed, and it never types a message twice; the next Enter pressed in that session sends it, so read that session's screen before sending it again"
 	case !msg.DroppedAt.IsZero():
 		state.State = "dropped"
 		state.Reason = "Agent Manager could not type it into the pane, and never retries a message; send it again"
@@ -322,7 +325,7 @@ type MessageState struct {
 	MessageID   int64  `json:"message_id"`
 	SessionID   string `json:"session_id" jsonschema:"session the message was addressed to"`
 	Body        string `json:"body"`
-	State       string `json:"state" jsonschema:"queued (waiting for the agent to be at rest), held (nothing will type it in as things stand: the recipient is sitting on a dialog, archived or not running, and reason says which), delivered (typed into its prompt), dropped (it never reached the prompt and is not retried), or answered (it has since messaged back)"`
+	State       string `json:"state" jsonschema:"queued (waiting for the agent to be at rest), held (nothing will type it in as things stand: the recipient is sitting on a dialog, archived or not running, and reason says which), delivered (typed into its prompt), unsubmitted (pasted into its prompt but still unsent there, and not retried), dropped (it never reached the prompt and is not retried), or answered (it has since messaged back)"`
 	DeliveredAt string `json:"delivered_at,omitempty" jsonschema:"RFC3339 time the message reached the prompt"`
 	Reason      string `json:"reason,omitempty" jsonschema:"why the message is in that state, and what to do about it"`
 }

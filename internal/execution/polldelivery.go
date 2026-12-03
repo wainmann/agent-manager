@@ -189,6 +189,11 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	defer cancel()
 	envelope := inboxEnvelope(msg, p.mcpStyles[sess.Tool], p.senderIsShell(msg.SenderID))
 	if _, err := p.tmux.SubmitTextContext(ctx, sess.ID, envelope, p.composerDrafted(sess)); err != nil {
+		if errors.Is(err, tmux.ErrUnsubmitted) {
+			return false, errors.Join(
+				fmt.Errorf("left a message to %s from %s unsent in its prompt: %w", sess.Name, msg.SenderName, err),
+				p.store.MarkUnsubmitted(msg.ID, time.Now()))
+		}
 		return false, errors.Join(
 			fmt.Errorf("dropped a message to %s from %s: %w", sess.Name, msg.SenderName, err),
 			p.store.MarkDropped(msg.ID, time.Now()))
@@ -206,32 +211,52 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 // sender's. The caret is what tells a written line from an empty prompt a
 // tool has drawn placeholder text into.
 func (p *Runner) promptCarriesTypedText(sess store.Session, clean string) (bool, error) {
+	typed, _, err := p.readComposer(sess, clean)
+	return typed, err
+}
+
+// readComposer reports whether text sits before the caret, and the text on
+// the composer's own row wherever the caret is.
+func (p *Runner) readComposer(sess store.Session, clean string) (bool, string, error) {
 	caretX, caretY, err := p.tmux.Cursor(sess.ID)
 	if err != nil {
 		if !p.tmux.Exists(sess.ID) {
 			// The session died between the capture and now. There is no line
 			// left to protect, and the send that follows is what reports it
 			// and records the drop its sender needs to see.
-			return false, nil
+			return false, "", nil
 		}
-		return false, fmt.Errorf("read the caret in %s: %w", sess.Name, err)
+		return false, "", fmt.Errorf("read the caret in %s: %w", sess.Name, err)
 	}
 	rows := strings.Split(clean, "\n")
 	if caretY < 0 || caretY >= len(rows) {
-		return false, nil
+		return false, "", nil
 	}
-	return status.HasDraftBeforeCaret(p.engine, sess.Tool, rows, caretX, caretY), nil
+	return status.HasDraftBeforeCaret(p.engine, sess.Tool, rows, caretX, caretY),
+		status.ComposerText(p.engine, sess.Tool, rows, caretY), nil
 }
 
 // composerDrafted reads the session's composer afresh on every call, for a
-// send that has to see its paste land and then leave.
+// send that has to see its paste land and then leave. Once the paste has
+// landed, a composer row that still reads the same holds it wherever the
+// caret is: Claude Code can leave an unsent paste with the caret at its
+// start, where no text sits before the caret.
 func (p *Runner) composerDrafted(sess store.Session) func() (bool, error) {
+	landed := ""
 	return func() (bool, error) {
 		pane, err := p.tmux.CapturePane(sess.ID)
 		if err != nil {
 			return false, err
 		}
-		return p.promptCarriesTypedText(sess, ansi.Strip(pane))
+		typed, text, err := p.readComposer(sess, ansi.Strip(pane))
+		if err != nil {
+			return false, err
+		}
+		if typed {
+			landed = text
+			return true, nil
+		}
+		return landed != "" && text == landed, nil
 	}
 }
 

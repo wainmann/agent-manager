@@ -43,6 +43,18 @@ func HasDraftBeforeCaret(engine *Engine, tool string, rows []string, caretX, car
 	return false
 }
 
+// ComposerText is what follows the prompt marker on the composer's own row,
+// the nearest marker row at or above the caret, wherever on it the caret
+// sits.
+func ComposerText(engine *Engine, tool string, rows []string, caretY int) string {
+	for y := caretY; y >= 0; y-- {
+		if prefix, ok := engine.InputPrefix(tool, rows[y]); ok {
+			return strings.TrimSpace(rows[y][len(prefix):])
+		}
+	}
+	return ""
+}
+
 func blankRows(rows []string) bool {
 	for _, row := range rows {
 		if strings.TrimSpace(row) != "" {
