@@ -188,6 +188,10 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	if err != nil || typing {
 		return false, err
 	}
+	before, reporting, err := p.submitBaseline(sess)
+	if err != nil {
+		return false, err
+	}
 	claimed, err := p.store.ClaimMessage(msg.ID, time.Now())
 	if err != nil || !claimed {
 		return false, err
@@ -202,7 +206,6 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	defer cancel()
 	envelope := inboxEnvelope(msg, p.mcpStyles[sess.Tool], p.senderIsShell(msg.SenderID))
 	paste := p.watchPaste(sess)
-	before, reporting := p.submitReport(sess)
 	sentAt := time.Now()
 	if _, err := p.tmux.SubmitTextContext(ctx, sess.ID, envelope, paste.drafted); err != nil {
 		if paste.held {
@@ -238,6 +241,18 @@ func (p *Runner) submitReport(sess store.Session) (hooks.Report, bool) {
 		return hooks.Report{}, false
 	}
 	return p.hooks.Read(sess.ID)
+}
+
+// submitBaseline is the report a send's own submit is told from. One left
+// at submitted has no turn after it, and the next submit writes the same
+// word, so it is cleared: the write is then seen without trusting the file's
+// time, which some filesystems keep to the second.
+func (p *Runner) submitBaseline(sess store.Session) (hooks.Report, bool, error) {
+	before, reporting := p.submitReport(sess)
+	if !reporting || before.State != hooks.Submitted {
+		return before, reporting, nil
+	}
+	return hooks.Report{}, true, p.hooks.Remove(sess.ID)
 }
 
 // awaitSubmitReport waits, inside the send's own budget, for the hooks to

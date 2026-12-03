@@ -1,6 +1,8 @@
 package execution
 
 import (
+	"context"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -224,6 +226,52 @@ func TestASubmittedMessageSettlesOnATurnEventOrARestWithoutOne(t *testing.T) {
 				t.Fatalf("the message behind it was typed in the same pass: %+v, %v", behind, err)
 			}
 		})
+	}
+}
+
+// A filesystem that keeps file times to the second gives two reports
+// written inside one second the same time. A submit after a blocked prompt
+// writes the word already there, so the send is told of it by the report it
+// cleared, not by the time.
+func TestASubmitIsToldFromAnEarlierOneWrittenAtTheSameFileTime(t *testing.T) {
+	m := buildModel(t)
+	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+	sess := store.Session{ID: uuid.NewString()[:8], Name: "worker", Tool: "claude"}
+	tick := time.Now().Truncate(time.Second)
+	report := func(state string) {
+		t.Helper()
+		writeHookStatus(t, m, sess.ID, state)
+		if err := os.Chtimes(m.hooks.StatusFile(sess.ID), tick, tick); err != nil {
+			t.Fatal(err)
+		}
+	}
+	await := func(before hooks.Report) (hooks.Report, bool) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		return m.poller.awaitSubmitReport(ctx, sess, before)
+	}
+
+	report(hooks.Submitted)
+	before, reporting, err := m.poller.submitBaseline(sess)
+	if err != nil || !reporting {
+		t.Fatalf("submitBaseline = %+v, %v, %v", before, reporting, err)
+	}
+	report(hooks.Submitted)
+	if got, reported := await(before); !reported || got.State != hooks.Submitted {
+		t.Fatalf("a submit written at the file time of the one before it went unseen: %+v, %v", got, reported)
+	}
+
+	// A whole turn inside one such second ends on the word it began from.
+	// That goes unseen and is left to the composer, which reads a prompt the
+	// session took as delivered.
+	report(status.Finished)
+	before, reporting, err = m.poller.submitBaseline(sess)
+	if err != nil || !reporting || before.State != status.Finished {
+		t.Fatalf("submitBaseline = %+v, %v, %v", before, reporting, err)
+	}
+	report(status.Finished)
+	if got, reported := await(before); reported {
+		t.Fatalf("a report equal to the one before the send read as new: %+v", got)
 	}
 }
 
