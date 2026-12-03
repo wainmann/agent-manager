@@ -224,6 +224,35 @@ func TestComposerHoldsAPasteOnlyOnTheRowItLandedOn(t *testing.T) {
 	}
 }
 
+// A send follows its paste from the read that shows it to the read that
+// shows the composer empty. A read whose caret is off the captured rows saw
+// neither, and leaves the paste where the last read found it.
+func TestPasteWatchKeepsItsLastReadWhenTheCaretIsOffTheCapturedRows(t *testing.T) {
+	paste := "[Pasted text #1 +6 lines]"
+	watch := &pasteWatch{}
+	steps := []struct {
+		name     string
+		composer composerRead
+		held     bool
+	}{
+		{"empty before the paste", composerRead{caretOnHead: true}, false},
+		{"caret off the rows before the paste", composerRead{caretOffPane: true}, false},
+		{"paste with the caret after it", composerRead{typed: true, head: paste, caretOnHead: true}, true},
+		{"caret moved to its start", composerRead{head: paste, caretOnHead: true}, true},
+		{"caret off the rows", composerRead{caretOffPane: true}, true},
+		{"composer emptied", composerRead{caretOnHead: true}, false},
+		{"caret off the rows after it emptied", composerRead{caretOffPane: true}, false},
+	}
+	for _, step := range steps {
+		if held := watch.see(step.composer); held != step.held {
+			t.Fatalf("%s: held = %v, want %v", step.name, held, step.held)
+		}
+	}
+	if watch.landed != paste {
+		t.Fatalf("the watch remembers %q as the row the paste landed on", watch.landed)
+	}
+}
+
 // senderSession is a session of its own, the sender message-status answers
 // to.
 func senderSession(t *testing.T, m *harness) string {

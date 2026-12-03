@@ -299,11 +299,20 @@ func (w *pasteWatch) drafted() (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return w.see(composer), nil
+}
+
+// see takes one read into the watch and reports whether the paste is still
+// held. A caret off the captured rows read nothing, so it changes nothing.
+func (w *pasteWatch) see(composer composerRead) bool {
+	if composer.caretOffPane {
+		return w.held
+	}
 	if composer.typed {
 		w.landed = composer.head
 	}
 	w.held = composer.typed || composer.holds(w.landed)
-	return w.held, nil
+	return w.held
 }
 
 // holdBehind has the delivery gate hold a session's queue behind the paste
