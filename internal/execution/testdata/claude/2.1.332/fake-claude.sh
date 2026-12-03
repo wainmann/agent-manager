@@ -1,6 +1,7 @@
 # Replays frames captured from Claude Code 2.1.332: an empty composer, a
 # paste collapsed into a placeholder, and that placeholder with the caret at
 # the start of the composer, where an Enter that did not submit it leaves it.
+# Ctrl+C clears the composer.
 # usage: sh fake-claude.sh FRAMES LAYOUT SUBMIT
 # SUBMIT is the Enter after a paste that submits it, 0 for none.
 frames=$1 layout=$2 submit=$3
@@ -20,6 +21,10 @@ while :; do
 	*201~*)
 		pasted=1 pressed=0
 		show pasted 28
+		;;
+	003)
+		pasted=0
+		show empty 3
 		;;
 	'\r')
 		[ "$pasted" = 1 ] || continue

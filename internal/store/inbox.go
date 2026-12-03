@@ -24,8 +24,8 @@ type InboxMessage struct {
 	ClaimedAt   time.Time
 	DeliveredAt time.Time
 	DroppedAt   time.Time
-	// UnsubmittedAt is set on a dropped message whose paste is still in the
-	// recipient's composer.
+	// UnsubmittedAt is set on a dropped message whose paste was last seen
+	// unsent in the recipient's composer.
 	UnsubmittedAt time.Time
 	ReadAt        time.Time
 }
@@ -248,9 +248,9 @@ func (s *Store) MarkDropped(id int64, at time.Time) error {
 	return err
 }
 
-// MarkUnsubmitted retires a message whose paste reached the composer but no
-// Enter submitted. It is dropped as well, so a manager from before this
-// state still tells its sender the message never reached the agent.
+// MarkUnsubmitted retires a message whose paste reached the composer and
+// was last seen there unsent. It is dropped as well, so a manager from
+// before this state reads it as dropped and never types it again.
 func (s *Store) MarkUnsubmitted(id int64, at time.Time) error {
 	stamp := encodeTime(at)
 	_, err := s.db.Exec(

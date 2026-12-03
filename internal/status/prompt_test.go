@@ -57,6 +57,34 @@ func TestHasTextBeforeCaretProtectsDraftAndIgnoresPlaceholder(t *testing.T) {
 	}
 }
 
+// A draft's first row carries the prompt marker; a caret on a wrapped row
+// or under a prompt echo is not on it.
+func TestDraftHeadReadsTheMarkerRowAtOrAboveTheCaret(t *testing.T) {
+	engine, err := NewEngine(config.Config{Tools: map[string]config.Tool{"agent": {InputPrefix: "^❯\\s"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []string{"● done", "❯ [Pasted text #1 +6 lines] and a long", "  wrapped line", "  status line"}
+	cases := []struct {
+		name       string
+		rows       []string
+		caretY     int
+		head       string
+		underCaret bool
+	}{
+		{"caret on the marker row", rows, 1, "[Pasted text #1 +6 lines] and a long", true},
+		{"caret on a wrapped row", rows, 2, "[Pasted text #1 +6 lines] and a long", false},
+		{"empty composer", []string{"● done", "❯ "}, 1, "", true},
+		{"no marker row", []string{"● done", "  status line"}, 1, "", false},
+	}
+	for _, test := range cases {
+		head, underCaret := DraftHead(engine, "agent", test.rows, test.caretY)
+		if head != test.head || underCaret != test.underCaret {
+			t.Errorf("%s: DraftHead = %q, %v, want %q, %v", test.name, head, underCaret, test.head, test.underCaret)
+		}
+	}
+}
+
 // omp draws its ╰─ marker on the first composer row only, so a draft that
 // wraps leaves the caret on a markerless row; delivery must still hold.
 func TestDraftBeforeCaretReadsAWrappedOmpDraft(t *testing.T) {

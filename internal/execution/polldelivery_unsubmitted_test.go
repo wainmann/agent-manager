@@ -15,8 +15,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// Claude Code can leave a paste in its composer with the caret at the start
-// of the placeholder, where no text sits before the caret. The submit check
+// One cursor key moves Claude Code's caret from the end of a collapsed
+// paste to its start, where no text sits before the caret. The submit check
 // still reads that composer as holding the paste, with a status line and
 // the mode footer under it or without them, and presses Enter again.
 func TestInboxPressesEnterAgainOnAPasteWithTheCaretAtItsStart(t *testing.T) {
@@ -25,19 +25,22 @@ func TestInboxPressesEnterAgainOnAPasteWithTheCaretAtItsStart(t *testing.T) {
 		t.Run(tool, func(t *testing.T) {
 			m := buildModel(t)
 			sess := spawnedSession(t, m, tool)
-			sender, id := sendFromSession(t, m, sess.ID, "rebase on main\nthen run the suite")
-			pane := settledPane(t, m, sess.ID, "Try ")
-
-			// The empty composer under a status line is no draft, so the
-			// message is not held behind it.
-			if _, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); err != nil {
-				t.Fatalf("maybeDeliverInbox: %v", err)
-			}
-			if state := messageStatus(t, m, sender, id); state.State != "delivered" {
-				t.Fatalf("a message the second Enter submitted reads %q", sessioncmd.FormatMessageState(state))
-			}
-			if after := composerHoldsPaste(t, m, sess.ID); after != "" {
-				t.Fatalf("a message recorded as delivered sits in the composer:\n%s", after)
+			sender := senderSession(t, m)
+			// The empty composer shows a hint after its caret, with a status
+			// line under it or not. Neither is a draft before the first
+			// message, nor the paste still there after it.
+			for _, body := range []string{"rebase on main\nthen run the suite", "then open the pull request"} {
+				id := sendFrom(t, m, sender, sess.ID, body)
+				pane := settledPane(t, m, sess.ID, "Try ")
+				if _, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); err != nil {
+					t.Fatalf("maybeDeliverInbox: %v", err)
+				}
+				if state := messageStatus(t, m, sender, id); state.State != "delivered" {
+					t.Fatalf("a message the second Enter submitted reads %q", sessioncmd.FormatMessageState(state))
+				}
+				if after := composerHoldsPaste(t, m, sess.ID); after != "" {
+					t.Fatalf("a message recorded as delivered sits in the composer:\n%s", after)
+				}
 			}
 		})
 	}
@@ -50,7 +53,8 @@ func TestInboxRecordsAClaudePasteNoEnterSubmittedAsUnsubmitted(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "claude-stranded")
-	sender, id := sendFromSession(t, m, sess.ID, "rebase on main\nthen run the suite")
+	sender := senderSession(t, m)
+	id := sendFrom(t, m, sender, sess.ID, "rebase on main\nthen run the suite")
 	pane := settledPane(t, m, sess.ID, "Try ")
 
 	_, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true)
@@ -72,18 +76,105 @@ func TestInboxRecordsAClaudePasteNoEnterSubmittedAsUnsubmitted(t *testing.T) {
 	}
 }
 
-// sendFromSession queues a message from a session of its own, the sender
-// message-status answers to.
-func sendFromSession(t *testing.T, m *harness, targetID, body string) (string, int64) {
+// The unsent paste is left with the caret at its start, which reads as an
+// empty composer. A later message pasted there would be submitted together
+// with it by one Enter, so the queue waits until the composer changes.
+func TestInboxHoldsTheQueueBehindAnUnsubmittedPaste(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	m := buildModel(t)
+	sess := spawnedSession(t, m, "claude-stranded")
+	sender := senderSession(t, m)
+	sendFrom(t, m, sender, sess.ID, "rebase on main\nthen run the suite")
+	pane := settledPane(t, m, sess.ID, "Try ")
+	if _, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); !errors.Is(err, tmux.ErrUnsubmitted) {
+		t.Fatalf("a paste no Enter submitted reported %v", err)
+	}
+
+	next := sendFrom(t, m, sender, sess.ID, "then open the pull request")
+	pane = settledPane(t, m, sess.ID, "[Pasted text")
+	if delivered, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); delivered || err != nil {
+		t.Fatalf("a pass over an unsent paste delivered %v, %v", delivered, err)
+	}
+	if state := messageStatus(t, m, sender, next); state.State != "queued" {
+		t.Fatalf("a message behind an unsent paste reads %q", sessioncmd.FormatMessageState(state))
+	}
+
+	if err := m.tmux.SendKeys(sess.ID, "C-c"); err != nil {
+		t.Fatal(err)
+	}
+	pane = settledPane(t, m, sess.ID, "Try ")
+	if _, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); !errors.Is(err, tmux.ErrUnsubmitted) {
+		t.Fatalf("a paste into the cleared composer reported %v", err)
+	}
+	if state := messageStatus(t, m, sender, next); state.State != "unsubmitted" {
+		t.Fatalf("a message was not typed once the composer was cleared: %q", sessioncmd.FormatMessageState(state))
+	}
+}
+
+// A send that runs out of time while its paste sits in the composer did
+// reach the prompt. Telling its sender it never did invites a second copy.
+func TestInboxRecordsAPasteLeftAtTheDeadlineAsUnsubmitted(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	m := buildModel(t)
+	sess := spawnedSession(t, m, "stuck-tool")
+	sender := senderSession(t, m)
+	id := sendFrom(t, m, sender, sess.ID, "rebase on main\nthen run the suite")
+	pane := settledPane(t, m, sess.ID, "❯")
+
+	// Long enough for the paste to land, shorter than the three Enters.
+	budget := automaticDeliveryTimeout
+	automaticDeliveryTimeout = 2 * time.Second
+	t.Cleanup(func() { automaticDeliveryTimeout = budget })
+
+	_, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true)
+	if err == nil || errors.Is(err, tmux.ErrUnsubmitted) {
+		t.Fatalf("fixture no longer reproduces the hazard: the send must run out of time, got %v", err)
+	}
+	if state := messageStatus(t, m, sender, id); state.State != "unsubmitted" {
+		t.Fatalf("a paste left in the composer at the deadline reads %q", sessioncmd.FormatMessageState(state))
+	}
+}
+
+// A row that only looks like a draft is told from the paste by what the
+// composer read with the paste on it.
+func TestComposerHoldsAPasteOnlyOnTheRowItLandedOn(t *testing.T) {
+	paste := "[Pasted text #1 +6 lines]"
+	cases := []struct {
+		name     string
+		composer composerRead
+		paste    string
+		want     bool
+	}{
+		{"caret at the start of the paste", composerRead{head: paste, caretOnHead: true}, paste, true},
+		{"hint in an empty composer", composerRead{head: `Try "write a test for <filepath>"`, caretOnHead: true}, paste, false},
+		{"empty composer", composerRead{caretOnHead: true}, paste, false},
+		{"caret below a prompt echo of the same text", composerRead{head: paste}, paste, false},
+		{"no paste seen", composerRead{caretOnHead: true}, "", false},
+	}
+	for _, test := range cases {
+		if got := test.composer.holds(test.paste); got != test.want {
+			t.Errorf("%s: holds = %v, want %v", test.name, got, test.want)
+		}
+	}
+}
+
+// senderSession is a session of its own, the sender message-status answers
+// to.
+func senderSession(t *testing.T, m *harness) string {
 	t.Helper()
 	sender := store.Session{ID: uuid.NewString()[:8], Name: "payments-fix", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, CreatedAt: time.Now()}
 	if err := m.store.CreateSession(sender); err != nil {
 		t.Fatal(err)
 	}
+	return sender.ID
+}
+
+func sendFrom(t *testing.T, m *harness, senderID, targetID, body string) int64 {
+	t.Helper()
 	id, err := m.store.Enqueue(store.InboxMessage{
 		SessionID:   targetID,
-		SenderID:    sender.ID,
-		SenderName:  sender.Name,
+		SenderID:    senderID,
+		SenderName:  "payments-fix",
 		Body:        body,
 		Fingerprint: body,
 		SentAt:      time.Now(),
@@ -91,7 +182,7 @@ func sendFromSession(t *testing.T, m *harness, targetID, body string) (string, i
 	if err != nil {
 		t.Fatalf("enqueue: %v", err)
 	}
-	return sender.ID, id
+	return id
 }
 
 // messageStatus is what `agent-manager message-status` reports to a
