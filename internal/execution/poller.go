@@ -104,10 +104,6 @@ type Runner struct {
 	// unsentPastes is the composer row each session's last unsubmitted
 	// paste was left on, which holds its queue until that row changes.
 	unsentPastes map[string]string
-	// submittedPastes is the composer row of each session's message still
-	// waiting on its turn, which holds the queue as unsentPastes does if the
-	// message comes back unsent.
-	submittedPastes map[string]string
 	// heartbeatAt is when this manager last tried to claim the store and
 	// stamp its liveness row.
 	heartbeatAt time.Time

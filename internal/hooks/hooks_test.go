@@ -296,8 +296,8 @@ func TestReadWhitelist(t *testing.T) {
 	}
 }
 
-// A send compares when the hooks last wrote with when it pressed Enter, so
-// the time read back is the write's own.
+// A send tells a new report from the one it read before by when the hooks
+// wrote it, so the time read back is the write's own.
 func TestReadReportsWhenTheHookWrote(t *testing.T) {
 	manager := NewManager(t.TempDir())
 	if err := os.MkdirAll(filepath.Dir(manager.StatusFile("x")), 0o755); err != nil {

@@ -159,6 +159,9 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	if err != nil || !queued {
 		return false, err
 	}
+	// A message waiting on its turn is settled whatever the session is
+	// doing, and holds the queue until then: the next one typed in behind
+	// it would land on a prompt a hook is still checking.
 	if !msg.SubmittedAt.IsZero() {
 		return false, p.settleSubmit(sess, msg, derived, agentAlive)
 	}
@@ -199,7 +202,7 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	defer cancel()
 	envelope := inboxEnvelope(msg, p.mcpStyles[sess.Tool], p.senderIsShell(msg.SenderID))
 	paste := p.watchPaste(sess)
-	_, reporting := p.submitReports(sess)
+	before, reporting := p.submitReport(sess)
 	sentAt := time.Now()
 	if _, err := p.tmux.SubmitTextContext(ctx, sess.ID, envelope, paste.drafted); err != nil {
 		if paste.held {
@@ -215,74 +218,68 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	// A composer that emptied on Enter may be a submit hook still checking
 	// the prompt, which puts it back if it refuses it. Once the hooks report
 	// the submit, the message waits on the turn that only an accepted
-	// prompt starts.
+	// prompt starts, and the queue waits behind the prompt if it comes back.
 	if reporting {
-		if report, reported := p.awaitSubmitReport(ctx, sess, sentAt); reported && !report.TurnStarted() {
-			p.submittedPastes[sess.ID] = paste.landed
+		if report, reported := p.awaitSubmitReport(ctx, sess, before); reported && !report.TurnStarted() {
+			p.holdBehind(paste)
 			return true, p.store.MarkSubmitted(msg.ID, sentAt)
 		}
 	}
-	return true, p.markInboxDelivered(sess, msg, time.Now())
-}
-
-func (p *Runner) markInboxDelivered(sess store.Session, msg store.InboxMessage, at time.Time) error {
 	if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, msg.Body)); err != nil {
-		return err
+		return false, err
 	}
-	return p.store.MarkDelivered(msg.ID, at)
+	return true, p.store.MarkDelivered(msg.ID, time.Now())
 }
 
-// submitReports reads the hooks of a session whose tool reports its prompts
+// submitReport reads the hooks of a session whose tool reports its prompts
 // through them. A session whose hooks never wrote reports nothing.
-func (p *Runner) submitReports(sess store.Session) (hooks.Report, bool) {
+func (p *Runner) submitReport(sess store.Session) (hooks.Report, bool) {
 	if p.statusSources[sess.Tool] != hooks.StatusSourceClaude {
 		return hooks.Report{}, false
 	}
 	return p.hooks.Read(sess.ID)
 }
 
-// submitReportPoll is how often a send rereads the hooks for its submit.
-const submitReportPoll = 25 * time.Millisecond
-
 // awaitSubmitReport waits, inside the send's own budget, for the hooks to
-// report anything written after the send began. A submit they never report
-// in that time is left to the composer, which is all a send without hooks
-// has to go on.
-func (p *Runner) awaitSubmitReport(ctx context.Context, sess store.Session, sentAt time.Time) (hooks.Report, bool) {
+// write a report other than the one read before the send. A submit they
+// never report in that time is left to the composer, which is all a send
+// without hooks has to go on.
+func (p *Runner) awaitSubmitReport(ctx context.Context, sess store.Session, before hooks.Report) (hooks.Report, bool) {
 	for {
-		if report, ok := p.submitReports(sess); ok && report.At.After(sentAt) {
+		if report, ok := p.submitReport(sess); ok && (report.State != before.State || !report.At.Equal(before.At)) {
 			return report, true
 		}
-		timer := time.NewTimer(submitReportPoll)
 		select {
 		case <-ctx.Done():
-			timer.Stop()
 			return hooks.Report{}, false
-		case <-timer.C:
+		case <-time.After(submitReportPoll):
 		}
 	}
 }
 
+// submitReportPoll is how often a send rereads the hooks for its submit.
+const submitReportPoll = 25 * time.Millisecond
+
 // settleSubmit decides a message whose submit the recipient's hooks
-// reported. An event inside a turn written after the submit proves the
+// reported. The report read submitted when the message was recorded, so an
+// event inside a turn can only have been written after it, and proves the
 // prompt was taken. A prompt a hook turned away fires nothing more and goes
 // back into the composer, so a session that comes to rest without such an
-// event never started on it.
+// event reported no turn on it.
 func (p *Runner) settleSubmit(sess store.Session, msg store.InboxMessage, derived string, agentAlive bool) error {
-	if report, ok := p.submitReports(sess); ok && report.At.After(msg.SubmittedAt) && report.TurnStarted() {
-		delete(p.submittedPastes, sess.ID)
-		return p.markInboxDelivered(sess, msg, msg.SubmittedAt)
+	if report, ok := p.submitReport(sess); ok && report.TurnStarted() {
+		delete(p.unsentPastes, sess.ID)
+		if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, msg.Body)); err != nil {
+			return err
+		}
+		return p.store.ConfirmSubmitted(msg.ID)
 	}
 	if agentAlive && !pendingDeliverable(derived) {
 		return nil
 	}
-	if landed, ok := p.submittedPastes[sess.ID]; ok {
-		p.unsentPastes[sess.ID] = landed
-		delete(p.submittedPastes, sess.ID)
-	}
 	return errors.Join(
-		fmt.Errorf("%s never started a turn on a message from %s, so a hook there may have turned it away", sess.Name, msg.SenderName),
-		p.store.MarkUnsubmitted(msg.ID, time.Now()))
+		fmt.Errorf("%s came to rest without reporting a turn on a message from %s, which may be back in its prompt unsent", sess.Name, msg.SenderName),
+		p.store.RetireSubmitted(msg.ID, time.Now()))
 }
 
 // promptCarriesTypedText reports whether someone has a line part way
@@ -294,26 +291,16 @@ func (p *Runner) settleSubmit(sess store.Session, msg store.InboxMessage, derive
 // unsent is such a line too, wherever its caret is now.
 func (p *Runner) promptCarriesTypedText(sess store.Session) (bool, error) {
 	composer, err := p.readComposer(sess)
-	if err != nil {
-		return false, err
-	}
-	return p.composerOccupied(sess, composer), nil
-}
-
-// composerOccupied reports whether one read of the composer finds a line
-// written there or the paste an earlier delivery left unsent, and lets go
-// of that paste once a read shows it gone.
-func (p *Runner) composerOccupied(sess store.Session, composer composerRead) bool {
-	if composer.typed {
-		return true
+	if err != nil || composer.typed {
+		return composer.typed, err
 	}
 	unsent := p.unsentPastes[sess.ID]
 	// A caret off the captured rows read nothing, so it clears no hold.
 	if composer.holds(unsent) || (composer.caretOffPane && unsent != "") {
-		return true
+		return true, nil
 	}
 	delete(p.unsentPastes, sess.ID)
-	return false
+	return false, nil
 }
 
 // composerRead is one look at a session's composer.
@@ -324,8 +311,8 @@ type composerRead struct {
 	// caretOnHead whether the caret sits on that row.
 	head        string
 	caretOnHead bool
-	// caretOffPane reports a caret outside the captured rows, which psmux,
-	// reading the pane and the caret in two calls, allows.
+	// caretOffPane reports a caret outside the captured rows, which psmux
+	// allows: it reads the pane and the caret in two calls.
 	caretOffPane bool
 }
 
@@ -337,23 +324,18 @@ func (c composerRead) holds(paste string) bool {
 	return paste != "" && c.caretOnHead && c.head == paste
 }
 
+// readComposer reads the composer from a capture of its own, which carries
+// the caret where the pane the poller read does not.
 func (p *Runner) readComposer(sess store.Session) (composerRead, error) {
-	// The caret and the rows come from one frame: read apart, a caret from
-	// the frame a paste just drew lands behind the hint the empty composer
-	// showed, which reads as text typed there.
-	caret, pane, err := p.tmux.DisplayAndCapture(sess.ID, "#{cursor_x},#{cursor_y}")
+	pane, caretX, caretY, err := p.tmux.CaretFrame(sess.ID)
 	if err != nil {
 		if !p.tmux.Exists(sess.ID) {
-			// The session died since the poll read it. There is no line
+			// The session died between the poll and now. There is no line
 			// left to protect, and the send that follows is what reports it
 			// and records the drop its sender needs to see.
 			return composerRead{}, nil
 		}
 		return composerRead{}, fmt.Errorf("read the composer in %s: %w", sess.Name, err)
-	}
-	var caretX, caretY int
-	if _, err := fmt.Sscanf(caret, "%d,%d", &caretX, &caretY); err != nil {
-		return composerRead{}, fmt.Errorf("tmux reported no caret for %s: %q", sess.Name, caret)
 	}
 	rows := strings.Split(ansi.Strip(pane), "\n")
 	if caretY < 0 || caretY >= len(rows) {

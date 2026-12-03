@@ -25,11 +25,11 @@ type InboxMessage struct {
 	DeliveredAt time.Time
 	DroppedAt   time.Time
 	// UnsubmittedAt is set on a dropped message whose paste was last seen
-	// unsent in the recipient's composer, or that its recipient never
-	// started a turn on.
+	// unsent in the recipient's composer, or whose recipient came to rest
+	// without a turn on it.
 	UnsubmittedAt time.Time
 	// SubmittedAt is when a message still waiting on its recipient's turn
-	// was sent with Enter.
+	// was sent with Enter. It is zero again once that wait is settled.
 	SubmittedAt time.Time
 	ReadAt      time.Time
 }
@@ -198,14 +198,15 @@ func (s *Store) rejectedEnqueue(msg InboxMessage, limits InboxLimits) error {
 	return errors.New("message was not queued")
 }
 
-// HeadMessage returns the oldest message still waiting for delivery.
+// HeadMessage returns the oldest message still waiting: for delivery, or
+// for the turn that settles one sent with Enter.
 func (s *Store) HeadMessage(sessionID string) (InboxMessage, bool, error) {
 	msg := InboxMessage{SessionID: sessionID}
 	var sentAt, claimedAt, submittedAt int64
 	err := s.db.QueryRow(`
 SELECT id, sender_id, sender_name, body, fingerprint, sent_at, claimed_at, submitted_at
   FROM session_inbox
- WHERE session_id = ? AND delivered_at = 0
+ WHERE session_id = ? AND (delivered_at = 0 OR submitted_at != 0)
  ORDER BY id LIMIT 1`, sessionID).
 		Scan(&msg.ID, &msg.SenderID, &msg.SenderName, &msg.Body, &msg.Fingerprint, &sentAt, &claimedAt, &submittedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -220,8 +221,6 @@ SELECT id, sender_id, sender_name, body, fingerprint, sent_at, claimed_at, submi
 	return msg, true, nil
 }
 
-// ClaimMessage takes ownership of one message before it is typed. A
-// concurrent append cannot invalidate this compare-and-set the way it can
 // invalidate the pending-input one, because the guard is a single row.
 func (s *Store) ClaimMessage(id int64, at time.Time) (bool, error) {
 	res, err := s.db.Exec(
@@ -235,12 +234,33 @@ func (s *Store) ClaimMessage(id int64, at time.Time) (bool, error) {
 }
 
 // MarkSubmitted records a claimed message sent with Enter to a recipient
-// that reports its turns, which may still turn it away. It stays at the
-// head of its queue until that turn starts or never does.
+// that reports its turns, which may still turn it away. It is stamped
+// delivered as well, at the time it was sent: that is how a manager from
+// before this state reads it, and what it turns out to be unless
+// RetireSubmitted says otherwise.
 func (s *Store) MarkSubmitted(id int64, at time.Time) error {
+	stamp := encodeTime(at)
 	_, err := s.db.Exec(
-		`UPDATE session_inbox SET submitted_at = ? WHERE id = ? AND claimed_at != 0 AND delivered_at = 0`,
-		encodeTime(at), id)
+		`UPDATE session_inbox SET delivered_at = ?, submitted_at = ? WHERE id = ? AND claimed_at != 0 AND delivered_at = 0`,
+		stamp, stamp, id)
+	return err
+}
+
+// ConfirmSubmitted settles a submitted message as delivered, which its
+// delivery stamp already says.
+func (s *Store) ConfirmSubmitted(id int64) error {
+	_, err := s.db.Exec(`UPDATE session_inbox SET submitted_at = 0 WHERE id = ? AND submitted_at != 0`, id)
+	return err
+}
+
+// RetireSubmitted settles a submitted message as unsubmitted: its recipient
+// came to rest without a turn on it. It is dropped as well, as
+// MarkUnsubmitted drops a paste left in the composer.
+func (s *Store) RetireSubmitted(id int64, at time.Time) error {
+	stamp := encodeTime(at)
+	_, err := s.db.Exec(
+		`UPDATE session_inbox SET dropped_at = ?, unsubmitted_at = ?, submitted_at = 0 WHERE id = ? AND submitted_at != 0`,
+		stamp, stamp, id)
 	return err
 }
 
@@ -264,9 +284,8 @@ func (s *Store) MarkDropped(id int64, at time.Time) error {
 }
 
 // MarkUnsubmitted retires a message whose paste reached the composer and
-// was last seen there unsent, or that its recipient never started a turn
-// on. It is dropped as well, so a manager from before this state reads it
-// as dropped and never types it again.
+// was last seen there unsent. It is dropped as well, so a manager from
+// before this state reads it as dropped and never types it again.
 func (s *Store) MarkUnsubmitted(id int64, at time.Time) error {
 	stamp := encodeTime(at)
 	_, err := s.db.Exec(
@@ -309,11 +328,12 @@ SELECT session_id, sender_name, body, fingerprint, sent_at, claimed_at, delivere
 }
 
 // QueuedCount is how many messages a session has waiting, which the sender
-// reports as a queue position and the list view shows as a badge.
+// reports as a queue position and the list view shows as a badge. One still
+// waiting on its recipient's turn counts: the next waits behind it.
 func (s *Store) QueuedCount(sessionID string) (int, error) {
 	var queued int
 	err := s.db.QueryRow(
-		`SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND delivered_at = 0`,
+		`SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND (delivered_at = 0 OR submitted_at != 0)`,
 		sessionID).Scan(&queued)
 	return queued, err
 }
@@ -332,7 +352,7 @@ SELECT EXISTS(SELECT 1 FROM session_inbox WHERE session_id = ? AND sender_id = ?
 // poller's per-tick refresh.
 func (s *Store) QueuedCounts() (map[string]int, error) {
 	rows, err := s.db.Query(
-		`SELECT session_id, COUNT(*) FROM session_inbox WHERE delivered_at = 0 GROUP BY session_id`)
+		`SELECT session_id, COUNT(*) FROM session_inbox WHERE delivered_at = 0 OR submitted_at != 0 GROUP BY session_id`)
 	if err != nil {
 		return nil, err
 	}

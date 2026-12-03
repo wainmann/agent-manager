@@ -51,8 +51,10 @@ while :; do
 	case $keys in
 	*BLOCKME*) blocks=1 ;;
 	esac
+	# An Enter read together with the end of a paste submits it, as Claude
+	# Code takes it.
 	case $keys in
-	*201~*)
+	*201~)
 		pasted=1
 		show pasted 28
 		;;
@@ -61,7 +63,10 @@ while :; do
 		pasted=0
 		show "$cleared" 3
 		;;
-	'\r')
+	'\r' | *'201~\r')
+		case $keys in
+		*201~*) pasted=1 ;;
+		esac
 		[ "$pasted" = 1 ] || continue
 		show checking 3
 		hook UserPromptSubmit

@@ -741,7 +741,7 @@ func TestInboxRecordsAPasteNoEnterSubmittedAsUnsubmitted(t *testing.T) {
 	pane := settledPane(t, m, sess.ID, "❯")
 
 	_, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true)
-	if !leftUnsent(err) {
+	if !errors.Is(err, tmux.ErrUnsubmitted) {
 		t.Fatalf("an unsubmitted paste reported %v", err)
 	}
 	state, err := m.store.Message(id, "sender01")

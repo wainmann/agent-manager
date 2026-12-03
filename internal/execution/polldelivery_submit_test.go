@@ -6,10 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/testenv"
+	"github.com/google/uuid"
 )
 
 // A UserPromptSubmit hook that takes longer than the submit check leaves the
@@ -32,7 +34,7 @@ func TestInboxRecordsAMessageASlowSubmitHookBlocksAsUnsubmitted(t *testing.T) {
 		t.Fatalf("a message a hook blocked read delivered on the way, states seen %v", seen)
 	}
 	state := messageStatus(t, m, sender, id)
-	if state.DeliveredAt != "" || !strings.Contains(state.Reason, "never start a turn") {
+	if state.DeliveredAt != "" || !strings.Contains(state.Reason, "without reporting a turn") {
 		t.Fatalf("a message a hook blocked reads %q", sessioncmd.FormatMessageState(state))
 	}
 	if composerHoldsPaste(t, m, sess.ID) == "" {
@@ -87,19 +89,63 @@ func TestInboxDeliversAMessageASlowSubmitHookPasses(t *testing.T) {
 	before := time.Now()
 	id := sendFrom(t, m, sender, sess.ID, "rebase on main\nthen run the suite")
 
-	seen := pollMessage(t, m, sess.ID, sender, id, "delivered")
-	if !slices.Contains(seen, "submitted") {
-		t.Fatalf("fixture no longer reproduces the case: the check must outlast the submit check, states seen %v", seen)
+	pollMessage(t, m, sess.ID, sender, id, "submitted")
+	checking := time.Now()
+	if state := messageStatus(t, m, sender, id); state.DeliveredAt != "" {
+		t.Fatalf("a message still waiting on its turn reads %q", sessioncmd.FormatMessageState(state))
+	}
+	if seen := pollMessage(t, m, sess.ID, sender, id, "delivered"); slices.Contains(seen, "unsubmitted") {
+		t.Fatalf("a message the hook let through settled through %v", seen)
 	}
 	msg, err := m.store.Message(id, sender)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !msg.DeliveredAt.Equal(msg.SubmittedAt) || msg.DeliveredAt.Before(before) {
-		t.Fatalf("delivered at %s, sent with Enter at %s", msg.DeliveredAt, msg.SubmittedAt)
+	if msg.DeliveredAt.Before(before) || msg.DeliveredAt.After(checking) {
+		t.Fatalf("delivered at %s, sent between %s and %s", msg.DeliveredAt, before, checking)
 	}
 	settledPane(t, m, sess.ID, "Reply from stand-in.")
 	pollSession(t, m, sess.ID, status.Finished)
+}
+
+// With no hook of the user's in the way the turn reports at once, and the
+// message is delivered without ever reading unsubmitted.
+func TestInboxDeliversAMessageAFastSubmitHookPasses(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	m := buildModel(t)
+	sess := restingHookedSession(t, m, "claude-fast-hook")
+	sender := senderSession(t, m)
+	id := sendFrom(t, m, sender, sess.ID, "rebase on main\nthen run the suite")
+
+	if seen := pollMessage(t, m, sess.ID, sender, id, "delivered"); slices.Contains(seen, "unsubmitted") {
+		t.Fatalf("a message the session took settled through %v", seen)
+	}
+	settledPane(t, m, sess.ID, "Reply from stand-in.")
+	pollSession(t, m, sess.ID, status.Finished)
+}
+
+// A session whose hooks wrote before but report nothing for this submit,
+// as when its hooks were turned off since, is judged by its composer alone,
+// the way a session without hooks is.
+func TestInboxDeliversAMessageWhoseSubmitTheHooksNeverReport(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	m := buildModel(t)
+	m.poller.statusSources["claude-plain"] = hooks.StatusSourceClaude
+	budget := automaticDeliveryTimeout
+	automaticDeliveryTimeout = 3 * time.Second
+	t.Cleanup(func() { automaticDeliveryTimeout = budget })
+	sess := spawnedSession(t, m, "claude-plain")
+	settledPane(t, m, sess.ID, "Try ")
+	writeHookStatus(t, m, sess.ID, status.Finished)
+	sender := senderSession(t, m)
+	id := sendFrom(t, m, sender, sess.ID, "rebase on main\nthen run the suite")
+
+	if seen := pollMessage(t, m, sess.ID, sender, id, "delivered"); slices.Contains(seen, "submitted") || slices.Contains(seen, "unsubmitted") {
+		t.Fatalf("a message whose submit no hook reported settled through %v", seen)
+	}
+	if composerHoldsPaste(t, m, sess.ID) != "" {
+		t.Fatal("fixture no longer submits the paste")
+	}
 }
 
 // Once the person clears a blocked paste the session is at rest with an
@@ -127,6 +173,58 @@ func TestInboxDeliversTheNextMessageOnceABlockedPasteIsCleared(t *testing.T) {
 		t.Fatalf("the next message settled through %v", seen)
 	}
 	pollSession(t, m, sess.ID, status.Finished)
+}
+
+// What settles a submitted message is the hooks' report and the session's
+// rest, on every platform: a turn event delivers it, a session still busy
+// leaves it waiting, and one at rest or gone with no turn reported retires
+// it as unsubmitted.
+func TestASubmittedMessageSettlesOnATurnEventOrARestWithoutOne(t *testing.T) {
+	for _, tc := range []struct {
+		name, report, derived string
+		alive                 bool
+		want                  string
+	}{
+		{"a tool call", status.Working, status.Working, true, "delivered"},
+		{"a prompt for permission", status.Waiting, status.Waiting, true, "delivered"},
+		{"the end of the turn", status.Finished, status.Finished, true, "delivered"},
+		{"a failed request", status.Errored, status.Errored, true, "delivered"},
+		{"a check still running", hooks.Submitted, status.Working, true, "submitted"},
+		{"a rest with no turn", hooks.Submitted, status.Finished, true, "unsubmitted"},
+		{"a session restarted", status.Idle, status.Idle, true, "unsubmitted"},
+		{"an agent gone", hooks.Submitted, status.Working, false, "unsubmitted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := buildModel(t)
+			m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+			sess := store.Session{ID: uuid.NewString()[:8], Name: "worker", Tool: "claude", Cwd: t.TempDir(), Status: status.Working, CreatedAt: time.Now()}
+			if err := m.store.CreateSession(sess); err != nil {
+				t.Fatal(err)
+			}
+			sender := senderSession(t, m)
+			id := sendFrom(t, m, sender, sess.ID, "rebase on main")
+			sent := time.Now()
+			if claimed, err := m.store.ClaimMessage(id, sent); err != nil || !claimed {
+				t.Fatalf("ClaimMessage: %v, %v", claimed, err)
+			}
+			if err := m.store.MarkSubmitted(id, sent); err != nil {
+				t.Fatal(err)
+			}
+			next := sendFrom(t, m, sender, sess.ID, "then run the suite")
+			writeHookStatus(t, m, sess.ID, tc.report)
+
+			delivered, err := m.poller.maybeDeliverInbox(sess, "", tc.derived, tc.alive)
+			if delivered || (err != nil) != (tc.want == "unsubmitted") {
+				t.Fatalf("settling returned %v, %v", delivered, err)
+			}
+			if state := messageStatus(t, m, sender, id); state.State != tc.want {
+				t.Fatalf("the message reads %q, want %s", sessioncmd.FormatMessageState(state), tc.want)
+			}
+			if behind, err := m.store.Message(next, sender); err != nil || !behind.ClaimedAt.IsZero() {
+				t.Fatalf("the message behind it was typed in the same pass: %+v, %v", behind, err)
+			}
+		})
+	}
 }
 
 // restingHookedSession starts a hooked Claude Code stand-in and polls until
@@ -159,7 +257,7 @@ func pollMessage(t *testing.T, m *harness, sessionID, senderID string, id int64,
 			t.Fatalf("message %d never read %s, states seen %v\n%s", id, want, seen, inboxStall(t, m, sessionID))
 		}
 		m.poller.SetInput(false, "")
-		if err := m.poller.Step().Err; err != nil && !strings.Contains(err.Error(), "never started a turn") && !strings.Contains(err.Error(), "unsent in its prompt") {
+		if err := m.poller.Step().Err; err != nil && !strings.Contains(err.Error(), "without reporting a turn") && !strings.Contains(err.Error(), "unsent in its prompt") {
 			t.Fatalf("poll: %v", err)
 		}
 		time.Sleep(20 * time.Millisecond)

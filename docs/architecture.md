@@ -208,10 +208,11 @@ dropped after. A paste last seen unsent in the composer is unsubmitted, is
 not pasted again, and holds the session's queue until that composer row
 changes. A message to a session whose hooks report its prompts is recorded
 submitted once they report the submit, since a submit hook can still turn
-it away. It turns delivered on the next turn event written after the
-submit, and unsubmitted if the session comes to rest without one. The hold is kept in memory and ends with the manager. A claim left behind by a manager that died between
+it away. It is settled as delivered once the hooks report an event inside
+a turn, and as unsubmitted if the session comes to rest without one. The hold is kept in memory and ends with the manager. A claim left behind by a manager that died between
 the two is retired, never typed again: a message once its claim is older than
 `inboxClaimGrace`, a pending input on the next poll. Older and newer binaries
 can share a profile: an unsubmitted message is dropped as well, which is how
-an older binary reads it. An older binary reads a submitted message as a
-claim and retires it once the claim is older than `inboxClaimGrace`.
+an older binary reads it. A submitted message is stamped delivered as well,
+at the time it was sent, so an older binary reads it as delivered and
+leaves it for a newer one to settle.

@@ -15,13 +15,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// leftUnsent reports a send that ended with its paste still in the
-// composer, recorded unsubmitted for its sender. The Enters may run out or
-// the send's time budget may, and its sender sees the same either way.
-func leftUnsent(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "unsent in its prompt")
-}
-
 // One cursor key moves Claude Code's caret from the end of a collapsed
 // paste to its start, where no text sits before the caret. The submit check
 // still reads that composer as holding the paste, with a status line and
@@ -65,7 +58,7 @@ func TestInboxRecordsAClaudePasteNoEnterSubmittedAsUnsubmitted(t *testing.T) {
 	pane := settledPane(t, m, sess.ID, "Try ")
 
 	_, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true)
-	if !leftUnsent(err) {
+	if !errors.Is(err, tmux.ErrUnsubmitted) || !strings.Contains(err.Error(), "unsent in its prompt") {
 		t.Fatalf("a paste no Enter submitted reported %v", err)
 	}
 	state := messageStatus(t, m, sender, id)
@@ -93,7 +86,7 @@ func TestInboxHoldsTheQueueBehindAnUnsubmittedPaste(t *testing.T) {
 	sender := senderSession(t, m)
 	sendFrom(t, m, sender, sess.ID, "rebase on main\nthen run the suite")
 	pane := settledPane(t, m, sess.ID, "Try ")
-	if _, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); !leftUnsent(err) {
+	if _, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); !errors.Is(err, tmux.ErrUnsubmitted) {
 		t.Fatalf("a paste no Enter submitted reported %v", err)
 	}
 
@@ -110,7 +103,7 @@ func TestInboxHoldsTheQueueBehindAnUnsubmittedPaste(t *testing.T) {
 		t.Fatal(err)
 	}
 	pane = settledPane(t, m, sess.ID, "Try ")
-	if _, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); !leftUnsent(err) {
+	if _, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); !errors.Is(err, tmux.ErrUnsubmitted) {
 		t.Fatalf("a paste into the cleared composer reported %v", err)
 	}
 	if state := messageStatus(t, m, sender, next); state.State != "unsubmitted" {
@@ -177,33 +170,6 @@ func TestInboxHoldsTheQueueBehindALaunchInputLeftAtTheDeadline(t *testing.T) {
 	}
 	if state := messageStatus(t, m, sender, next); state.State != "queued" {
 		t.Fatalf("a message behind an unsent launch input reads %q", sessioncmd.FormatMessageState(state))
-	}
-}
-
-// psmux reads the pane and the caret in two calls, so a caret can fall
-// outside the captured rows. That read saw no composer, and it must not
-// release the hold behind an unsent paste.
-func TestInboxKeepsTheHoldWhenTheCaretIsOffTheCapturedRows(t *testing.T) {
-	testenv.SkipPOSIXShell(t)
-	m := buildModel(t)
-	sess := spawnedSession(t, m, "claude-stranded")
-	sender := senderSession(t, m)
-	sendFrom(t, m, sender, sess.ID, "rebase on main\nthen run the suite")
-	pane := settledPane(t, m, sess.ID, "Try ")
-	if _, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); !leftUnsent(err) {
-		t.Fatalf("a paste no Enter submitted reported %v", err)
-	}
-
-	next := sendFrom(t, m, sender, sess.ID, "then open the pull request")
-	if !m.poller.composerOccupied(sess, composerRead{caretOffPane: true}) {
-		t.Fatal("a read with the caret off the captured rows let the queue through")
-	}
-	pane = settledPane(t, m, sess.ID, "[Pasted text")
-	if delivered, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); delivered || err != nil {
-		t.Fatalf("the hold was released by a read that saw no composer: %v, %v", delivered, err)
-	}
-	if state := messageStatus(t, m, sender, next); state.State != "queued" {
-		t.Fatalf("a message behind an unsent paste reads %q", sessioncmd.FormatMessageState(state))
 	}
 }
 

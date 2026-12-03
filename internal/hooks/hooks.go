@@ -200,7 +200,8 @@ func (m *Manager) WriteInstallScript(id, body string) (string, error) {
 	return path, nil
 }
 
-// Report is the state a session's hooks last wrote and when they wrote it.
+// Report is the state a session's hooks last wrote and when they wrote it,
+// which tells one report from the next when both carry the same state.
 type Report struct {
 	State string
 	At    time.Time
@@ -220,7 +221,7 @@ func (r Report) TurnStarted() bool {
 func (m *Manager) Read(id string) (Report, bool) {
 	path := m.StatusFile(id)
 	// Stamped before the read, so a write landing between the two pairs the
-	// newer state with the older time and reads as not yet written.
+	// newer state with the older time, and the next read tells it apart.
 	info, err := os.Stat(path)
 	if err != nil {
 		return Report{}, false
