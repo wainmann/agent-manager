@@ -113,7 +113,7 @@ func sessionSectionWith(open func(string) sessionCommands) section {
 			{name: "type", usage: usageType, about: "type a prompt into an agent's pane and submit it now, as the user's quick bar does; only for a caller with no session here, such as a manager on another machine over SSH", run: bind(open, runType)},
 			{name: "read", usage: usageRead, about: "read what another agent's screen currently shows", run: bind(open, runRead)},
 			{name: "wait", usage: usageWait, about: "park until another session stops working, instead of reading its screen in a loop; exits non-zero when it timed out", run: bind(open, runWait)},
-			{name: "message-status", usage: usageMessageStatus, about: "check whether a message you sent is queued, held, delivered, unsubmitted, dropped or answered", run: bind(open, runMessageStatus)},
+			{name: "message-status", usage: usageMessageStatus, about: "check whether a message you sent is queued, held, submitted, delivered, unsubmitted, dropped or answered", run: bind(open, runMessageStatus)},
 			{name: "kill", usage: usageKill, about: "stop another agent's process, ending whatever it is doing; its row keeps the last screen", run: bind(open, runKill)},
 			{name: "delete", usage: usageDelete, about: "remove a finished session the way the delete key does, its terminals, worktree and am/ branch included; a worktree with work that exists nowhere else stays, and the notice says so", run: bind(open, runDelete)},
 			{name: "revive", usage: usageRevive, about: "bring a dead session back on its old row, resuming the conversation it held; an agent that quit inside a live pane comes back there", run: bind(open, runRevive)},

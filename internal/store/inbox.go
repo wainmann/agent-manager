@@ -25,9 +25,13 @@ type InboxMessage struct {
 	DeliveredAt time.Time
 	DroppedAt   time.Time
 	// UnsubmittedAt is set on a dropped message whose paste was last seen
-	// unsent in the recipient's composer.
+	// unsent in the recipient's composer, or that its recipient never
+	// started a turn on.
 	UnsubmittedAt time.Time
-	ReadAt        time.Time
+	// SubmittedAt is when a message still waiting on its recipient's turn
+	// was sent with Enter.
+	SubmittedAt time.Time
+	ReadAt      time.Time
 }
 
 // InboxLimits stop two agents talking each other into an infinite loop.
@@ -197,13 +201,13 @@ func (s *Store) rejectedEnqueue(msg InboxMessage, limits InboxLimits) error {
 // HeadMessage returns the oldest message still waiting for delivery.
 func (s *Store) HeadMessage(sessionID string) (InboxMessage, bool, error) {
 	msg := InboxMessage{SessionID: sessionID}
-	var sentAt, claimedAt int64
+	var sentAt, claimedAt, submittedAt int64
 	err := s.db.QueryRow(`
-SELECT id, sender_id, sender_name, body, fingerprint, sent_at, claimed_at
+SELECT id, sender_id, sender_name, body, fingerprint, sent_at, claimed_at, submitted_at
   FROM session_inbox
  WHERE session_id = ? AND delivered_at = 0
  ORDER BY id LIMIT 1`, sessionID).
-		Scan(&msg.ID, &msg.SenderID, &msg.SenderName, &msg.Body, &msg.Fingerprint, &sentAt, &claimedAt)
+		Scan(&msg.ID, &msg.SenderID, &msg.SenderName, &msg.Body, &msg.Fingerprint, &sentAt, &claimedAt, &submittedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return InboxMessage{}, false, nil
 	}
@@ -212,6 +216,7 @@ SELECT id, sender_id, sender_name, body, fingerprint, sent_at, claimed_at
 	}
 	msg.SentAt = decodeTime(sentAt)
 	msg.ClaimedAt = decodeTime(claimedAt)
+	msg.SubmittedAt = decodeTime(submittedAt)
 	return msg, true, nil
 }
 
@@ -227,6 +232,16 @@ func (s *Store) ClaimMessage(id int64, at time.Time) (bool, error) {
 	}
 	affected, err := res.RowsAffected()
 	return affected == 1, err
+}
+
+// MarkSubmitted records a claimed message sent with Enter to a recipient
+// that reports its turns, which may still turn it away. It stays at the
+// head of its queue until that turn starts or never does.
+func (s *Store) MarkSubmitted(id int64, at time.Time) error {
+	_, err := s.db.Exec(
+		`UPDATE session_inbox SET submitted_at = ? WHERE id = ? AND claimed_at != 0 AND delivered_at = 0`,
+		encodeTime(at), id)
+	return err
 }
 
 func (s *Store) MarkDelivered(id int64, at time.Time) error {
@@ -249,8 +264,9 @@ func (s *Store) MarkDropped(id int64, at time.Time) error {
 }
 
 // MarkUnsubmitted retires a message whose paste reached the composer and
-// was last seen there unsent. It is dropped as well, so a manager from
-// before this state reads it as dropped and never types it again.
+// was last seen there unsent, or that its recipient never started a turn
+// on. It is dropped as well, so a manager from before this state reads it
+// as dropped and never types it again.
 func (s *Store) MarkUnsubmitted(id int64, at time.Time) error {
 	stamp := encodeTime(at)
 	_, err := s.db.Exec(
@@ -274,11 +290,11 @@ UPDATE session_inbox SET read_at = ?
 // confirm delivery without reading the recipient's screen.
 func (s *Store) Message(id int64, senderID string) (InboxMessage, error) {
 	msg := InboxMessage{ID: id, SenderID: senderID}
-	var sentAt, claimedAt, deliveredAt, droppedAt, unsubmittedAt, readAt int64
+	var sentAt, claimedAt, deliveredAt, droppedAt, unsubmittedAt, submittedAt, readAt int64
 	err := s.db.QueryRow(`
-SELECT session_id, sender_name, body, fingerprint, sent_at, claimed_at, delivered_at, dropped_at, unsubmitted_at, read_at
+SELECT session_id, sender_name, body, fingerprint, sent_at, claimed_at, delivered_at, dropped_at, unsubmitted_at, submitted_at, read_at
   FROM session_inbox WHERE id = ? AND sender_id = ?`, id, senderID).
-		Scan(&msg.SessionID, &msg.SenderName, &msg.Body, &msg.Fingerprint, &sentAt, &claimedAt, &deliveredAt, &droppedAt, &unsubmittedAt, &readAt)
+		Scan(&msg.SessionID, &msg.SenderName, &msg.Body, &msg.Fingerprint, &sentAt, &claimedAt, &deliveredAt, &droppedAt, &unsubmittedAt, &submittedAt, &readAt)
 	if err != nil {
 		return InboxMessage{}, err
 	}
@@ -287,6 +303,7 @@ SELECT session_id, sender_name, body, fingerprint, sent_at, claimed_at, delivere
 	msg.DeliveredAt = decodeTime(deliveredAt)
 	msg.DroppedAt = decodeTime(droppedAt)
 	msg.UnsubmittedAt = decodeTime(unsubmittedAt)
+	msg.SubmittedAt = decodeTime(submittedAt)
 	msg.ReadAt = decodeTime(readAt)
 	return msg, nil
 }

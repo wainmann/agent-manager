@@ -324,6 +324,49 @@ func TestMarkUnsubmittedRetiresTheMessageAsADropWithItsOwnStamp(t *testing.T) {
 	}
 }
 
+// A message sent with Enter stays at the head of its queue, marked with
+// when it was sent, until its recipient's turn settles it. Only a claimed
+// message still undelivered can be marked.
+func TestMarkSubmittedKeepsTheMessageAtTheHeadUntilItSettles(t *testing.T) {
+	st := newTestStore(t)
+	now := time.Now()
+
+	id, err := st.Enqueue(message("rebase on main", now), DefaultInboxLimits)
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if err := st.MarkSubmitted(id, now); err != nil {
+		t.Fatalf("MarkSubmitted: %v", err)
+	}
+	if head, _, err := st.HeadMessage("target01"); err != nil || !head.SubmittedAt.IsZero() {
+		t.Fatalf("an unclaimed message was marked submitted: %+v err %v", head, err)
+	}
+	if claimed, err := st.ClaimMessage(id, now); err != nil || !claimed {
+		t.Fatalf("ClaimMessage: %v, %v", claimed, err)
+	}
+	sent := now.Add(time.Second)
+	if err := st.MarkSubmitted(id, sent); err != nil {
+		t.Fatalf("MarkSubmitted: %v", err)
+	}
+	head, queued, err := st.HeadMessage("target01")
+	if err != nil || !queued || head.ID != id || !head.SubmittedAt.Equal(sent) {
+		t.Fatalf("a submitted message left the head of its queue: %+v queued=%v err %v", head, queued, err)
+	}
+	if err := st.MarkDelivered(id, sent); err != nil {
+		t.Fatalf("MarkDelivered: %v", err)
+	}
+	if err := st.MarkSubmitted(id, sent.Add(time.Minute)); err != nil {
+		t.Fatalf("MarkSubmitted: %v", err)
+	}
+	state, err := st.Message(id, "sender01")
+	if err != nil {
+		t.Fatalf("Message: %v", err)
+	}
+	if !state.SubmittedAt.Equal(sent) || !state.DeliveredAt.Equal(sent) {
+		t.Fatalf("a delivered message was marked submitted again: %+v", state)
+	}
+}
+
 // Two managers starting against one store must not both come away holding
 // it: the loser would speak for the same unclaimed sessions from a tmux
 // server that cannot see their panes.
