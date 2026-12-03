@@ -58,7 +58,7 @@ func (p *Runner) maybeSendPendingInput(sess store.Session, pane string, agentAli
 	if p.engine.TypingHold(sess.Tool, clean) != "" {
 		return false, nil
 	}
-	typing, err := p.promptCarriesTypedText(sess, clean)
+	typing, err := p.promptCarriesTypedText(sess)
 	if err != nil || typing {
 		return false, err
 	}
@@ -129,7 +129,7 @@ func (p *Runner) TypeForkKeys(sess store.Session, keys string) error {
 	if p.engine.TypingHold(sess.Tool, clean) != "" {
 		return fmt.Errorf("%s is waiting on a prompt; answer it before forking", sess.Name)
 	}
-	typing, err := p.promptCarriesTypedText(sess, clean)
+	typing, err := p.promptCarriesTypedText(sess)
 	if err != nil {
 		return err
 	}
@@ -177,7 +177,7 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 		}
 		return false, fmt.Errorf("dropped an unconfirmed message to %s from %s to avoid delivering it twice", sess.Name, msg.SenderName)
 	}
-	typing, err := p.promptCarriesTypedText(sess, clean)
+	typing, err := p.promptCarriesTypedText(sess)
 	if err != nil || typing {
 		return false, err
 	}
@@ -216,11 +216,12 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 // written at the session's prompt, in a pane they attached to or one they
 // are driving from the manager's own focus view. Delivery presses Enter, so
 // a message pasted onto that line would submit their text mixed with the
-// sender's. The caret is what tells a written line from an empty prompt a
-// tool has drawn placeholder text into. A paste an earlier delivery left
-// unsent is such a line too, wherever its caret is now.
-func (p *Runner) promptCarriesTypedText(sess store.Session, clean string) (bool, error) {
-	composer, err := p.readComposer(sess, clean)
+// sender's. Text before the caret is a draft, and so is text after it that
+// is not the hint the tool draws into an empty composer. A paste an earlier
+// delivery left unsent is such a line too, wherever its caret is now, which
+// for a tool whose hint is unknown only the remembered row tells.
+func (p *Runner) promptCarriesTypedText(sess store.Session) (bool, error) {
+	composer, err := p.readComposer(sess)
 	if err != nil || composer.typed {
 		return composer.typed, err
 	}
@@ -235,14 +236,15 @@ func (p *Runner) promptCarriesTypedText(sess store.Session, clean string) (bool,
 
 // composerRead is one look at a session's composer.
 type composerRead struct {
-	// typed reports text before the caret.
+	// typed reports a draft: text before the caret, or text after it
+	// that is not the tool's hint.
 	typed bool
 	// head is the text on the marker row the draft starts on, and
 	// caretOnHead whether the caret sits on that row.
 	head        string
 	caretOnHead bool
-	// caretOffPane reports a caret outside the captured rows, which the
-	// pane and the caret coming from two tmux calls allows.
+	// caretOffPane reports a caret outside the captured rows, which psmux
+	// allows: it reads the pane and the caret in two calls.
 	caretOffPane bool
 }
 
@@ -254,22 +256,26 @@ func (c composerRead) holds(paste string) bool {
 	return paste != "" && c.caretOnHead && c.head == paste
 }
 
-func (p *Runner) readComposer(sess store.Session, clean string) (composerRead, error) {
-	caretX, caretY, err := p.tmux.Cursor(sess.ID)
+// readComposer reads the composer from a capture of its own, which carries
+// the caret where the pane the poller read does not.
+func (p *Runner) readComposer(sess store.Session) (composerRead, error) {
+	pane, caretX, caretY, err := p.tmux.CaretFrame(sess.ID)
 	if err != nil {
 		if !p.tmux.Exists(sess.ID) {
-			// The session died between the capture and now. There is no line
+			// The session died between the poll and now. There is no line
 			// left to protect, and the send that follows is what reports it
 			// and records the drop its sender needs to see.
 			return composerRead{}, nil
 		}
-		return composerRead{}, fmt.Errorf("read the caret in %s: %w", sess.Name, err)
+		return composerRead{}, fmt.Errorf("read the composer in %s: %w", sess.Name, err)
 	}
-	rows := strings.Split(clean, "\n")
+	rows := strings.Split(ansi.Strip(pane), "\n")
 	if caretY < 0 || caretY >= len(rows) {
 		return composerRead{caretOffPane: true}, nil
 	}
-	composer := composerRead{typed: status.HasDraftBeforeCaret(p.engine, sess.Tool, rows, caretX, caretY)}
+	typed := status.HasDraftBeforeCaret(p.engine, sess.Tool, rows, caretX, caretY) ||
+		status.HasDraftAfterCaret(p.engine, sess.Tool, pane, rows, caretX, caretY)
+	composer := composerRead{typed: typed}
 	composer.head, composer.caretOnHead = status.DraftHead(p.engine, sess.Tool, rows, caretY)
 	return composer, nil
 }
@@ -291,11 +297,7 @@ func (p *Runner) watchPaste(sess store.Session) *pasteWatch {
 
 // drafted reads the composer afresh on every call.
 func (w *pasteWatch) drafted() (bool, error) {
-	pane, err := w.runner.tmux.CapturePane(w.sess.ID)
-	if err != nil {
-		return false, err
-	}
-	composer, err := w.runner.readComposer(w.sess, ansi.Strip(pane))
+	composer, err := w.runner.readComposer(w.sess)
 	if err != nil {
 		return false, err
 	}

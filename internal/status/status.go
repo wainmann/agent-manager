@@ -59,8 +59,10 @@ type toolRules struct {
 	// composerPlaceholder is the literal text a tool paints inside its
 	// empty composer; a draft replaces it. Searched in a stripped row.
 	composerPlaceholder string
-	blinkingMarker      string
-	rules               []rule
+	// composerHint is how the tool draws its empty composer's hint.
+	composerHint   string
+	blinkingMarker string
+	rules          []rule
 }
 
 func NewEngine(cfg config.Config) (*Engine, error) {
@@ -78,7 +80,7 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 		if def == "" {
 			def = Idle
 		}
-		tr := toolRules{defaultStatus: def, composerPlaceholder: tool.ComposerPlaceholder, blinkingMarker: tool.BlinkingMarker, rules: compiled}
+		tr := toolRules{defaultStatus: def, composerPlaceholder: tool.ComposerPlaceholder, composerHint: tool.ComposerHint, blinkingMarker: tool.BlinkingMarker, rules: compiled}
 		optional := []struct {
 			pattern string
 			target  **regexp.Regexp
@@ -111,6 +113,15 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 				return nil, err
 			}
 			*opt.target = re
+		}
+		switch tr.composerHint {
+		case "", HintMuted, HintNone:
+		case HintPlaceholder:
+			if tr.placeholder == nil {
+				return nil, fmt.Errorf("tool %s: composer_hint %q needs input_placeholder", name, tr.composerHint)
+			}
+		default:
+			return nil, fmt.Errorf("tool %s: composer_hint %q is none of %q, %q, %q", name, tr.composerHint, HintMuted, HintPlaceholder, HintNone)
 		}
 		if tr.dialogAsks != nil && tr.dialogAsks.NumSubexp() == 0 {
 			return nil, fmt.Errorf("tool %s: dialog_question needs a group for the question", name)

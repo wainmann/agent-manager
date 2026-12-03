@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // tmux reports the cursor in display cells, so a wide rune ahead of it
@@ -184,5 +185,61 @@ func TestDraftBeforeCaretReadsADraftThatEndsInALineBreak(t *testing.T) {
 				t.Fatalf("draft before caret = %v, want %v", got, test.want)
 			}
 		})
+	}
+}
+
+// Rows shaped as tmux captures them with escapes: a pen is written where it
+// changes, so the row above the caret's can set the pen the caret's row
+// starts in.
+func TestDraftAfterCaretTellsATypedDraftFromTheHint(t *testing.T) {
+	engine, err := NewEngine(config.Config{Tools: map[string]config.Tool{
+		"muted":       {ActivityCutoff: "(?m)^❯", ComposerHint: HintMuted},
+		"placeholder": {ActivityCutoff: "(?m)^›", InputPlaceholder: "^Ask anything", ComposerHint: HintPlaceholder},
+		"none":        {ActivityCutoff: "(?m)^❯", ComposerHint: HintNone},
+		"unread":      {ActivityCutoff: "(?m)^❯"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name, tool string
+		styled     []string
+		caretX     int
+		want       bool
+	}{
+		{"faint hint", "muted", []string{"\x1b[38;5;244m────", "\x1b[39m❯ \x1b[2mTry \"fix lint errors\"\x1b[0m"}, 2, false},
+		{"bright-black hint", "muted", []string{"────", "\x1b[94m❯\x1b[39m \x1b[90mAuto mode: edits\x1b[39m"}, 2, false},
+		{"draft at the caret", "muted", []string{"\x1b[38;5;244m────", "\x1b[39m❯ fix the login bug"}, 2, true},
+		{"collapsed paste at the caret", "muted", []string{"────", "\x1b[39m❯ [Pasted text #1 +6 lines]"}, 2, true},
+		{"faint pen carried from the row above", "muted", []string{"\x1b[2m────", "❯ Try \"fix lint errors\"\x1b[0m"}, 2, false},
+		{"draft whose pen the row above reset", "muted", []string{"\x1b[2m────\x1b[0m", "❯ fix the login bug"}, 2, true},
+		{"no pens anywhere, as under NO_COLOR", "muted", []string{"────", "❯ Try \"fix lint errors\""}, 2, false},
+		{"empty composer", "muted", []string{"\x1b[2m────\x1b[0m", "❯ "}, 2, false},
+		{"hint words", "placeholder", []string{"────", "› Ask anything… \"Fix a TODO\""}, 2, false},
+		{"draft words", "placeholder", []string{"────", "› fix the login bug"}, 2, true},
+		{"draft in a composer that draws no hint", "none", []string{"────", "❯ fix the login bug"}, 2, true},
+		{"bare marker", "none", []string{"────", "❯"}, 2, false},
+		{"tool with no composer_hint", "unread", []string{"────", "❯ fix the login bug"}, 2, false},
+		{"caret off the composer row", "none", []string{"❯ fix the login bug", "────"}, 0, false},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			styled := strings.Join(test.styled, "\n")
+			rows := strings.Split(ansi.Strip(styled), "\n")
+			if got := HasDraftAfterCaret(engine, test.tool, styled, rows, test.caretX, 1); got != test.want {
+				t.Fatalf("draft after caret = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestNewEngineRefusesAComposerHintItCannotRead(t *testing.T) {
+	for _, tool := range []config.Tool{
+		{ComposerHint: "faint"},
+		{ComposerHint: HintPlaceholder},
+	} {
+		if _, err := NewEngine(config.Config{Tools: map[string]config.Tool{"agent": tool}}); err == nil {
+			t.Errorf("composer_hint %q with input_placeholder %q was accepted", tool.ComposerHint, tool.InputPlaceholder)
+		}
 	}
 }

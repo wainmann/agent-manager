@@ -5,6 +5,7 @@ import (
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/cellbuf"
 )
 
 func HasTextBeforeCaret(engine *Engine, tool, row string, caretX int) bool {
@@ -39,6 +40,77 @@ func HasDraftBeforeCaret(engine *Engine, tool string, rows []string, caretX, car
 			return false
 		}
 		drafted = true
+	}
+	return false
+}
+
+// HasDraftAfterCaret reports text after the caret on the composer's marker
+// row that is not the hint the tool draws into its empty composer, which is
+// a draft whose caret sits at its start. styled is the pane rows were
+// stripped from: a tool whose hint is told by its pen needs the pens.
+func HasDraftAfterCaret(engine *Engine, tool, styled string, rows []string, caretX, caretY int) bool {
+	tr, ok := engine.tools[tool]
+	if !ok || tr.composerHint == "" {
+		return false
+	}
+	row := rows[caretY]
+	prefix, ok := engine.InputPrefix(tool, row)
+	if !ok {
+		return false
+	}
+	start := max(caretX, ansi.StringWidth(prefix))
+	after := textFrom(row, start)
+	if strings.TrimSpace(after) == "" {
+		return false
+	}
+	switch tr.composerHint {
+	case HintPlaceholder:
+		return !tr.placeholder.MatchString(strings.TrimSpace(after))
+	case HintMuted:
+		return drawnUnmuted(styled, start, caretY)
+	}
+	return true
+}
+
+// The values composer_hint takes.
+const (
+	HintMuted       = "muted"
+	HintPlaceholder = "placeholder"
+	HintNone        = "none"
+)
+
+// textFrom is a row from a cell column on.
+func textFrom(row string, column int) string {
+	line := []rune(row)
+	return string(line[RuneAtColumn(line, column):])
+}
+
+// drawnUnmuted reports a visible cell from column on, on row y of a styled
+// pane, drawn in a pen other than a faint or a bright-black one. A pane that
+// carries no pen at all, as under NO_COLOR, cannot tell a hint from a draft
+// this way, so it reports none.
+func drawnUnmuted(styled string, column, y int) bool {
+	if !strings.Contains(styled, "\x1b[") {
+		return false
+	}
+	// tmux writes a pen only where it changes, across rows too, so the
+	// rows above the caret's are what set the pen its row starts in.
+	lines := strings.Split(styled, "\n")[:y+1]
+	width := 0
+	for _, line := range lines {
+		width = max(width, ansi.StringWidth(line))
+	}
+	screen := cellbuf.NewBuffer(width, len(lines))
+	cellbuf.SetContent(screen, strings.Join(lines, "\n"))
+	for x := column; x < width; x++ {
+		cell := screen.Cell(x, y)
+		// A wide rune's second cell carries no rune of its own.
+		if cell.Rune == 0 || unicode.IsSpace(cell.Rune) {
+			continue
+		}
+		if cell.Style.Attrs&cellbuf.FaintAttr == 0 && cell.Style.Fg != ansi.BrightBlack {
+			return true
+		}
 	}
 	return false
 }
