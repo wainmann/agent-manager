@@ -177,6 +177,10 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	if err != nil || typing {
 		return false, err
 	}
+	style, err := p.mcpStyle(sess)
+	if err != nil {
+		return false, err
+	}
 	claimed, err := p.store.ClaimMessage(msg.ID, time.Now())
 	if err != nil || !claimed {
 		return false, err
@@ -187,7 +191,7 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	// recipient would read it twice once someone presses Enter there.
 	ctx, cancel := context.WithTimeout(context.Background(), automaticDeliveryTimeout)
 	defer cancel()
-	envelope := inboxEnvelope(msg, p.mcpStyles[sess.Tool], p.senderIsShell(msg.SenderID))
+	envelope := inboxEnvelope(msg, style, p.senderIsShell(msg.SenderID))
 	if _, err := p.tmux.SubmitTextContext(ctx, sess.ID, envelope, p.composerDrafted(sess)); err != nil {
 		return false, errors.Join(
 			fmt.Errorf("dropped a message to %s from %s: %w", sess.Name, msg.SenderName, err),
@@ -331,6 +335,22 @@ func oneLine(name string) string {
 func (p *Runner) senderIsShell(senderID string) bool {
 	sender, err := p.store.Get(senderID)
 	return err == nil && p.shellTools[sender.Tool]
+}
+
+// mcpStyle is the front a session launched with: none when that launch
+// registered no agent-manager tools, otherwise its tool's startup style, which
+// is also what a session that predates the marker keeps until it restarts. A
+// failed read is returned before the message is claimed, so it stays queued
+// and the next poll retries it.
+func (p *Runner) mcpStyle(sess store.Session) (string, error) {
+	none, err := p.hooks.NoMCP(sess.ID)
+	if err != nil {
+		return "", err
+	}
+	if none {
+		return mcpreg.StyleNone, nil
+	}
+	return p.mcpStyles[sess.Tool], nil
 }
 
 // replyInstruction spells the answer in the words of the front the
