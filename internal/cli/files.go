@@ -123,6 +123,10 @@ func absolutePaths(paths []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// macOS getcwd still names the directory after it is removed.
+	if _, err := os.Stat(dir); err != nil {
+		return nil, err
+	}
 	resolved := make([]string, len(paths))
 	for i, path := range paths {
 		resolved[i] = sessioncmd.AbsolutePattern(dir, path)
