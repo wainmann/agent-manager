@@ -135,6 +135,72 @@ func TestInboxRecordsAPasteLeftAtTheDeadlineAsUnsubmitted(t *testing.T) {
 	}
 }
 
+// A launch input that runs out of time with its paste in the composer is
+// held behind like any unsent paste, so the next message is not pasted onto
+// it once the caret sits at its start.
+func TestInboxHoldsTheQueueBehindALaunchInputLeftAtTheDeadline(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	m := buildModel(t)
+	sendMode := m.cfg.Tools["claude-stranded"]
+	sendMode.PromptMode = "send"
+	m.cfg.Tools["claude-stranded"] = sendMode
+	if err := m.spawnSession("claude-stranded", "worker", t.TempDir(), "", "rebase on main\n\nthen run the suite", false, false); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	sess, err := m.store.Get(m.sessionRows()[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := settledPane(t, m, sess.ID, "Try ")
+
+	// Long enough for the paste to land, shorter than the three Enters.
+	budget := automaticDeliveryTimeout
+	automaticDeliveryTimeout = 2 * time.Second
+	t.Cleanup(func() { automaticDeliveryTimeout = budget })
+	if _, err := m.poller.maybeSendPendingInput(sess, pane, true); err == nil || errors.Is(err, tmux.ErrUnsubmitted) {
+		t.Fatalf("fixture no longer reproduces the hazard: the send must run out of time, got %v", err)
+	}
+	automaticDeliveryTimeout = budget
+
+	sender := senderSession(t, m)
+	next := sendFrom(t, m, sender, sess.ID, "then open the pull request")
+	pane = settledPane(t, m, sess.ID, "[Pasted text")
+	if delivered, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); delivered || err != nil {
+		t.Fatalf("a pass over an unsent launch input delivered %v, %v", delivered, err)
+	}
+	if state := messageStatus(t, m, sender, next); state.State != "queued" {
+		t.Fatalf("a message behind an unsent launch input reads %q", sessioncmd.FormatMessageState(state))
+	}
+}
+
+// The pane and the caret come from two tmux calls, so a caret can fall
+// outside the captured rows. That read saw no composer, and it must not
+// release the hold behind an unsent paste.
+func TestInboxKeepsTheHoldWhenTheCaretIsOffTheCapturedRows(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	m := buildModel(t)
+	sess := spawnedSession(t, m, "claude-stranded")
+	sender := senderSession(t, m)
+	sendFrom(t, m, sender, sess.ID, "rebase on main\nthen run the suite")
+	pane := settledPane(t, m, sess.ID, "Try ")
+	if _, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); !errors.Is(err, tmux.ErrUnsubmitted) {
+		t.Fatalf("a paste no Enter submitted reported %v", err)
+	}
+
+	next := sendFrom(t, m, sender, sess.ID, "then open the pull request")
+	cut := "❯ "
+	if delivered, err := m.poller.maybeDeliverInbox(sess, cut, status.Idle, true); delivered || err != nil {
+		t.Fatalf("a pass with the caret off the captured rows delivered %v, %v", delivered, err)
+	}
+	pane = settledPane(t, m, sess.ID, "[Pasted text")
+	if delivered, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); delivered || err != nil {
+		t.Fatalf("the hold was released by a read that saw no composer: %v, %v", delivered, err)
+	}
+	if state := messageStatus(t, m, sender, next); state.State != "queued" {
+		t.Fatalf("a message behind an unsent paste reads %q", sessioncmd.FormatMessageState(state))
+	}
+}
+
 // A row that only looks like a draft is told from the paste by what the
 // composer read with the paste on it.
 func TestComposerHoldsAPasteOnlyOnTheRowItLandedOn(t *testing.T) {

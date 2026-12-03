@@ -78,8 +78,10 @@ func (p *Runner) maybeSendPendingInput(sess store.Session, pane string, agentAli
 	paste := p.watchPaste(sess)
 	if _, err := p.tmux.SubmitTextContext(ctx, sess.ID, input, paste.drafted); err != nil {
 		err = fmt.Errorf("send pending input to %s: %w", sess.Name, err)
-		if errors.Is(err, tmux.ErrUnsubmitted) {
+		if paste.held {
 			p.holdBehind(paste)
+		}
+		if errors.Is(err, tmux.ErrUnsubmitted) {
 			_, consumeErr := p.store.ConsumeClaimedPendingInput(sess.ID, input)
 			return false, errors.Join(err, consumeErr)
 		}
@@ -222,7 +224,9 @@ func (p *Runner) promptCarriesTypedText(sess store.Session, clean string) (bool,
 	if err != nil || composer.typed {
 		return composer.typed, err
 	}
-	if composer.holds(p.unsentPastes[sess.ID]) {
+	unsent := p.unsentPastes[sess.ID]
+	// A caret off the captured rows read nothing, so it clears no hold.
+	if composer.holds(unsent) || (composer.caretOffPane && unsent != "") {
 		return true, nil
 	}
 	delete(p.unsentPastes, sess.ID)
@@ -237,6 +241,9 @@ type composerRead struct {
 	// caretOnHead whether the caret sits on that row.
 	head        string
 	caretOnHead bool
+	// caretOffPane reports a caret outside the captured rows, which the
+	// pane and the caret coming from two tmux calls allows.
+	caretOffPane bool
 }
 
 // holds reports whether the caret's row still reads as it did with paste on
@@ -260,7 +267,7 @@ func (p *Runner) readComposer(sess store.Session, clean string) (composerRead, e
 	}
 	rows := strings.Split(clean, "\n")
 	if caretY < 0 || caretY >= len(rows) {
-		return composerRead{}, nil
+		return composerRead{caretOffPane: true}, nil
 	}
 	composer := composerRead{typed: status.HasDraftBeforeCaret(p.engine, sess.Tool, rows, caretX, caretY)}
 	composer.head, composer.caretOnHead = status.DraftHead(p.engine, sess.Tool, rows, caretY)

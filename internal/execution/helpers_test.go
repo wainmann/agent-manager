@@ -600,7 +600,7 @@ func fakeClaude(t *testing.T, layout string, submit int) config.Tool {
 	}
 	claude := defaults.Tools["claude"]
 	return config.Tool{
-		Command:          fmt.Sprintf("sh %s %s %s %d", filepath.Join(frames, "fake-claude.sh"), frames, layout, submit),
+		Command:          fmt.Sprintf("sh %s %s %s %d", tmux.ShellQuote(filepath.Join(frames, "fake-claude.sh")), tmux.ShellQuote(frames), layout, submit),
 		DefaultStatus:    claude.DefaultStatus,
 		ActivityCutoff:   claude.ActivityCutoff,
 		TurnEnd:          claude.TurnEnd,

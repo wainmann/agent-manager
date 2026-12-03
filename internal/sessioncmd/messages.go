@@ -260,7 +260,7 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	// before that state, so it is read before the drop.
 	case !msg.UnsubmittedAt.IsZero():
 		state.State = "unsubmitted"
-		state.Reason = "Agent Manager pasted it into the prompt and last saw it still there unsent, and never types a message twice. The next Enter pressed in that session sends it, so read that session's screen before sending it again"
+		state.Reason = "Agent Manager pasted it into the prompt and last saw it still there unsent, and never types a message twice. An Enter pressed in that session may still send it, so read that session's screen before sending it again"
 	case !msg.DroppedAt.IsZero():
 		state.State = "dropped"
 		state.Reason = "Agent Manager could not type it into the pane, and never retries a message; send it again"
