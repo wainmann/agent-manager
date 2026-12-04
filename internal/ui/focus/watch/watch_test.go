@@ -946,6 +946,8 @@ func TestFocusWatchReadsWithoutNotifyingOtherControlClients(t *testing.T) {
 	skipControlMode(t)
 	testenv.SkipPOSIXShell(t)
 	driver := requireDriver(t)
+	// %client-detached and %paste-buffer-changed arrived in tmux 3.2.
+	requireTmuxAtLeast(t, 3, 2)
 	id := "qt" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
 	if err := driver.Create(id, os.TempDir(), "", nil, 80, 24); err != nil {
 		t.Fatalf("Create: %v", err)
