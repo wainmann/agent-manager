@@ -16,6 +16,8 @@ import (
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/wsl"
 )
 
 // Seams are the side effects a link reaches. The root passes its own, so a
@@ -89,6 +91,11 @@ func DefaultOpener(target string) error {
 
 var windowsDrivePath = regexp.MustCompile(`^/[A-Za-z]:/`)
 
+var (
+	underWSL      = wsl.Detect
+	windowsBinary = wsl.SystemBinary
+)
+
 // OpenerCommand is what DefaultOpener runs on goos. A file link is shown in
 // the file manager rather than opened, so a click never runs what an agent
 // linked to.
@@ -110,6 +117,11 @@ func OpenerCommand(goos, target string) (*exec.Cmd, error) {
 	case "windows":
 		return exec.Command("rundll32", "url.dll,FileProtocolHandler", target), nil
 	default:
+		if goos == "linux" && underWSL() {
+			if opener, ok := windowsBinary("rundll32.exe"); ok {
+				return exec.Command(opener, "url.dll,FileProtocolHandler", target), nil
+			}
+		}
 		return exec.Command("xdg-open", target), nil
 	}
 }
