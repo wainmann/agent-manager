@@ -209,7 +209,11 @@ func newSessionHarness(t *testing.T) *sessionHarness {
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
-	callerDir := t.TempDir()
+	// Panes report the resolved spelling (macOS /private/var, Windows long names, not RUNNER~1).
+	callerDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve caller dir: %v", err)
+	}
 	caller := store.Session{
 		ID:     uuid.NewString()[:8],
 		Name:   "calling-agent",
