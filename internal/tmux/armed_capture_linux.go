@@ -12,8 +12,5 @@ import (
 // cases retire first; a read that finds its client ended falls back to a
 // plain capture.
 func endWithManager(cmd *exec.Cmd) {
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-	}
 	cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL
 }

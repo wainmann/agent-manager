@@ -859,7 +859,7 @@ func TestFocusWatchFramesAgreeWhicheverClientReads(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	t.Cleanup(func() { driver.Kill(id) })
-	if err := driver.SendText(id, `clear; i=0; while [ $i -lt 40 ]; do printf '\033[31mrow %d\033[0m 界 \033[1;44m bold on blue \033[0m\n' $i; i=$((i+1)); done; printf '\n\nreaders-agree\n\n'`); err != nil {
+	if err := driver.SendText(id, `clear; i=0; while [ $i -lt 40 ]; do printf '\033[31mrow %d\033[0m 界 \033[1;44m bold on blue \033[0m\n' $i; i=$((i+1)); done; printf '\n\nreaders-agree\n\n'; exec sleep 600`); err != nil {
 		t.Fatalf("SendText: %v", err)
 	}
 
@@ -967,17 +967,18 @@ func TestFocusWatchReadsWithoutNotifyingOtherControlClients(t *testing.T) {
 		stdin.Close()
 		observer.Wait()
 	})
-	waitHeard := func(what string) {
+	waitHeard := func(what string, times int) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
-		for !strings.Contains(heard.String(), what) {
+		for strings.Count(heard.String(), what) < times {
 			if time.Now().After(deadline) {
 				t.Fatalf("the observing client never heard %q; it heard %q", what, heard.String())
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
-	waitHeard("%session-changed")
+	waitHeard("%session-changed", 1)
+	detached := strings.Count(heard.String(), "%client-detached")
 
 	for _, keeps := range []bool{false, true} {
 		frames := make(chan struct{}, 256)
@@ -1008,9 +1009,9 @@ func TestFocusWatchReadsWithoutNotifyingOtherControlClients(t *testing.T) {
 		}
 		watch.Close()
 	}
-	// The watcher's own client leaving is news to the observer; by then it
+	// Each watcher's own client leaving is news to the observer; by then it
 	// has heard everything the reads before it caused.
-	waitHeard("%client-detached")
+	waitHeard("%client-detached", detached+2)
 	if text := heard.String(); strings.Contains(text, "%paste-buffer") {
 		t.Fatalf("reading the pane changed a paste buffer, which every control client is told about:\n%s", text)
 	}
