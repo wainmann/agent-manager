@@ -85,9 +85,10 @@ blinking_marker = "⏺"
 tool_result = "^\\s*⎿"
 # a submitted prompt echoes into the transcript on its own ❯ line
 user_echo = "^❯ "
-# the composer's placeholder while messages sit queued; without it the
-# wording reads back as a typed draft
-input_placeholder = "^Press up to (?:edit queued messages|select a queued message)"
+# the composer's placeholder while messages sit queued, and the example a
+# new session opens on; without it the wording reads back as a typed draft
+# where no faint pen marks it, as under NO_COLOR
+input_placeholder = "^(?:Press up to (?:edit queued messages|select a queued message)|Try \"[^\"]+\"$)"
 rules = [
   # selection dialogs (trust prompt, permission asks, questions) block on the user;
   # a live dialog indents at most one column, while a message quoting one sits
@@ -154,7 +155,10 @@ turn_end = "^\\s*[^┃·\\n]+ · [^·\\n]+ · \\d[\\dhms. ]*(?: · [\\d.]+ tok/s
 # a wide pane carries a side panel (getting started, context, MCP) whose
 # rows start far to the right of any transcript text
 chrome_line = "^\\s*(┃.*)?$|^\\s{60,}\\S.*$"
-input_placeholder = "^Ask anything\\.\\.\\."
+# the hint names an example prompt it rotates through ("Ask anything…
+# "Fix a TODO in the codebase""), or a command in shell mode; its pen is the
+# theme's muted color, so the words are what tell it from a draft
+input_placeholder = "^(?:Ask anything|Run a command)(?:…|\\.\\.\\.)"
 # a submitted prompt echoes into the transcript inside the same ┃ gutter
 # the composer draws; the composer's own block hugs the cutoff and is
 # trimmed before the echo is read
@@ -362,7 +366,9 @@ chrome_block = "^\\s*Queued \\(press ↑ to edit\\):"
 dialog_question = "(?m)^│ ([^?│\\s][^│]*\\?)\\s*│\\s*$"
 # model replies open on a "✦ " glyph
 message_start = "^\\s*✦ "
-input_placeholder = "^Type your message or @path/to/file"
+# the hint follows the mode: shell mode and the vim modes each name their
+# own; its pen is the theme's secondary color
+input_placeholder = "^(?:Type your (?:message or |shell command)|Press '(?:i|Esc)' for (?:INSERT|NORMAL) mode)"
 # a submitted prompt echoes into the transcript on its own "> " line
 user_echo = "^\\s*> "
 rules = [
@@ -542,6 +548,10 @@ default_status = "finished"
 # caret sits on. The activity region starts at the pane origin, as for pi,
 # so the rules below decide every state and a reflow is never streaming.
 input_prefix = "^╰─ ?"
+# an empty composer docks a tip at its right edge, with the key in an accent
+# pen: the effort key before the first message, the agents key while
+# subagents run
+input_placeholder = "^(?:\\S+ to change thinking effort|\\S+ to see \\d+ running agents?)$"
 activity_cutoff = "(?ms)\\A.*^╰─(?:[ \\t][^\\n]*)?$"
 # rules, the status band, and the session title omp docks at the right edge
 chrome_line = "^[ \\t]*─{8,}[ \\t]*$|^ [^ \\n](?: \\d+[smh])? [^\\n]*─{4,}[^\\n]*$|^[ \\t]{20,}\\S[^\\n]*$"

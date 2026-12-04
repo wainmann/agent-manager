@@ -142,10 +142,13 @@ func buildModel(t *testing.T) *harness {
 				Command:       "sh -c 'stty -ixon -iexten; exec cat -v'",
 				DefaultStatus: status.Idle,
 			},
+			// Its tests type "› ask anything" rows into it to stand for an
+			// empty composer showing its hint.
 			"quietchat": {
-				Command:        "cat",
-				DefaultStatus:  status.Idle,
-				ActivityCutoff: "(?m)^›",
+				Command:          "cat",
+				DefaultStatus:    status.Idle,
+				ActivityCutoff:   "(?m)^›",
+				InputPlaceholder: "^ask anything$",
 			},
 			// Composes on a bare blank row between rules, marking the caret
 			// cell with a reverse-video space, the way pi does;
@@ -239,6 +242,14 @@ func buildModel(t *testing.T) *harness {
 			"claude-plain":      fakeClaude(t, "plain", 2),
 			"claude-stranded":   fakeClaude(t, "statusline", 0),
 		},
+	}
+	for _, frames := range composerFrames {
+		for _, start := range []string{"composer-empty", "composer-draft-start"} {
+			cfg.Tools[frames.replay(start)] = replayComposer(t, frames, start)
+		}
+	}
+	for _, start := range []string{"composer-empty-no-color", "composer-draft-start-no-color"} {
+		cfg.Tools[claudeNoColor.replay(start)] = replayComposer(t, claudeNoColor, start)
 	}
 	// Windows has no cat or sh: the tools run the test binary's stand-ins.
 	if runtime.GOOS == "windows" {
@@ -598,25 +609,79 @@ func fakeClaude(t *testing.T, layout string, submit int) config.Tool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claude := defaults.Tools["claude"]
+	command := fmt.Sprintf("sh %s %s %s %d", tmux.ShellQuote(filepath.Join(frames, "fake-claude.sh")), tmux.ShellQuote(frames), layout, submit)
+	return paneRules(defaults.Tools["claude"], command)
+}
+
+// paneRules is a built-in tool's pane rules under a stand-in command. The
+// whole tool would bring its hooks, session id flags and MCP launch
+// arguments, which no stand-in takes.
+func paneRules(tool config.Tool, command string) config.Tool {
 	return config.Tool{
-		Command:          fmt.Sprintf("sh %s %s %s %d", tmux.ShellQuote(filepath.Join(frames, "fake-claude.sh")), tmux.ShellQuote(frames), layout, submit),
-		DefaultStatus:    claude.DefaultStatus,
-		ActivityCutoff:   claude.ActivityCutoff,
-		TurnEnd:          claude.TurnEnd,
-		ChromeLine:       claude.ChromeLine,
-		ChromeBlock:      claude.ChromeBlock,
-		BlockedLine:      claude.BlockedLine,
-		TrailingNote:     claude.TrailingNote,
-		DialogFooter:     claude.DialogFooter,
-		DialogQuestion:   claude.DialogQuestion,
-		BusyLine:         claude.BusyLine,
-		LimitLine:        claude.LimitLine,
-		MessageStart:     claude.MessageStart,
-		BlinkingMarker:   claude.BlinkingMarker,
-		ToolResult:       claude.ToolResult,
-		UserEcho:         claude.UserEcho,
-		InputPlaceholder: claude.InputPlaceholder,
-		Rules:            claude.Rules,
+		Command:          command,
+		DefaultStatus:    tool.DefaultStatus,
+		ActivityCutoff:   tool.ActivityCutoff,
+		InputPrefix:      tool.InputPrefix,
+		TurnEnd:          tool.TurnEnd,
+		ChromeLine:       tool.ChromeLine,
+		ChromeBlock:      tool.ChromeBlock,
+		BlockedLine:      tool.BlockedLine,
+		TrailingNote:     tool.TrailingNote,
+		DialogFooter:     tool.DialogFooter,
+		DialogQuestion:   tool.DialogQuestion,
+		BusyLine:         tool.BusyLine,
+		BusyFooter:       tool.BusyFooter,
+		LimitLine:        tool.LimitLine,
+		MessageStart:     tool.MessageStart,
+		BlinkingMarker:   tool.BlinkingMarker,
+		ToolResult:       tool.ToolResult,
+		UserEcho:         tool.UserEcho,
+		Scrollbar:        tool.Scrollbar,
+		InputPlaceholder: tool.InputPlaceholder,
+		Rules:            tool.Rules,
 	}
+}
+
+// composerFrame names the composer frames captured from one release of a
+// built-in tool, under testdata/<tool>/<version>.
+type composerFrame struct {
+	tool, version string
+}
+
+var composerFrames = []composerFrame{
+	{"claude", "2.1.335"},
+	{"codex", "0.167.0"},
+	{"gemini", "0.67.0"},
+	{"opencode", "2.2.5"},
+	{"antigravity", "1.5.22"},
+	{"pi", "1.8.0"},
+	{"copilot", "1.0.119"},
+}
+
+// claudeNoColor holds Claude Code's composer as it draws it under NO_COLOR,
+// beside the colored frames.
+var claudeNoColor = composerFrame{"claude", "2.1.335"}
+
+// replay is the test tool that starts on one of these frames.
+func (f composerFrame) replay(start string) string {
+	return f.tool + "-" + f.version + "-" + start
+}
+
+// replayComposer replays a tool's captured composer under its built-in pane
+// rules, starting on the frame start.
+func replayComposer(t *testing.T, frames composerFrame, start string) config.Tool {
+	t.Helper()
+	defaults, err := config.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := filepath.Abs(filepath.Join("testdata", frames.tool, frames.version))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := filepath.Abs(filepath.Join("testdata", "replay-composer.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return paneRules(defaults.Tools[frames.tool], fmt.Sprintf("sh %s %s %s", tmux.ShellQuote(script), tmux.ShellQuote(dir), start))
 }
