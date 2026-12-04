@@ -229,6 +229,57 @@ func TestTrackConversationOutsideThePaneOwnsTheConversation(t *testing.T) {
 	}
 }
 
+// Claude Code's agent view runs the conversation the pane shows in its
+// daemon, so a /clear typed there reports from outside the pane. Only
+// someone viewing a conversation clears it, so that report moves the row,
+// while the daemon's other starts, a /background fork among them, do not.
+func TestTrackConversationOutsideThePaneFollowsAClear(t *testing.T) {
+	configDir, st := conversationStore(t)
+	createConversationRow(t, st, "abcd1234")
+	runningAs(t, "abcd1234", 0)
+	t.Setenv(hooks.EnvAgentPID, strconv.Itoa(os.Getpid()))
+	args := []string{"--tool", "pi", "--key", "session_id", "--source", "source"}
+	for _, input := range []string{
+		`{"session_id":"forked","source":"fork"}`,
+		`{"session_id":"dispatched","source":"startup"}`,
+		`{"session_id":"resumed","source":"resume"}`,
+	} {
+		if err := TrackConversation(configDir, args, strings.NewReader(input)); err != nil {
+			t.Fatalf("%s: %v", input, err)
+		}
+		if got := storedConversation(t, st, "abcd1234"); got != "" {
+			t.Fatalf("%s moved the row onto %q", input, got)
+		}
+	}
+	if err := TrackConversation(configDir, args, strings.NewReader(`{"session_id":"cleared","source":"clear"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedConversation(t, st, "abcd1234"); got != "cleared" {
+		t.Fatalf("a /clear outside the pane left the row on %q", got)
+	}
+	if err := st.SetAgentLaunchedAt("abcd1234", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := TrackConversation(configDir, args, strings.NewReader(`{"session_id":"cleared-before-revive","source":"clear"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedConversation(t, st, "abcd1234"); got != "cleared" {
+		t.Fatalf("a /clear from a replaced launch moved the row onto %q", got)
+	}
+	for _, conversation := range []string{"forked", "cleared", "cleared-before-revive"} {
+		t.Setenv(EnvConversation, conversation)
+		if got := ConversationOwner(configDir); got != "abcd1234" {
+			t.Errorf("owner of %q = %q, want abcd1234", conversation, got)
+		}
+	}
+	if err := TrackConversation(configDir, args, strings.NewReader(`{"session_id":"no-source"}`)); err == nil {
+		t.Fatal("hook input without the source field was accepted")
+	}
+	if err := TrackConversation(configDir, []string{"--tool", "pi", "--id", "x", "--source", "source"}, strings.NewReader("")); err == nil {
+		t.Fatal("--source without --key was accepted")
+	}
+}
+
 // A spawn creates its row once the pane is up, so the agent's first report
 // can come first.
 func TestTrackConversationWaitsForTheRowToLand(t *testing.T) {
