@@ -47,25 +47,18 @@ func TestFocusWatchForwardDistinguishesUnavailableFromAdmitted(t *testing.T) {
 	}
 }
 
-// The pane writes an invisible update before each echo, as Codex, Muse and
-// Oh My Pi do. It holds the echo until the update's frame has arrived, so
-// the echo's frame waits on the watcher alone: held behind the frame budget,
-// it could not arrive until that budget had passed since the update's frame.
+// The pane's echo is released once its invisible update's frame has
+// arrived, so the echo's frame waits on the watcher alone: held behind the
+// frame budget, it could not arrive until that budget had passed since the
+// update's frame.
 func TestFocusWatchEchoesAQuietPaneAtOnce(t *testing.T) {
 	driver, id, arrivals, watch := startFocusArrivalWatch(t)
-	echo := `bash -c 'echo $((6*7))ready; while IFS= read -rsn1 key; do printf "\033[?25h"; IFS= read -rsn1 release; printf "<%s>" "$key"; done'`
-	if err := driver.SendText(id, echo); err != nil {
+	if err := driver.SendText(id, `bash -c '`+heldEchoPane+`'`); err != nil {
 		t.Fatalf("SendText: %v", err)
 	}
 
 	waitFocusArrival(t, arrivals, "42ready")
 
-	press := func(key string) {
-		t.Helper()
-		if available, err := watch.Forward("send-keys -t " + tmux.PaneTarget(id) + " -l " + key); !available || err != nil {
-			t.Fatalf("send-keys %s: available %v, err %v", key, available, err)
-		}
-	}
 	fastest := time.Hour
 	for attempt := range 5 {
 		time.Sleep(2 * frameBudget)
@@ -74,12 +67,12 @@ func TestFocusWatchEchoesAQuietPaneAtOnce(t *testing.T) {
 		}
 		key := string(rune('a' + attempt))
 		token := "<" + key + ">"
-		press(key)
+		pressFocusKey(t, watch, id, key)
 		update := waitFocusArrival(t, arrivals, "")
 		if strings.Contains(update.preview, token) {
 			t.Fatalf("the pane echoed %s before its release", token)
 		}
-		press(".")
+		pressFocusKey(t, watch, id, ".")
 		echoed := waitFocusArrival(t, arrivals, token)
 		fastest = min(fastest, echoed.at.Sub(update.at))
 	}
@@ -256,6 +249,12 @@ func startFocusArrivalWatch(t *testing.T) (*tmux.Driver, string, <-chan focusArr
 	return driver, id, arrivals, watch
 }
 
+// Each key is typed as soon as the last one's echo shows, so that echo has
+// just changed the preview, and a stream variant changes it on every
+// capture. The pane writes an invisible update per key and holds the echo
+// until the test releases it, so no fork sits between two frames. A hold
+// behind the frame budget would leave one gap from the last echo's frame to
+// this one's longer than that budget.
 func TestFocusWatchEchoesRepeatedInputBeforeTheFrameBudget(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
@@ -264,25 +263,34 @@ func TestFocusWatchEchoesRepeatedInputBeforeTheFrameBudget(t *testing.T) {
 			if stream {
 				background = `while :; do printf "\033[s\033[1;1H%05d\033[u" "$((++i))"; sleep 0.004; done & `
 			}
-			echo := `bash -c '` + background + `echo $((6*7))ready; while IFS= read -rsn1 key; do printf "\033[?25h"; sleep 0.025; printf "<%s>" "$key"; done'`
-			if err := driver.SendText(id, echo); err != nil {
+			if err := driver.SendText(id, `bash -c '`+background+heldEchoPane+`'`); err != nil {
 				t.Fatal(err)
 			}
-			waitFocusArrival(t, arrivals, "42ready")
-			var echoes []time.Duration
+			previous := waitFocusArrival(t, arrivals, "42ready")
+			var longest []time.Duration
 			for attempt := range 12 {
 				key := string(rune('a' + attempt))
+				token := "<" + key + ">"
 				watch.InputSent(id)
-				if available, err := watch.Forward("send-keys -t " + tmux.PaneTarget(id) + " -l " + key); !available || err != nil {
-					t.Fatal("control client did not accept input")
+				pressFocusKey(t, watch, id, key)
+				frame := waitFocusArrival(t, arrivals, "")
+				if strings.Contains(frame.preview, token) {
+					t.Fatalf("the pane echoed %s before its release", token)
 				}
-				sent := time.Now()
-				got := waitFocusArrival(t, arrivals, "<"+key+">")
-				echoes = append(echoes, got.at.Sub(sent))
+				gap := frame.at.Sub(previous.at)
+				watch.InputSent(id)
+				pressFocusKey(t, watch, id, ".")
+				for !strings.Contains(frame.preview, token) {
+					next := waitFocusArrival(t, arrivals, "")
+					gap = max(gap, next.at.Sub(frame.at))
+					frame = next
+				}
+				longest = append(longest, gap)
+				previous = frame
 			}
-			slices.Sort(echoes)
-			if median := echoes[len(echoes)/2]; median >= 3*frameBudget/4 {
-				t.Fatalf("median echo took %v, want under %v", median, 3*frameBudget/4)
+			slices.Sort(longest)
+			if median := longest[len(longest)/2]; median >= frameBudget {
+				t.Fatalf("median longest gap between frames from one echo to the next was %v, want under the %v frame budget", median, frameBudget)
 			}
 		})
 	}
@@ -358,6 +366,20 @@ func TestFocusWatchBoundsInputCapturesAndRestoresTheStreamBudget(t *testing.T) {
 			t.Fatalf("stream captures after input came %v apart, want at least %v", gap, frameBudget)
 		}
 		previous = got
+	}
+}
+
+// heldEchoPane writes an invisible update for each key, as Codex, Muse and
+// Oh My Pi do ahead of an echo, then echoes the key once the next key
+// releases it.
+const heldEchoPane = `echo $((6*7))ready; while IFS= read -rsn1 key; do printf "\033[?25h"; IFS= read -rsn1 release; printf "<%s>" "$key"; done`
+
+// pressFocusKey types into the pane over the watcher's control client, so a
+// key costs no forked tmux client.
+func pressFocusKey(t *testing.T, watch *Watcher, id, key string) {
+	t.Helper()
+	if available, err := watch.Forward("send-keys -t " + tmux.PaneTarget(id) + " -l " + key); !available || err != nil {
+		t.Fatalf("send-keys %s: available %v, err %v", key, available, err)
 	}
 }
 
