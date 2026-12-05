@@ -49,6 +49,14 @@ func TestInstallCommandOnDarwinUsesBrew(t *testing.T) {
 	}
 }
 
+func TestInstallCommandOnAndroidPrefersPkgWithoutSudo(t *testing.T) {
+	stubUID(t, 10459)
+	stubPath(t, "pkg", "apt-get")
+	if got, want := installCommand("android", "tmux"), "pkg install -y tmux"; got != want {
+		t.Fatalf("installCommand = %q, want %q", got, want)
+	}
+}
+
 func TestHintFallsBackWithoutAKnownManager(t *testing.T) {
 	stubPath(t)
 	if got, want := hint("linux", "tmux"), "install tmux with your package manager"; got != want {

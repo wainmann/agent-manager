@@ -19,12 +19,12 @@ import (
 // restore saves the seams for the returned func to put back, and starts the
 // test on a local terminal whatever session the suite itself runs in.
 func restore() func() {
-	origGOOS, origLook, origRun, origToFile, origWSL, origNative := goos, lookPath, runCmd, runCmdToFile, wslProbe, readNativeImage
-	origEnv, origEmit, origRemote := getenv, emitSeq, remote
+	origGOOS, origLook, origRun, origToFile, origWSL, origTermux, origNative := goos, lookPath, runCmd, runCmdToFile, wslProbe, termuxProbe, readNativeImage
+	origEnv, origEmit, origRemote, origLink := getenv, emitSeq, remote, linkFile
 	remote = func() bool { return false }
 	return func() {
-		goos, lookPath, runCmd, runCmdToFile, wslProbe, readNativeImage = origGOOS, origLook, origRun, origToFile, origWSL, origNative
-		getenv, emitSeq, remote = origEnv, origEmit, origRemote
+		goos, lookPath, runCmd, runCmdToFile, wslProbe, termuxProbe, readNativeImage = origGOOS, origLook, origRun, origToFile, origWSL, origTermux, origNative
+		getenv, emitSeq, remote, linkFile = origEnv, origEmit, origRemote, origLink
 	}
 }
 
@@ -33,6 +33,7 @@ func restore() func() {
 func headlessLinux() {
 	goos = "linux"
 	wslProbe = func() bool { return false }
+	termuxProbe = func() bool { return false }
 	getenv = func(string) string { return "" }
 }
 

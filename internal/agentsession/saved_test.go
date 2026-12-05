@@ -155,9 +155,16 @@ func TestSavedOpencodeSessionList(t *testing.T) {
 		{name: "null list", stdout: `null`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			shBin, err := exec.LookPath("sh")
+			if err != nil {
+				shBin, err = exec.LookPath("/bin/sh")
+				if err != nil {
+					t.Fatalf("resolve sh: %v", err)
+				}
+			}
 			bin := t.TempDir()
 			quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
-			script := fmt.Sprintf("#!/bin/sh\n[ \"$*\" = 'session list --format json --standalone' ] || exit 99\nprintf '%%s\\n' %s\nprintf '%%s\\n' %s >&2\nexit %d\n", quote(tc.stdout), quote(tc.stderr), tc.exit)
+			script := fmt.Sprintf("#!%s\n[ \"$*\" = 'session list --format json --standalone' ] || exit 99\nprintf '%%s\\n' %s\nprintf '%%s\\n' %s >&2\nexit %d\n", shBin, quote(tc.stdout), quote(tc.stderr), tc.exit)
 			path := filepath.Join(bin, "opencode")
 			if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 				t.Fatal(err)

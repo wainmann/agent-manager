@@ -11,12 +11,17 @@ import (
 
 func stubSourceSeams(t *testing.T, helpers map[string]string, owned bool) {
 	t.Helper()
+	origGOOS := goos
 	origLook := lookPath
 	origOwns := pacmanOwns
+	origDpkg := dpkgOwns
 	t.Cleanup(func() {
+		goos = origGOOS
 		lookPath = origLook
 		pacmanOwns = origOwns
+		dpkgOwns = origDpkg
 	})
+	goos = "linux"
 	lookPath = func(name string) (string, error) {
 		if path, ok := helpers[name]; ok {
 			return path, nil
@@ -24,6 +29,7 @@ func stubSourceSeams(t *testing.T, helpers map[string]string, owned bool) {
 		return "", errors.New("not found")
 	}
 	pacmanOwns = func(string) bool { return owned }
+	dpkgOwns = func(string) bool { return false }
 }
 
 func TestDetectManager(t *testing.T) {
@@ -215,6 +221,26 @@ func TestDetectManagerFollowsSymlink(t *testing.T) {
 	if manager.String() != "brew upgrade --cask yoanwai/tap/agent-manager" {
 		t.Fatalf("symlink into Caskroom got %q", manager.String())
 	}
+}
+
+func TestDetectAndroidManager(t *testing.T) {
+	t.Run("dpkg owned advises interactive pkg upgrade", func(t *testing.T) {
+		stubSourceSeams(t, map[string]string{"pkg": "/data/data/com.termux/files/usr/bin/pkg"}, false)
+		goos = "android"
+		dpkgOwns = func(string) bool { return true }
+		m := DetectManager("/data/data/com.termux/files/usr/bin/agent-manager")
+		if m.Name != "pkg" || m.Delegated() || !strings.Contains(m.Advice, "pkg upgrade") {
+			t.Fatalf("DetectManager = %+v", m)
+		}
+	})
+	t.Run("direct install advises go install", func(t *testing.T) {
+		stubSourceSeams(t, nil, false)
+		goos = "android"
+		m := DetectManager("/data/data/com.termux/files/home/go/bin/agent-manager")
+		if m.Name != "Go" || m.Delegated() || !strings.Contains(m.Advice, "go install") {
+			t.Fatalf("DetectManager = %+v", m)
+		}
+	})
 }
 
 func TestDetectScoopManager(t *testing.T) {

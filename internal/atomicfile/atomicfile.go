@@ -15,11 +15,12 @@ func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	return writeFile(path, data, perm, os.CreateTemp, os.Rename)
 }
 
-// CreateFile is WriteFile for a path that must not exist yet. It links the
-// synced temporary file into place, so a file that appeared since the
-// caller checked is kept and the error matches fs.ErrExist.
+// CreateFile is WriteFile for a path that must not exist yet. It publishes the
+// synced temporary file atomically without replacing an existing file, so a
+// file that appeared since the caller checked is kept and the error matches
+// fs.ErrExist.
 func CreateFile(path string, data []byte, perm fs.FileMode) error {
-	return writeFile(path, data, perm, os.CreateTemp, os.Link)
+	return writeFile(path, data, perm, os.CreateTemp, publishExclusive)
 }
 
 // WriteIfChanged writes a generated file only when its content changed, so

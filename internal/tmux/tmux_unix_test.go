@@ -44,8 +44,12 @@ func TestPanesOnAServerWithNoSessionsIsEmpty(t *testing.T) {
 // close on its own.
 func TestRunInPaneDeliversALongCommandToAShellWithoutLineEditing(t *testing.T) {
 	driver := requireTmux(t)
+	dash, err := exec.LookPath("dash")
+	if err != nil {
+		t.Skip("dash not installed")
+	}
 	id := "rerun" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
-	if err := driver.Create(id, "/tmp", "exec /bin/dash", nil, 0, 0); err != nil {
+	if err := driver.Create(id, paneDir(), "exec "+ShellQuote(dash), nil, 0, 0); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	t.Cleanup(func() { driver.Kill(id) })
@@ -64,13 +68,21 @@ func TestRunInPaneDeliversALongCommandToAShellWithoutLineEditing(t *testing.T) {
 // or reused.
 func TestRunInPaneLeavesTheAgentInFrontAndNoScript(t *testing.T) {
 	driver := requireTmux(t)
+	dash, err := exec.LookPath("dash")
+	if err != nil {
+		t.Skip("dash not installed")
+	}
+	sleepBin, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("sleep not installed")
+	}
 	id := "front" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
-	if err := driver.Create(id, "/tmp", "exec /bin/dash", nil, 0, 0); err != nil {
+	if err := driver.Create(id, paneDir(), "exec "+ShellQuote(dash), nil, 0, 0); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	t.Cleanup(func() { driver.Kill(id) })
 	// The profile's PATH holds neither rm nor sh, which the relaunch needs.
-	if err := driver.RunInPane(id, map[string]string{"AM_SECRET": "s3cret-value", "PATH": "/nonexistent-am"}, "/bin/sleep 30"); err != nil {
+	if err := driver.RunInPane(id, map[string]string{"AM_SECRET": "s3cret-value", "PATH": "/nonexistent-am"}, ShellQuote(sleepBin)+" 30"); err != nil {
 		t.Fatalf("RunInPane: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -159,16 +171,36 @@ func TestSocketPathFromRelativeTmpdirIsAbsolute(t *testing.T) {
 	}
 }
 
-// tmux skips a TMUX_TMPDIR it cannot resolve and puts its socket under /tmp.
+// tmux skips a TMUX_TMPDIR it cannot resolve and puts its socket under its default socket directory.
 func TestSocketPathFromMissingTmpdirFallsBackToTmp(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", filepath.Join(t.TempDir(), "missing"))
-	tmp, err := filepath.EvalSymlinks("/tmp")
-	if err != nil {
-		t.Fatal(err)
+	base := defaultSocketDir()
+	if resolved, err := filepath.EvalSymlinks(base); err == nil {
+		base = resolved
 	}
-	want := filepath.Join(tmp, fmt.Sprintf("tmux-%d", os.Getuid()), testSocket)
+	want := filepath.Join(base, fmt.Sprintf("tmux-%d", os.Getuid()), testSocket)
 	if got := socketPathFromEnv(testSocket); got != want {
 		t.Fatalf("socket path = %q, want %q", got, want)
+	}
+}
+
+func TestLaunchScriptShellResolution(t *testing.T) {
+	t.Setenv("SHELL", "")
+	binDir := t.TempDir()
+	fakeSh := filepath.Join(binDir, "sh")
+	if err := os.WriteFile(fakeSh, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	got := launchScript("rm", nil, "", "")
+	if !strings.HasSuffix(got, "exec "+ShellQuote(fakeSh)+"\n") {
+		t.Fatalf("launchScript with sh on PATH = %q, want exec %q", got, fakeSh)
+	}
+
+	t.Setenv("PATH", t.TempDir())
+	got = launchScript("rm", nil, "", "")
+	if !strings.HasSuffix(got, "exec '/bin/sh'\n") {
+		t.Fatalf("launchScript without sh on PATH = %q, want fallback to /bin/sh", got)
 	}
 }
 

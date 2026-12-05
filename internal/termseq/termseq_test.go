@@ -3,6 +3,7 @@ package termseq
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,9 +54,16 @@ func TestEnablePassthroughOnlyRunsUnderTmux(t *testing.T) {
 	binDir := t.TempDir()
 	argsFile := filepath.Join(t.TempDir(), "args")
 	t.Setenv("TERMSEQ_TMUX_ARGS", argsFile)
+	shBin, err := exec.LookPath("sh")
+	if err != nil {
+		shBin, err = exec.LookPath("/bin/sh")
+		if err != nil {
+			t.Fatalf("resolve sh: %v", err)
+		}
+	}
 	t.Setenv("PATH", binDir)
 	// The failing fake records any invocation, making both sides of the guard observable.
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$TERMSEQ_TMUX_ARGS\"\nexit 1\n"
+	script := "#!" + shBin + "\nprintf '%s\\n' \"$@\" > \"$TERMSEQ_TMUX_ARGS\"\nexit 1\n"
 	if err := os.WriteFile(filepath.Join(binDir, "tmux"), []byte(script), 0o700); err != nil {
 		t.Fatalf("write fake tmux: %v", err)
 	}

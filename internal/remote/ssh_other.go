@@ -17,3 +17,5 @@ func sharing(string) []string { return nil }
 
 // prepareSharing has no socket to make a directory for.
 func prepareSharing(string) error { return nil }
+
+func writableDir(string) bool { return false }

@@ -162,3 +162,32 @@ func runShell(t *testing.T, script string, env []string, args ...string) (string
 	}
 	return runCommand(t, exec.Command("/bin/dash", append([]string{file}, args...)...), env)
 }
+
+func TestInstallNodeOnTermuxUsesPkgNpm(t *testing.T) {
+	shBin, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("POSIX sh required")
+	}
+	binDir := t.TempDir()
+	logFile := filepath.Join(t.TempDir(), "pkg.log")
+	pkgStub := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$PKG_LOG\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "pkg"), []byte(pkgStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	curlStub := "#!/bin/sh\nprintf 'curl %s\\n' \"$*\" >> \"$PKG_LOG\"\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(binDir, "curl"), []byte(curlStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(shBin, "-c", shellHelpers+"\ninstall_node\n")
+	cmd.Env = []string{
+		"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"TERMUX_VERSION=0.118.3",
+		"PKG_LOG=" + logFile,
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("install_node on Termux failed: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(readLog(t, logFile)); got != "install -y npm" {
+		t.Fatalf("pkg invocations = %q, want %q", got, "install -y npm")
+	}
+}

@@ -30,6 +30,25 @@ func TestBrowserCommandsHonorBrowserCandidates(t *testing.T) {
 	}
 }
 
+func TestBrowserCommandsOnAndroidIncludesTermuxOpeners(t *testing.T) {
+	target := "https://example.com/docs"
+	commands := BrowserCommands("android", "custom-browser", target)
+	want := [][]string{
+		{"custom-browser", target},
+		{"termux-open-url", target},
+		{"termux-open", target},
+		{"xdg-open", target},
+	}
+	if len(commands) != len(want) {
+		t.Fatalf("commands = %d, want %d", len(commands), len(want))
+	}
+	for i := range commands {
+		if !slices.Equal(commands[i].Args, want[i]) {
+			t.Errorf("command %d = %q, want %q", i, commands[i].Args, want[i])
+		}
+	}
+}
+
 func TestOpenBrowserTriesCandidatesBeforeXDGOpen(t *testing.T) {
 	var attempted []string
 	err := OpenBrowserWith("linux", "missing:remote", "https://example.com", func(cmd *exec.Cmd) error {
@@ -158,6 +177,7 @@ func TestOpenerCommandRevealsFiles(t *testing.T) {
 		{"windows", "file:///C:/My%20Docs/notes.md", []string{"explorer", "/select,", `C:\My Docs\notes.md`}},
 		{"darwin", "https://example.com/a", []string{"open", "https://example.com/a"}},
 		{"linux", "https://example.com/a", []string{"xdg-open", "https://example.com/a"}},
+		{"android", "https://example.com/a", []string{"termux-open-url", "https://example.com/a"}},
 		{"windows", "https://example.com/a", []string{"rundll32", "url.dll,FileProtocolHandler", "https://example.com/a"}},
 	}
 	refused := []run{
@@ -169,6 +189,7 @@ func TestOpenerCommandRevealsFiles(t *testing.T) {
 		{goos: "darwin", target: "file://attacker/share/x"},
 		{goos: "linux", target: "file:////attacker/x"},
 		{goos: "linux", target: "file:///no/such/folder/x"},
+		{goos: "android", target: "file:///data/data/com.termux/files/home/notes.md"},
 	}
 	// xdg-open gets a folder only once it is one here, which a Windows host,
 	// naming its folders with a drive letter, cannot stand in for.

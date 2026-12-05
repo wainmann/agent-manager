@@ -10,11 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/termux"
 )
 
 // Binary is the multiplexer the manager drives.
@@ -223,11 +225,21 @@ func (d *Driver) SocketPath() string {
 	return path
 }
 
+func defaultSocketDir() string {
+	if dir := termux.TmuxSocketDir(); dir != "" {
+		return dir
+	}
+	if runtime.GOOS == "android" {
+		return os.TempDir()
+	}
+	return "/tmp"
+}
+
 // socketPathFromEnv rebuilds what tmux resolves -L to, without asking a
 // server that may not be running. tmux reports the path with its symlinks
 // resolved, so this does too and the two agree once a server exists.
 func socketPathFromEnv(socket string) string {
-	dir := "/tmp"
+	dir := defaultSocketDir()
 	// tmux skips a TMUX_TMPDIR it cannot resolve.
 	if custom := os.Getenv("TMUX_TMPDIR"); custom != "" {
 		if _, err := os.Stat(custom); err == nil {
@@ -374,7 +386,11 @@ func writeLaunchScript(id string, env map[string]string, command, colorFgBg stri
 func launchScript(rm string, env map[string]string, command, colorFgBg string) string {
 	shell := os.Getenv("SHELL")
 	if shell == "" {
-		shell = "/bin/sh"
+		if found, err := exec.LookPath("sh"); err == nil {
+			shell = found
+		} else {
+			shell = "/bin/sh"
+		}
 	}
 	// Export COLORFGBG in the pane itself. The global option tmux carries in
 	// its environment does not reach this first process — it inherits the

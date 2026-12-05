@@ -12,10 +12,11 @@ import (
 
 func restore() func() {
 	origGOOS, origEnv, origLook, origRun, origOutput, origRunEnv, origEmit := goos, getenv, lookPath, runCmd, runOutput, runEnv, emitSeq
-	origDir, origWSL, origMac, origSettle := configDir, isWSL, macPost, notifySendSettle
+	origDir, origWSL, origTermux, origMac, origSettle := configDir, isWSL, isTermux, macPost, notifySendSettle
+	isTermux = func() bool { return false }
 	return func() {
 		goos, getenv, lookPath, runCmd, runOutput, runEnv, emitSeq = origGOOS, origEnv, origLook, origRun, origOutput, origRunEnv, origEmit
-		configDir, isWSL, macPost, notifySendSettle = origDir, origWSL, origMac, origSettle
+		configDir, isWSL, isTermux, macPost, notifySendSettle = origDir, origWSL, origTermux, origMac, origSettle
 	}
 }
 

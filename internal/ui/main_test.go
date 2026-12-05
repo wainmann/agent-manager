@@ -69,7 +69,15 @@ func runTests(m *testing.M) int {
 	// startup files that fork for seconds, which AgentRunning reads as an
 	// agent, so the suite runs the plain sh CI runs.
 	if runtime.GOOS != "windows" {
-		os.Setenv("SHELL", "/bin/sh")
+		shell, err := exec.LookPath("sh")
+		if err != nil {
+			shell, err = exec.LookPath("/bin/sh")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "resolve sh: %v\n", err)
+				return 1
+			}
+		}
+		os.Setenv("SHELL", shell)
 	}
 	// kill-server fails whenever no server is up, which is the normal case.
 	sharedTmuxCmd("kill-server").Run()

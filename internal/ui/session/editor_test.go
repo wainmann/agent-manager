@@ -51,6 +51,14 @@ func TestNameIsTheCommandWord(t *testing.T) {
 	}
 }
 
+func TestDetachedEditorsIncludeTermuxOpeners(t *testing.T) {
+	for _, name := range []string{"termux-open", "termux-open-url"} {
+		if !Detached(name) {
+			t.Errorf("Detached(%q) = false, want true", name)
+		}
+	}
+}
+
 func safeLookup(installed ...string) func(string) (string, error) {
 	return func(name string) (string, error) {
 		if slices.Contains(installed, name) {

@@ -26,7 +26,7 @@ var detachedEditors = map[string]bool{
 	"zed": true, "subl": true, "idea": true,
 	// The OS openers hand the path to whichever app is registered for it
 	// and exit, so a configured "open -a ..." belongs here too.
-	"open": true, "xdg-open": true,
+	"open": true, "xdg-open": true, "termux-open": true, "termux-open-url": true,
 }
 
 // GUIEditors are the windowed editors offered in Settings, in preference

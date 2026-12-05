@@ -30,6 +30,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/termseq"
+	"github.com/YoanWai/agent-manager/internal/termux"
 	"github.com/YoanWai/agent-manager/internal/wsl"
 )
 
@@ -45,6 +46,7 @@ var (
 	emitSeq   = termseq.Emit
 	configDir = config.Dir
 	isWSL     = wsl.Detect
+	isTermux  = termux.Detect
 	macPost   = postThroughHelper
 )
 
@@ -225,12 +227,21 @@ func deliver(sessionID, subtitle, body string, detail presentation) {
 			"-e", "end run", "--", "agent-manager", subtitle, body, detail.macSound) == nil {
 			return
 		}
+	case "android":
+		if _, err := lookPath("termux-notification"); err == nil && termuxNotify(sessionID, terminalBody, detail) == nil {
+			return
+		}
 	case "linux":
 		if isWSL() {
 			if windowsToast(subtitle, body, detail.windowsSound) == nil {
 				return
 			}
 			break
+		}
+		if isTermux() {
+			if _, err := lookPath("termux-notification"); err == nil && termuxNotify(sessionID, terminalBody, detail) == nil {
+				return
+			}
 		}
 		if _, err := lookPath("notify-send"); err == nil && notifySend(sessionID, terminalBody, detail) == nil {
 			return
@@ -296,6 +307,28 @@ func bodyLine(kind Kind, detail presentation, text string) string {
 		text = string(runes[:bodyTextCap-1]) + "…"
 	}
 	return detail.glyph + " " + detail.word + ": " + text
+}
+
+// termuxNotify posts an Android notification via Termux:API. Giving each
+// session a stable id updates prior banners for that session in place.
+func termuxNotify(sessionID, body string, detail presentation) error {
+	priority := "default"
+	switch detail.linuxUrgency {
+	case "critical":
+		priority = "high"
+	case "low":
+		priority = "low"
+	}
+	args := []string{
+		"--title", "agent-manager",
+		"--content", body,
+		"--group", "agent-manager",
+		"--priority", priority,
+	}
+	if id := sanitize(sessionID); id != "" {
+		args = append(args, "--id", "am-"+id)
+	}
+	return runCmd("termux-notification", args...)
 }
 
 // notifySend keeps the call open for the banner's lifetime when the

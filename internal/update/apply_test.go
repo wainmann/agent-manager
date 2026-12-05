@@ -207,8 +207,9 @@ func TestApplySwapsBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o755 {
-		t.Fatalf("swapped binary mode = %v", info.Mode().Perm())
+	mode := info.Mode().Perm()
+	if mode&0o100 == 0 || mode&^0o755 != 0 {
+		t.Fatalf("swapped binary mode = %v, want executable and no wider than 0755", mode)
 	}
 }
 

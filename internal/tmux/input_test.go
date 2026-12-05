@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/YoanWai/agent-manager/internal/testenv"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -101,8 +102,7 @@ func TestSendTextKeepsEnterOutsideBracketedPaste(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	driver := requireTmux(t)
 	id := "bracket" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
-	marker := "/tmp/am-bracket-" + id
-	t.Cleanup(func() { os.Remove(marker) })
+	marker := filepath.Join(t.TempDir(), "am-bracket-"+id)
 
 	text := "hello world"
 	want := "\x1b[200~" + text + "\x1b[201~\r"
@@ -137,8 +137,7 @@ func TestSendTextSubmitsIntoAPaneThatReadsLate(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	driver := requireTmux(t)
 	id := "late" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
-	reads := "/tmp/am-late-" + id
-	t.Cleanup(func() { os.Remove(reads) })
+	reads := filepath.Join(t.TempDir(), "am-late-"+id)
 
 	// Opens on a blank line, which still has to be waited for.
 	text := "\nhello world"
@@ -255,8 +254,7 @@ func TestPasteDeliversWithoutSubmitting(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	driver := requireTmux(t)
 	id := "paste" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
-	marker := "/tmp/am-paste-nosubmit-" + id
-	t.Cleanup(func() { os.Remove(marker) })
+	marker := filepath.Join(t.TempDir(), "am-paste-nosubmit-"+id)
 
 	text := "first line\nsecond line\n"
 	// -r keeps the buffer's own linefeeds, so the pane reads the paste exactly

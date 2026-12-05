@@ -39,6 +39,11 @@ var windowsManagers = []manager{
 	{"choco", "choco install -y "},
 }
 
+var androidManagers = []manager{
+	{"pkg", "pkg install -y "},
+	{"apt-get", "apt-get update && apt-get install -y "},
+}
+
 // windowsPackages are winget ids. A bare name search stops to ask which
 // package, and winget is present on a current Windows install when scoop
 // and choco are not.
@@ -156,6 +161,8 @@ func installCommand(goos, tool string) string {
 	switch goos {
 	case "windows":
 		candidates = windowsManagers
+	case "android":
+		candidates = androidManagers
 	}
 	for _, candidate := range candidates {
 		if _, err := lookPath(candidate.bin); err != nil {

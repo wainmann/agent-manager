@@ -109,6 +109,8 @@ func OpenerCommand(goos, target string) (*exec.Cmd, error) {
 		return exec.Command("open", target), nil
 	case "windows":
 		return exec.Command("rundll32", "url.dll,FileProtocolHandler", target), nil
+	case "android":
+		return exec.Command("termux-open-url", target), nil
 	default:
 		return exec.Command("xdg-open", target), nil
 	}
@@ -145,6 +147,8 @@ func revealCommand(goos, file string) (*exec.Cmd, error) {
 		return exec.Command("open", "-R", file), nil
 	case "windows":
 		return exec.Command("explorer", "/select,", file), nil
+	case "android":
+		return nil, errors.New("revealing a file in a file manager is not supported on Android")
 	default:
 		folder := path.Dir(file)
 		if info, err := os.Stat(folder); err != nil || !info.IsDir() {
@@ -193,6 +197,13 @@ func BrowserCommands(goos, browser, target string) []*exec.Cmd {
 			argv = append(argv, target)
 		}
 		commands = append(commands, exec.Command(argv[0], argv[1:]...))
+	}
+	if goos == "android" {
+		return append(commands,
+			exec.Command("termux-open-url", target),
+			exec.Command("termux-open", target),
+			exec.Command("xdg-open", target),
+		)
 	}
 	return append(commands, exec.Command("xdg-open", target))
 }

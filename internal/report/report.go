@@ -23,6 +23,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/termux"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
@@ -55,6 +56,7 @@ var (
 	muxVersion  = tmux.Version
 	goos        = runtime.GOOS
 	procVersion = "/proc/version"
+	isTermux    = termux.Detect
 )
 
 type Draft struct {
@@ -348,7 +350,15 @@ func operatingSystem() string {
 	switch goos {
 	case "darwin":
 		return "macOS"
+	case "android":
+		if isTermux() {
+			return "Android (Termux)"
+		}
+		return "Android"
 	case "linux":
+		if isTermux() {
+			return "Android (Termux)"
+		}
 		if kernel, err := os.ReadFile(procVersion); err == nil && strings.Contains(strings.ToLower(string(kernel)), "microsoft") {
 			return "Windows (WSL2)"
 		}

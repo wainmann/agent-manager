@@ -24,7 +24,8 @@ type fakeCommands struct {
 
 func swapSeams(t *testing.T, fake *fakeCommands) {
 	t.Helper()
-	oldLookPath, oldRun, oldGoos, oldProc, oldMux := lookPath, runCommand, goos, procVersion, muxVersion
+	oldLookPath, oldRun, oldGoos, oldProc, oldMux, oldTermux := lookPath, runCommand, goos, procVersion, muxVersion, isTermux
+	isTermux = func() bool { return false }
 	lookPath = func(string) (string, error) { return "/usr/bin/gh", fake.ghPath }
 	runCommand = func(budget time.Duration, name string, args ...string) (string, error) {
 		line := strings.Join(append([]string{name}, args...), " ")
@@ -50,7 +51,7 @@ func swapSeams(t *testing.T, fake *fakeCommands) {
 	goos = "darwin"
 	procVersion = filepath.Join(t.TempDir(), "absent")
 	t.Cleanup(func() {
-		lookPath, runCommand, goos, procVersion, muxVersion = oldLookPath, oldRun, oldGoos, oldProc, oldMux
+		lookPath, runCommand, goos, procVersion, muxVersion, isTermux = oldLookPath, oldRun, oldGoos, oldProc, oldMux, oldTermux
 	})
 }
 
@@ -469,12 +470,28 @@ func TestTheOperatingSystemIsSpelledLikeTheFormDropdown(t *testing.T) {
 		{"darwin", "", "macOS"},
 		{"linux", "", "Linux"},
 		{"linux", wsl, "Windows (WSL2)"},
+		{"android", "", "Android"},
 		{"freebsd", "", "freebsd"},
 		{"windows", "", "Windows"},
 	} {
 		goos, procVersion = platform.goos, platform.proc
 		if got := operatingSystem(); got != platform.want {
 			t.Errorf("%s with %q = %q, want %q", platform.goos, platform.proc, got, platform.want)
+		}
+	}
+	goos = "android"
+	isTermux = func() bool { return true }
+	if got := operatingSystem(); got != "Android (Termux)" {
+		t.Errorf("android on termux = %q, want Android (Termux)", got)
+	}
+	form, err := os.ReadFile(filepath.Join("..", "..", ".github", "ISSUE_TEMPLATE", "bug_report.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := strings.ReplaceAll(string(form), "\r\n", "\n")
+	for _, label := range []string{"macOS", "Linux", "Windows (WSL2)", "Windows", "Android (Termux)", "Android"} {
+		if !strings.Contains(options, "- "+label+"\n") {
+			t.Errorf("the bug form's OS dropdown has no %q option", label)
 		}
 	}
 }

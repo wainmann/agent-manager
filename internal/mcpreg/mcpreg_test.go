@@ -609,6 +609,11 @@ func TestApplyCursorWritesTheUserFileAndEnables(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o640); err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(path, 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
 	env := map[string]string{}
 	command, err := Apply("cursor", "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", env)
 	if err != nil {

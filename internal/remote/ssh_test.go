@@ -194,6 +194,16 @@ func TestControlDirIsShortPrivateAndPerProfile(t *testing.T) {
 	if socket := len(dir) + 1 + 40; socket > 100 {
 		t.Fatalf("control socket path would be %d bytes", socket)
 	}
+	// On Unix, OpenSSH's muxserver_listen also appends "." + 16 chars.
+	if runtime.GOOS != "windows" {
+		if worst := len(dir) + 1 + 40 + 17; worst > 103 {
+			t.Fatalf("control socket path with OpenSSH temp suffix would be %d bytes", worst)
+		}
+		overlong := filepath.Join(t.TempDir(), strings.Repeat("a", 60))
+		if err := prepareSharing(overlong); err == nil {
+			t.Fatalf("prepareSharing accepted overlong control dir %q", overlong)
+		}
+	}
 	scratch := filepath.Join(t.TempDir(), "am-ssh-test")
 	if err := os.Mkdir(scratch, 0o755); err != nil {
 		t.Fatal(err)
@@ -214,6 +224,57 @@ func TestControlDirIsShortPrivateAndPerProfile(t *testing.T) {
 	}
 	if err := ensureControlDir(link); err == nil {
 		t.Fatal("a symlink was accepted as the control dir")
+	}
+}
+
+func TestWritableDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("writableDir is Unix-only")
+	}
+	dir := t.TempDir()
+	if !writableDir(dir) {
+		t.Fatalf("writableDir(%q) = false, want true", dir)
+	}
+	if writableDir(filepath.Join(dir, "missing")) {
+		t.Fatal("writableDir(missing) = true, want false")
+	}
+	file := filepath.Join(dir, "regular")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if writableDir(file) {
+		t.Fatal("writableDir(regular file) = true, want false")
+	}
+	if os.Geteuid() != 0 {
+		ro := filepath.Join(dir, "readonly")
+		if err := os.Mkdir(ro, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+		if writableDir(ro) {
+			t.Fatal("writableDir(read-only dir) = true, want false")
+		}
+	}
+}
+
+func TestControlDirFallsBackWhenTmpIsNotWritable(t *testing.T) {
+	origWritable, origCache := dirWritable, termuxCacheDir
+	t.Cleanup(func() {
+		dirWritable, termuxCacheDir = origWritable, origCache
+	})
+
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	termuxCacheDir = func() string { return cacheDir }
+	dirWritable = func(path string) bool { return path == cacheDir }
+	got := ControlDir("/home/me/.config/agent-manager")
+	if filepath.Dir(got) != cacheDir {
+		t.Fatalf("ControlDir with writable Termux cache = %q, want under %q", got, cacheDir)
+	}
+
+	dirWritable = func(string) bool { return false }
+	got = ControlDir("/home/me/.config/agent-manager")
+	if filepath.Dir(got) != filepath.Clean(os.TempDir()) {
+		t.Fatalf("ControlDir without /tmp or Termux cache = %q, want under %q", got, os.TempDir())
 	}
 }
 

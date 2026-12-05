@@ -81,6 +81,17 @@ go install github.com/YoanWai/agent-manager@latest
 
 Requires Go 1.27.4+, tmux 3.1+, and git; installs to `$(go env GOPATH)/bin`.
 
+## Android (Termux)
+
+Install the dependencies with `pkg` and build with Termux's Go toolchain:
+
+```bash
+pkg install golang tmux git
+go install github.com/YoanWai/agent-manager@latest
+```
+
+Ensure `$(go env GOPATH)/bin` is on your `PATH`. Optional: install `termux-api` (`pkg install termux-api` plus the Termux:API Android app) for Android notifications, clipboard writes via `termux-clipboard-set`, and battery status.
+
 ## Prebuilt binaries
 
 Download from [Releases](https://github.com/wainmann/agent-manager/releases) (macOS, Linux and Windows, amd64/arm64), and install tmux (psmux on Windows) and git with your package manager.

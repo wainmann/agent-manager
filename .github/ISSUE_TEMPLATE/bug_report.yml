@@ -38,6 +38,8 @@ body:
         - Linux
         - Windows (WSL2)
         - Windows
+        - Android (Termux)
+        - Android
 
   - type: input
     id: tmux-version

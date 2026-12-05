@@ -39,11 +39,13 @@ func (m Manager) UpgradeCommand() *exec.Cmd {
 // upgrade then exits 0 against a stale list.
 var brewRefreshEnv = []string{"HOMEBREW_NO_AUTO_UPDATE=", "HOMEBREW_AUTO_UPDATE_SECS=0"}
 
-// Test seams: lookPath finds upgrade helpers, pacmanOwns asks pacman
-// whether it installed the binary.
+// Test seams: lookPath finds upgrade helpers, pacmanOwns and dpkgOwns ask
+// the system package manager whether it installed the binary.
 var (
+	goos       = runtime.GOOS
 	lookPath   = exec.LookPath
 	pacmanOwns = pacmanOwnsPath
+	dpkgOwns   = dpkgOwnsPath
 )
 
 // DetectManager reports which package manager owns the binary at execPath,
@@ -72,6 +74,8 @@ func DetectManager(execPath string) Manager {
 		return Manager{Name: "Nix", Advice: "installed with Nix; update it through Nix, for example: nix profile upgrade agent-manager"}
 	case pacmanOwns(path):
 		return archManager()
+	case goos == "android":
+		return androidManager(path)
 	}
 	return Manager{}
 }
@@ -164,7 +168,7 @@ func miseManaged(slashPath string) string {
 }
 
 func pacmanOwnsPath(path string) bool {
-	if runtime.GOOS != "linux" {
+	if goos != "linux" {
 		return false
 	}
 	pacman, err := lookPath("pacman")
@@ -172,6 +176,23 @@ func pacmanOwnsPath(path string) bool {
 		return false
 	}
 	return exec.Command(pacman, "-Qqo", path).Run() == nil
+}
+
+func dpkgOwnsPath(path string) bool {
+	dpkg, err := lookPath("dpkg")
+	if err != nil {
+		return false
+	}
+	return exec.Command(dpkg, "-S", path).Run() == nil
+}
+
+func androidManager(path string) Manager {
+	if dpkgOwns(path) {
+		// Termux maps `pkg upgrade` to `apt full-upgrade`, which can update or
+		// remove unrelated packages; leave it interactive instead of running -y.
+		return Manager{Name: "pkg", Advice: "installed via Termux packages; upgrade interactively with: pkg upgrade"}
+	}
+	return Manager{Name: "Go", Advice: "prebuilt Android releases are not published; upgrade with: go install github.com/YoanWai/agent-manager@latest"}
 }
 
 // archManager picks an installed AUR helper; pacman alone cannot build
