@@ -186,6 +186,41 @@ func promptHeadBinding(string) [][]string {
 	return nil
 }
 
+// attachSizeHook is nil: psmux runs one server per session without control
+// mode or remote SSH attaches, and local attaches already run PrepareAttach.
+func (d *Driver) attachSizeHook() [][]string {
+	return nil
+}
+
+const geometryFormat = "#{window_panes} #{window_width} #{window_height} #{pane_width} #{pane_height} 0"
+
+func (d *Driver) hasInteractiveClient(string, int) (bool, error) {
+	return false, nil
+}
+
+func (d *Driver) resizeWindow(id string, windowWidth, windowHeight, paneWidth, paneHeight int, split bool) error {
+	if _, err := d.run("resize-window", "-t", windowTarget(id),
+		"-x", strconv.Itoa(windowWidth), "-y", strconv.Itoa(windowHeight)); err != nil {
+		return err
+	}
+	if !split {
+		return nil
+	}
+	_, err := d.run("resize-pane", "-t", PaneTarget(id), "-x", strconv.Itoa(paneWidth), "-y", strconv.Itoa(paneHeight))
+	return err
+}
+
+func (d *Driver) listPanes() (string, string, error) {
+	out, err := d.command("list-panes", "-a", "-F", panesFormat).CombinedOutput()
+	if err != nil {
+		if noServer(string(out)) || strings.Contains(string(out), "no current target") {
+			return "", "", nil
+		}
+		return "", "", fmt.Errorf("tmux list-panes: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return string(out), "", nil
+}
+
 // listArgs is a command list as psmux reads it: only a lone ";" separates
 // there, and an argument ending in one keeps it, so the \; a value carries
 // for tmux's sake is a plain ";" here.
