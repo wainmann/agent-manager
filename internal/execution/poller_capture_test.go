@@ -78,9 +78,13 @@ func TestAPaneReachedAfterASendIsReadAgain(t *testing.T) {
 		return nil
 	}
 
-	for deadline := time.Now().Add(10 * time.Second); !typed; time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the pending input was never sent")
+	// The wait is counted in passes, not seconds. A machine that stops this
+	// process for longer than a deadline, clocks still running, would end
+	// the wait with no pass made in it.
+	const passes = 600
+	for pass := 0; !typed; pass++ {
+		if pass == passes {
+			t.Fatalf("the pending input was not sent in %d passes", passes)
 		}
 		result := m.poller.Step()
 		if result.Err != nil {
@@ -92,6 +96,7 @@ func TestAPaneReachedAfterASendIsReadAgain(t *testing.T) {
 		if typed && !strings.Contains(result.Snapshot.PaneLines[later.ID], marker) {
 			t.Fatalf("row quotes %q, want the line typed after the send", result.Snapshot.PaneLines[later.ID])
 		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -164,7 +169,7 @@ func TestARowReadAgainReadsItsHistoryAgain(t *testing.T) {
 func useScrollingTool(t *testing.T, m *harness) {
 	t.Helper()
 	m.cfg.Tools["scrolling-tool"] = config.Tool{
-		Command:        `sh -c 'printf "> prompt in %s\n" "$(basename "$PWD")"; seq 1 60; printf "❯ "; read turn; printf "> a later prompt\n"; seq 61 120; printf "❯ "; exec cat'`,
+		Command:        `sh -c 'printf "> prompt in %s\n" "$(basename "$PWD")"; seq 1 60; printf "❯ "; read turn; printf "> a later prompt\n"; seq 61 120; printf "❯ "; while IFS= read -r line; do printf "❯ "; done'`,
 		DefaultStatus:  status.Idle,
 		ActivityCutoff: "(?m)^❯",
 		UserEcho:       "^> ",

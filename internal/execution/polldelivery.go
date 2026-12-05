@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/mcpreg"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
@@ -58,7 +59,7 @@ func (p *Runner) maybeSendPendingInput(sess store.Session, pane string, agentAli
 	if p.engine.TypingHold(sess.Tool, clean) != "" {
 		return false, nil
 	}
-	typing, err := p.promptCarriesTypedText(sess, clean)
+	typing, err := p.promptCarriesTypedText(sess)
 	if err != nil || typing {
 		return false, err
 	}
@@ -78,9 +79,6 @@ func (p *Runner) maybeSendPendingInput(sess store.Session, pane string, agentAli
 	paste := p.watchPaste(sess)
 	if _, err := p.tmux.SubmitTextContext(ctx, sess.ID, input, paste.drafted); err != nil {
 		err = fmt.Errorf("send pending input to %s: %w", sess.Name, err)
-		if paste.held {
-			p.holdBehind(paste)
-		}
 		if errors.Is(err, tmux.ErrUnsubmitted) {
 			_, consumeErr := p.store.ConsumeClaimedPendingInput(sess.ID, input)
 			return false, errors.Join(err, consumeErr)
@@ -129,7 +127,7 @@ func (p *Runner) TypeForkKeys(sess store.Session, keys string) error {
 	if p.engine.TypingHold(sess.Tool, clean) != "" {
 		return fmt.Errorf("%s is waiting on a prompt; answer it before forking", sess.Name)
 	}
-	typing, err := p.promptCarriesTypedText(sess, clean)
+	typing, err := p.promptCarriesTypedText(sess)
 	if err != nil {
 		return err
 	}
@@ -154,16 +152,22 @@ func inboxDeliverable(derived string) bool {
 // rules cannot see is a person: the paste ends in Enter, so a line someone
 // is part way through writing holds the queue for another poll.
 func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, agentAlive bool) (bool, error) {
+	msg, queued, err := p.store.HeadMessage(sess.ID)
+	if err != nil || !queued {
+		return false, err
+	}
+	// A message waiting on its turn is settled whatever the session is
+	// doing, and holds the queue until then: the next one typed in behind
+	// it would land on a prompt a hook is still checking.
+	if !msg.SubmittedAt.IsZero() {
+		return false, p.settleSubmit(sess, msg, derived, agentAlive)
+	}
 	if !agentAlive || !pendingDeliverable(derived) {
 		return false, nil
 	}
 	clean := ansi.Strip(pane)
 	if p.engine.TypingHold(sess.Tool, clean) != "" {
 		return false, nil
-	}
-	msg, queued, err := p.store.HeadMessage(sess.ID)
-	if err != nil || !queued {
-		return false, err
 	}
 	// A claim this old with no delivery means the manager died between the
 	// claim and the send. Whether it reached the pane is unknowable, so it
@@ -177,8 +181,12 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 		}
 		return false, fmt.Errorf("dropped an unconfirmed message to %s from %s to avoid delivering it twice", sess.Name, msg.SenderName)
 	}
-	typing, err := p.promptCarriesTypedText(sess, clean)
+	typing, err := p.promptCarriesTypedText(sess)
 	if err != nil || typing {
+		return false, err
+	}
+	before, reporting, err := p.submitBaseline(sess)
+	if err != nil {
 		return false, err
 	}
 	claimed, err := p.store.ClaimMessage(msg.ID, time.Now())
@@ -195,9 +203,9 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	defer cancel()
 	envelope := inboxEnvelope(msg, p.mcpStyles[sess.Tool], p.senderIsShell(msg.SenderID))
 	paste := p.watchPaste(sess)
+	sentAt := time.Now()
 	if _, err := p.tmux.SubmitTextContext(ctx, sess.ID, envelope, paste.drafted); err != nil {
 		if paste.held {
-			p.holdBehind(paste)
 			return false, errors.Join(
 				fmt.Errorf("left a message to %s from %s unsent in its prompt: %w", sess.Name, msg.SenderName, err),
 				p.store.MarkUnsubmitted(msg.ID, time.Now()))
@@ -206,72 +214,102 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 			fmt.Errorf("dropped a message to %s from %s: %w", sess.Name, msg.SenderName, err),
 			p.store.MarkDropped(msg.ID, time.Now()))
 	}
+	// A composer that emptied on Enter may be a submit hook still checking
+	// the prompt, which puts it back if it refuses it. Once the hooks report
+	// the submit, the message waits on the turn that only an accepted
+	// prompt starts, and the queue waits behind the prompt if it comes back.
+	if reporting {
+		if report, reported := p.awaitSubmitReport(ctx, sess, before); reported && !report.TurnStarted() {
+			return true, p.store.MarkSubmitted(msg.ID, sentAt)
+		}
+	}
 	if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, msg.Body)); err != nil {
 		return false, err
 	}
 	return true, p.store.MarkDelivered(msg.ID, time.Now())
 }
 
-// promptCarriesTypedText reports whether someone has a line part way
-// written at the session's prompt, in a pane they attached to or one they
-// are driving from the manager's own focus view. Delivery presses Enter, so
-// a message pasted onto that line would submit their text mixed with the
-// sender's. The caret is what tells a written line from an empty prompt a
-// tool has drawn placeholder text into. A paste an earlier delivery left
-// unsent is such a line too, wherever its caret is now.
-func (p *Runner) promptCarriesTypedText(sess store.Session, clean string) (bool, error) {
-	composer, err := p.readComposer(sess, clean)
-	if err != nil || composer.typed {
-		return composer.typed, err
+// submitReport reads the hooks of a session whose tool reports its prompts
+// through them. A session whose hooks never wrote reports nothing.
+func (p *Runner) submitReport(sess store.Session) (hooks.Report, bool) {
+	if p.statusSources[sess.Tool] != hooks.StatusSourceClaude {
+		return hooks.Report{}, false
 	}
-	unsent := p.unsentPastes[sess.ID]
-	// A caret off the captured rows read nothing, so it clears no hold.
-	if composer.holds(unsent) || (composer.caretOffPane && unsent != "") {
-		return true, nil
+	return p.hooks.Read(sess.ID)
+}
+
+// submitBaseline is the report a send's own submit is told from. One left
+// at submitted has no turn after it, and the next submit writes the same
+// word, so it is cleared: the write is then seen without trusting the file's
+// time, which some filesystems keep to the second.
+func (p *Runner) submitBaseline(sess store.Session) (hooks.Report, bool, error) {
+	before, reporting := p.submitReport(sess)
+	if !reporting || before.State != hooks.Submitted {
+		return before, reporting, nil
 	}
-	delete(p.unsentPastes, sess.ID)
-	return false, nil
+	return hooks.Report{}, true, p.hooks.Remove(sess.ID)
 }
 
-// composerRead is one look at a session's composer.
-type composerRead struct {
-	// typed reports text before the caret.
-	typed bool
-	// head is the text on the marker row the draft starts on, and
-	// caretOnHead whether the caret sits on that row.
-	head        string
-	caretOnHead bool
-	// caretOffPane reports a caret outside the captured rows, which the
-	// pane and the caret coming from two tmux calls allows.
-	caretOffPane bool
+// awaitSubmitReport waits, inside the send's own budget, for the hooks to
+// write a report other than the one read before the send. A submit they
+// never report in that time is left to the composer, which is all a send
+// without hooks has to go on.
+func (p *Runner) awaitSubmitReport(ctx context.Context, sess store.Session, before hooks.Report) (hooks.Report, bool) {
+	for {
+		if report, ok := p.submitReport(sess); ok && (report.State != before.State || !report.At.Equal(before.At)) {
+			return report, true
+		}
+		select {
+		case <-ctx.Done():
+			return hooks.Report{}, false
+		case <-time.After(submitReportPoll):
+		}
+	}
 }
 
-// holds reports whether the caret's row still reads as it did with paste on
-// it. One cursor key moves the caret across a collapsed paste to its start,
-// where no text sits before the caret; the text a tool draws into an empty
-// composer sits there too, and only the remembered row tells them apart.
-func (c composerRead) holds(paste string) bool {
-	return paste != "" && c.caretOnHead && c.head == paste
+// submitReportPoll is how often a send rereads the hooks for its submit.
+const submitReportPoll = 25 * time.Millisecond
+
+// settleSubmit decides a message whose submit the recipient's hooks
+// reported. The report read submitted when the message was recorded, so an
+// event inside a turn can only have been written after it, and proves the
+// prompt was taken. A prompt a hook turned away fires nothing more and goes
+// back into the composer, so a session that comes to rest without such an
+// event reported no turn on it.
+func (p *Runner) settleSubmit(sess store.Session, msg store.InboxMessage, derived string, agentAlive bool) error {
+	if report, ok := p.submitReport(sess); ok && report.TurnStarted() {
+		if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, msg.Body)); err != nil {
+			return err
+		}
+		return p.store.ConfirmSubmitted(msg.ID)
+	}
+	if agentAlive && !pendingDeliverable(derived) {
+		return nil
+	}
+	return errors.Join(
+		fmt.Errorf("%s came to rest without reporting a turn on a message from %s, which may be back in its prompt unsent", sess.Name, msg.SenderName),
+		p.store.RetireSubmitted(msg.ID, time.Now()))
 }
 
-func (p *Runner) readComposer(sess store.Session, clean string) (composerRead, error) {
-	caretX, caretY, err := p.tmux.Cursor(sess.ID)
+// promptCarriesTypedText reports whether the session's composer holds
+// text, wherever the caret sits in it. Delivery presses Enter, so a message
+// pasted onto a line someone has part way written, in a pane they attached
+// to or one they are driving from the manager's own focus view, would
+// submit their text mixed with the sender's. A paste an earlier delivery
+// left unsent is such a line too. The read is a capture of its own, which
+// carries the caret where the pane the poller read does not.
+func (p *Runner) promptCarriesTypedText(sess store.Session) (bool, error) {
+	pane, _, caretY, err := p.tmux.CaretFrame(sess.ID)
 	if err != nil {
 		if !p.tmux.Exists(sess.ID) {
-			// The session died between the capture and now. There is no line
+			// The session died between the poll and now. There is no line
 			// left to protect, and the send that follows is what reports it
 			// and records the drop its sender needs to see.
-			return composerRead{}, nil
+			return false, nil
 		}
-		return composerRead{}, fmt.Errorf("read the caret in %s: %w", sess.Name, err)
+		return false, fmt.Errorf("read the composer in %s: %w", sess.Name, err)
 	}
-	rows := strings.Split(clean, "\n")
-	if caretY < 0 || caretY >= len(rows) {
-		return composerRead{caretOffPane: true}, nil
-	}
-	composer := composerRead{typed: status.HasDraftBeforeCaret(p.engine, sess.Tool, rows, caretX, caretY)}
-	composer.head, composer.caretOnHead = status.DraftHead(p.engine, sess.Tool, rows, caretY)
-	return composer, nil
+	return status.ComposerHoldsDraft(p.engine, sess.Tool, pane, caretY), nil
 }
 
 // pasteWatch follows one paste through a session's composer, for a send
@@ -279,8 +317,6 @@ func (p *Runner) readComposer(sess store.Session, clean string) (composerRead, e
 type pasteWatch struct {
 	runner *Runner
 	sess   store.Session
-	// landed is the composer's marker row as it read with the paste on it.
-	landed string
 	// held is whether the last read still found the paste.
 	held bool
 }
@@ -291,34 +327,12 @@ func (p *Runner) watchPaste(sess store.Session) *pasteWatch {
 
 // drafted reads the composer afresh on every call.
 func (w *pasteWatch) drafted() (bool, error) {
-	pane, err := w.runner.tmux.CapturePane(w.sess.ID)
+	held, err := w.runner.promptCarriesTypedText(w.sess)
 	if err != nil {
 		return false, err
 	}
-	composer, err := w.runner.readComposer(w.sess, ansi.Strip(pane))
-	if err != nil {
-		return false, err
-	}
-	return w.see(composer), nil
-}
-
-// see takes one read into the watch and reports whether the paste is still
-// held. A caret off the captured rows read nothing, so it changes nothing.
-func (w *pasteWatch) see(composer composerRead) bool {
-	if composer.caretOffPane {
-		return w.held
-	}
-	if composer.typed {
-		w.landed = composer.head
-	}
-	w.held = composer.typed || composer.holds(w.landed)
-	return w.held
-}
-
-// holdBehind has the delivery gate hold a session's queue behind the paste
-// a send left in its composer.
-func (p *Runner) holdBehind(paste *pasteWatch) {
-	p.unsentPastes[paste.sess.ID] = paste.landed
+	w.held = held
+	return held, nil
 }
 
 // inboxEnvelope wraps the body so the receiving agent knows the text came

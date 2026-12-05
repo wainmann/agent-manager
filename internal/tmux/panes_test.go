@@ -144,3 +144,57 @@ func TestCapturePaneHistoryTargetsTheAgentPane(t *testing.T) {
 		t.Fatalf("history capture went to the wrong target, calls:\n%s", logged)
 	}
 }
+
+// A caret read apart from its capture can belong to the next frame. A pane
+// that redraws between two frames as fast as it can still reports each
+// capture with the caret of that capture.
+func TestCaretFrameReadsTheCaretOfItsOwnCapture(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	driver := requireTmux(t)
+	id := "caret" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	redraw := `while :; do printf '\033[2J\033[1;1Hfirst frame'; printf '\033[2J\033[6;1Hsecond'; done`
+	if err := driver.Create(id, "/tmp", "sh -c "+ShellQuote(redraw), nil, 40, 10); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { driver.Kill(id) })
+	seen := map[string]bool{}
+	for read := 0; read < 300 || len(seen) < 2; read++ {
+		if read > 3000 {
+			t.Fatalf("the pane never showed both frames: %v", seen)
+		}
+		pane, x, y, err := driver.CaretFrame(id)
+		if err != nil {
+			t.Fatalf("CaretFrame: %v", err)
+		}
+		rows := strings.Split(pane, "\n")
+		switch {
+		case strings.HasPrefix(rows[0], "first frame"):
+			seen["first"] = true
+			if x != 11 || y != 0 {
+				t.Fatalf("the first frame came with the caret at %d,%d", x, y)
+			}
+		case len(rows) > 5 && strings.HasPrefix(rows[5], "second"):
+			seen["second"] = true
+			if x != 6 || y != 5 {
+				t.Fatalf("the second frame came with the caret at %d,%d", x, y)
+			}
+		}
+	}
+}
+
+func TestParseCursorRefusesAReplyWithoutTwoNumbers(t *testing.T) {
+	if x, y, err := parseCursor("s1", "12,3\n"); err != nil || x != 12 || y != 3 {
+		t.Fatalf("parseCursor(12,3) = %d,%d,%v", x, y, err)
+	}
+	for reply, want := range map[string]string{
+		"":     "no cursor",
+		"12":   "no cursor",
+		"a,3":  "cursor column",
+		"12,b": "cursor row",
+	} {
+		x, y, err := parseCursor("s1", reply)
+		if err == nil || !strings.Contains(err.Error(), want) || x != 0 || y != 0 {
+			t.Errorf("parseCursor(%q) = %d,%d,%v, want an error naming %q", reply, x, y, err, want)
+		}
+	}
+}
