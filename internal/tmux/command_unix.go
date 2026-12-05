@@ -30,6 +30,10 @@ func killProcessGroup(pid int, kill func(int, syscall.Signal) error) error {
 	if err != nil {
 		return err
 	}
+	// On macOS a child forked while the signal goes out can miss it, so the
+	// group is signaled until no live member is left. Linux answers ESRCH once
+	// Wait reaped them. macOS answers EPERM once only exited members remain,
+	// which is taken as the end only after Wait has reaped the leader too.
 	deadline := time.Now().Add(100 * time.Millisecond)
 	for {
 		err := kill(group, syscall.SIGKILL)
@@ -37,7 +41,6 @@ func killProcessGroup(pid int, kill func(int, syscall.Signal) error) error {
 			return nil
 		}
 		if errors.Is(err, syscall.EPERM) {
-			// EPERM is not an exit fence while the leader still exists.
 			if errors.Is(kill(pid, 0), syscall.ESRCH) {
 				return nil
 			}

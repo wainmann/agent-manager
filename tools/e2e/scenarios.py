@@ -217,7 +217,6 @@ def agent_panes(sandbox, command, name='pane'):
                                                '#{pane_id} #{pane_current_command}',
                                                socket='agentmgr', check=False).stdout,
                          lambda value: any(line.split()[-1:] == [command] for line in value.splitlines()))
-    sandbox.process_snapshot(name + '-ready')
     return [line.split()[0] for line in value.splitlines() if line.split()[-1:] == [command]]
 
 
