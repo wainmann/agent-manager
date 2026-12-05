@@ -690,3 +690,27 @@ func TestAssembleResumeQueuesTheNotesASlashCommandCannotCarry(t *testing.T) {
 		t.Fatalf("a slash-command resume = %q, want %q", slash.PendingInputs, want)
 	}
 }
+
+func TestSlashCommandMenuLaunch(t *testing.T) {
+	cfg, _ := config.Default()
+	opencode, claude := cfg.Tools["opencode"], cfg.Tools["claude"]
+	nonMCP := config.Tool{Command: "menu", PromptFlag: "--prompt", SlashCommandMenu: true, MCP: mcpreg.StyleNone}
+	for _, tc := range []struct {
+		name, toolName, prompt string
+		tool                   config.Tool
+		auto, onCmd            bool
+		wantPending            []string
+	}{
+		{"opencode_slash_auto", "opencode", "/sessions", opencode, true, false, []string{"/sessions", DeferredRenameDirective}},
+		{"opencode_single_path", "opencode", "/tmp explain", opencode, false, false, []string{"/tmp explain"}},
+		{"non_mcp_menu_slash", "menu", "/compact", nonMCP, true, false, []string{"/compact", DeferredRenameDirective, ProactiveCoordinationNote}},
+		{"opencode_path", "opencode", "/tmp/foo.txt explain", opencode, true, true, nil},
+		{"claude_slash", "claude", "/init", claude, true, true, []string{DeferredRenameDirective}},
+	} {
+		plan := Assemble(tc.toolName, tc.tool, tc.prompt, tc.auto, true)
+		onCmd := WithPrompt(tc.tool, tc.tool.Command, tc.prompt) != tc.tool.Command
+		if onCmd != tc.onCmd || strings.Contains(plan.Command, "--prompt") != (tc.onCmd && tc.tool.PromptFlag != "") || (plan.LaunchPrompt != "") != tc.onCmd || !slices.Equal(plan.PendingInputs, tc.wantPending) {
+			t.Errorf("%s: plan=%+v want onCmd=%v pending=%q", tc.name, plan, tc.onCmd, tc.wantPending)
+		}
+	}
+}

@@ -388,3 +388,32 @@ func TestSendTextHoldsASecondSendToThePaneUntilTheFirstSubmits(t *testing.T) {
 		t.Fatalf("%d pastes reached the pane before the first Enter, calls:\n%s", loads, logged)
 	}
 }
+
+func TestSubmitWithOptionsGuardMaxEntersAndErrorAbort(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	dir := t.TempDir()
+	callLog, stub := dir+"/calls", dir+"/tmux"
+	_ = os.WriteFile(stub, []byte("#!/bin/sh\necho \"$*\" >> "+callLog+"\nexit 0\n"), 0o700)
+	drv := &Driver{bin: stub, socket: "amtest_" + strconv.Itoa(os.Getpid()) + "_opts"}
+	guardErr, rewriteErr := errors.New("unfocused"), errors.New("rewritten")
+	run := func(opts SubmitOptions) (SendResult, error, string) {
+		_ = os.Remove(callLog)
+		opts.MaxEnters, opts.SubmitCap = 2, 40*time.Millisecond
+		res, err := drv.SubmitWithOptionsContext(context.Background(), "x1", "/cmd", opts)
+		b, _ := os.ReadFile(callLog)
+		return res, err, string(b)
+	}
+	if res, err, log := run(SubmitOptions{Guard: func() error { return guardErr }}); !errors.Is(err, guardErr) || res.PasteMayHaveStarted() || log != "" {
+		t.Fatalf("guard got (%+v, %v) log=%q", res, err, log)
+	}
+	if res, err, log := run(SubmitOptions{Drafted: func() (bool, error) { return true, nil }}); !errors.Is(err, ErrUnsubmitted) || !res.PasteMayHaveStarted() || strings.Count(log, " Enter") != 2 {
+		t.Fatalf("maxEnters got (%+v, %v) log=%q", res, err, log)
+	}
+	if res, err, log := run(SubmitOptions{Drafted: func() (bool, error) { return false, rewriteErr }}); !errors.Is(err, rewriteErr) || !res.PasteMayHaveStarted() || strings.Count(log, " Enter") != 0 {
+		t.Fatalf("pre-enter err got (%+v, %v) log=%q", res, err, log)
+	}
+	calls := 0
+	if res, err, log := run(SubmitOptions{Drafted: func() (bool, error) { calls++; return calls == 1, map[bool]error{false: rewriteErr}[calls == 1] }}); !errors.Is(err, rewriteErr) || !res.PasteMayHaveStarted() || strings.Count(log, " Enter") != 1 {
+		t.Fatalf("post-enter err got (%+v, %v) log=%q", res, err, log)
+	}
+}

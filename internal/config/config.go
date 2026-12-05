@@ -36,6 +36,9 @@ type Tool struct {
 	ReviveCommand string `toml:"revive_command"`
 	PromptFlag    string `toml:"prompt_flag"`
 	PromptMode    string `toml:"prompt_mode"`
+	// SlashCommandMenu marks tools whose Command Menu intercepts leading "/"
+	// and requires Composer Focus before automatic or slash delivery.
+	SlashCommandMenu bool `toml:"slash_command_menu"`
 	// SessionIDFlag makes a new session launch with an id we choose (e.g.
 	// claude/grok/pi "--session-id <uuid>"), so revive can later resume that
 	// exact conversation deterministically.

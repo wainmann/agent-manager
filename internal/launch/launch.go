@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/delivery"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/mcpreg"
 	"github.com/YoanWai/agent-manager/internal/sessionreport"
@@ -60,21 +61,7 @@ func coordinationNote(toolName string, tool config.Tool, proactive bool) string 
 // session's first prompt; otherwise auto-named sessions get the rename
 // directive later as its own message.
 func DirectiveEmbeddable(prompt string) bool {
-	return prompt != "" && !opensWithSlashCommand(prompt)
-}
-
-// opensWithSlashCommand separates a prompt the agent reads as a command,
-// which has to open the message, from one that merely starts with an
-// absolute path, as a prompt led by a pasted image does. A command name
-// is a single segment; a path carries further separators.
-func opensWithSlashCommand(prompt string) bool {
-	if !strings.HasPrefix(prompt, "/") {
-		return false
-	}
-	name := strings.TrimPrefix(prompt, "/")
-	name, _, _ = strings.Cut(name, " ")
-	name, _, _ = strings.Cut(name, "\n")
-	return name != "" && !strings.Contains(name, "/")
+	return prompt != "" && !delivery.IsSlashCommand(prompt)
 }
 
 // Prompt prepends the short agent notes a first prompt can carry: auto-named
@@ -96,11 +83,15 @@ func Prompt(note, prompt string, autoNamed bool) string {
 	return directive + "\n\n" + prompt
 }
 
+func deliversPromptViaPendingInput(tool config.Tool, prompt string) bool {
+	return tool.PromptMode == "send" || (tool.SlashCommandMenu && delivery.IsSlashCommand(prompt))
+}
+
 // WithPrompt appends the first prompt to a tool's command, using the
 // tool's prompt flag when it has one. Tools that take their prompt as
 // typed input instead keep the bare command.
 func WithPrompt(tool config.Tool, command, prompt string) string {
-	if prompt == "" || tool.PromptMode == "send" {
+	if prompt == "" || deliversPromptViaPendingInput(tool, prompt) {
 		return command
 	}
 	if tool.PromptFlag != "" {
@@ -133,11 +124,12 @@ type Plan struct {
 func Assemble(toolName string, tool config.Tool, rawPrompt string, autoNamed, proactive bool) Plan {
 	note := coordinationNote(toolName, tool, proactive)
 	prompt := Prompt(note, rawPrompt, autoNamed)
+	queuedPrompt := deliversPromptViaPendingInput(tool, rawPrompt)
 	plan := Plan{Command: WithPrompt(tool, tool.Command, prompt)}
-	if tool.PromptMode != "send" {
+	if !queuedPrompt {
 		plan.LaunchPrompt = prompt
 	}
-	if tool.PromptMode == "send" && prompt != "" {
+	if queuedPrompt && prompt != "" {
 		plan.PendingInputs = append(plan.PendingInputs, prompt)
 	}
 	plan.PendingInputs = append(plan.PendingInputs, notesAfter(rawPrompt, note, autoNamed)...)

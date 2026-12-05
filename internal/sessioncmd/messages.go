@@ -1,6 +1,7 @@
 package sessioncmd
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -11,9 +12,11 @@ import (
 	"unicode"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/delivery"
 	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -133,17 +136,34 @@ func (s *Sessions) Type(sessionID, targetID, prompt string) (Session, error) {
 	if !runtime.driver.Exists(target.ID) {
 		return Session{}, fmt.Errorf("session %s is not running; revive it with %s first", target.ID, runtime.words.Revive)
 	}
-	sent, err := runtime.driver.SendTextResult(target.ID, prompt)
+	return runtime.typePrompt(target, prompt, nil)
+}
+
+func (r *runtime) typePrompt(target store.Session, prompt string, send func(context.Context, delivery.Driver, *status.Engine, string, config.Tool, string, string, func() (bool, error)) (tmux.SendResult, error)) (Session, error) {
+	if send == nil {
+		send = delivery.Send
+	}
+	tool := r.cfg.Tools[target.Tool]
+	var engine *status.Engine
+	if tool.SlashCommandMenu && delivery.IsSlashCommand(prompt) {
+		var err error
+		if engine, err = status.NewEngine(r.cfg); err != nil {
+			return Session{}, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), tmux.CommandTimeout)
+	defer cancel()
+	sent, err := send(ctx, r.driver, engine, target.Tool, tool, target.ID, prompt, nil)
 	if err != nil {
 		if sent.PasteMayHaveStarted() {
 			return Session{}, &MayHaveReachedError{fmt.Errorf("prompt may have reached %s and was not sent again: %w", target.Name, err)}
 		}
 		return Session{}, fmt.Errorf("prompt was not sent to %s: %w", target.Name, err)
 	}
-	if err := runtime.store.RecordQuickSendForLaunch(target, prompt); err != nil {
+	if err := r.store.RecordQuickSendForLaunch(target, prompt); err != nil {
 		return Session{}, fmt.Errorf("prompt sent, but recording it for the row failed: %w", err)
 	}
-	return runtime.sessionInfo(target, true, false), nil
+	return r.sessionInfo(target, true, false), nil
 }
 
 // ExitMayHaveReached is the CLI's exit status for a prompt whose paste had

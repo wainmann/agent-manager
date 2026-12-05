@@ -2,6 +2,7 @@ package send
 
 import (
 	"errors"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -133,5 +134,28 @@ func TestSendRefusesAShellTarget(t *testing.T) {
 	services.Config = config.Config{Tools: map[string]config.Tool{"claude": {Command: "sh", Shell: true}}}
 	if _, err := RunSend(services, SendRequest{Session: captured, Text: "hello"}); err == nil {
 		t.Fatal("a shell target accepted an agent prompt")
+	}
+}
+
+func TestSendRoutesOpenCodeSlashCommandsViaDelivery(t *testing.T) {
+	cfg, _ := config.Default()
+	st, captured := sendStore(t)
+	_ = st.UpdateTool(captured.ID, "opencode")
+	captured.Tool = "opencode"
+	calls, svc := 0, sendServices(t, st)
+	svc.Config = cfg
+	svc.SendText = func(*tmux.Driver, string, string) (tmux.SendResult, error) {
+		calls++
+		return tmux.SendResult{Phase: tmux.SendPhaseSubmitted}, nil
+	}
+	if res, err := RunSend(svc, SendRequest{Session: captured, Text: "/tmp/notes.md"}); err != nil || res.Outcome != SendConfirmed || calls != 1 {
+		t.Fatalf("plain=(%+v,%v) calls=%d", res, err, calls)
+	}
+	if _, err := exec.LookPath(tmux.Binary); err == nil {
+		svc.Driver, _ = tmux.NewWithSocket("amtest-send")
+		svc.Engine, _ = status.NewEngine(cfg)
+		if res, err := RunSend(svc, SendRequest{Session: captured, Text: "/init"}); err != nil || res.Outcome != SendRefused || calls != 1 {
+			t.Fatalf("slash=(%+v,%v) calls=%d", res, err, calls)
+		}
 	}
 }

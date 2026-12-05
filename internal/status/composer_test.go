@@ -1,6 +1,7 @@
 package status
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/config"
@@ -326,5 +327,31 @@ func TestInputPrefixOverride(t *testing.T) {
 				t.Fatalf("InputPrefix = (%q, %v), want (%q, %v)", prefix, ok, c.prefix, c.ok)
 			}
 		})
+	}
+}
+
+func TestOpenCodeComposerFocusAndText(t *testing.T) {
+	engine := defaultEngine(t)
+	pad, gap := strings.Repeat(" ", 63), strings.Repeat(" ", 80)
+	for _, tc := range []struct {
+		name, pane string
+		x, y       int
+		focus      bool
+		want       string
+	}{
+		{"empty", "  ┃\n  ┃\n  ┃  Build", 5, 1, true, ""},
+		{"ellipsis", pad + "┃\n" + pad + `┃  Ask anything… "Tech?"` + "\n" + pad + "┃  Build", len(pad) + 3, 1, true, ""},
+		{"side panel", "  ┃" + gap + "Claude\n  ┃" + gap + "Connect\n  ┃  Build", 5, 1, true, ""},
+		{"draft below caret", "  ┃\n  ┃\n  ┃  below\n  ┃  Build\n  ╹▀▀▀▀", 5, 1, true, "below"},
+		{"multiline middle blank", "  ┃  first\n  ┃\n  ┃  third\n  ┃  Build\n  ╹▀▀▀▀", 5, 1, true, "first\n\nthird"},
+		{"trailing bar", "  ┃  /review explain ┃\n  ┃  auth\n  ┃  Build", 10, 1, true, "/review explain ┃\nauth"},
+		{"command menu", "  ┃ /automation  run  ┃\n  ┃\n  ┃  /init\n  ┃  Build", 10, 2, true, "/init"},
+		{"modal", "  Select\n  Search: \n  ┃  Build", 10, 1, false, ""},
+		{"off pane", "  ┃", 5, 3, false, ""},
+	} {
+		rows := strings.Split(tc.pane, "\n")
+		if got, ok := engine.ComposerText("opencode", rows, tc.x, tc.y); engine.HasComposerFocus("opencode", rows, tc.x, tc.y) != tc.focus || got != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s: focus=%v text=(%q,%v)", tc.name, engine.HasComposerFocus("opencode", rows, tc.x, tc.y), got, ok)
+		}
 	}
 }

@@ -2,6 +2,8 @@ package status
 
 import (
 	"strings"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // InputDraft is the text typed into the tool's composer: what follows the
@@ -134,4 +136,82 @@ func (e *Engine) ComposerIsEmpty(tool, row string) bool {
 func (e *Engine) ParksItsCaret(tool string) bool {
 	tr, ok := e.tools[tool]
 	return ok && tr.composerPlaceholder != ""
+}
+
+// HasComposerFocus reports whether the caret sits on an InputPrefix row at or past the prefix width.
+func (e *Engine) HasComposerFocus(tool string, rows []string, caretX, caretY int) bool {
+	if caretY < 0 || caretY >= len(rows) {
+		return false
+	}
+	prefix, ok := e.InputPrefix(tool, rows[caretY])
+	return ok && caretX >= ansi.StringWidth(prefix)
+}
+
+// ComposerText returns non-placeholder text across the focused composer's
+// contiguous InputPrefix rows, both above and below caretY.
+func (e *Engine) ComposerText(tool string, rows []string, caretX, caretY int) (string, bool) {
+	tr, ok := e.tools[tool]
+	if !ok || !e.HasComposerFocus(tool, rows, caretX, caretY) {
+		return "", false
+	}
+	caretPrefix, _ := e.InputPrefix(tool, rows[caretY])
+	gutter := strings.HasSuffix(caretPrefix, "┃")
+	scan := func(dir int) int {
+		edge := caretY
+		for y := caretY + dir; y >= 0 && y < len(rows); y += dir {
+			row := rows[y]
+			prefix, isInput := e.InputPrefix(tool, row)
+			if !isInput || e.MatchesActivityCutoff(tool, row) || (gutter && prefix != caretPrefix) {
+				break
+			}
+			// OpenCode's Command Menu popup uses a single-space indent after ┃; composer input uses two.
+			if tr.rowComposerText(row, prefix, ansi.StringWidth(prefix)) != "" && gutter && !strings.HasPrefix(row[len(prefix):], "  ") {
+				break
+			}
+			edge = y
+		}
+		return edge
+	}
+	startY, endY := scan(-1), scan(1)
+	// OpenCode's ┃ gutter composer draws its agent/model footer on the last gutter row.
+	if gutter && endY > caretY {
+		endY--
+	}
+	lines := make([]string, 0, endY-startY+1)
+	for y := startY; y <= endY; y++ {
+		prefix, _ := e.InputPrefix(tool, rows[y])
+		col := ansi.StringWidth(prefix)
+		if y == caretY {
+			col = caretX
+		}
+		lines = append(lines, tr.rowComposerText(rows[y], prefix, col))
+	}
+	for len(lines) > 0 && lines[0] == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) == 0 {
+		return "", false
+	}
+	return strings.Join(lines, "\n"), true
+}
+
+func (tr toolRules) rowComposerText(row, prefix string, caretX int) string {
+	tail := row[len(prefix):]
+	trimmedLeft := strings.TrimLeft(tail, " \t\u00a0")
+	trimmed := strings.TrimSpace(trimmedLeft)
+	if trimmed == "" {
+		return ""
+	}
+	// Ignore wide-pane side-panel text far to the right of an empty composer row.
+	leadingCols := ansi.StringWidth(tail) - ansi.StringWidth(trimmedLeft)
+	if caretX < ansi.StringWidth(prefix)+leadingCols && leadingCols >= 16 {
+		return ""
+	}
+	if (tr.placeholder != nil && tr.placeholder.MatchString(trimmed)) || (tr.composerPlaceholder != "" && trimmed == tr.composerPlaceholder) {
+		return ""
+	}
+	return trimmed
 }

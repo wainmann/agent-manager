@@ -1,8 +1,15 @@
 package sessioncmd
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/delivery"
+	"github.com/YoanWai/agent-manager/internal/status"
+	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
 // The user's quick bar on another machine types into the pane at once, as
@@ -51,4 +58,26 @@ func TestTypeRefusesACallingSessionAndAnUnreachableTarget(t *testing.T) {
 	if _, err := h.sessions.Type("", terminal.ID, "ls"); err == nil || !strings.Contains(err.Error(), "is a terminal, not an agent") {
 		t.Fatalf("Type at a terminal = %v", err)
 	}
+}
+
+func TestTypeSlashOutcomes(t *testing.T) {
+	h := newSessionHarness(t)
+	_ = h.store.UpdateTool(h.caller.ID, "opencode")
+	check := func(p string, phase tmux.SendPhase, se error, unc bool, want string) {
+		_ = h.store.SetAcked(h.caller.ID, true)
+		target, _ := h.store.Get(h.caller.ID)
+		_, err := (&runtime{cfg: config.Config{Tools: map[string]config.Tool{"opencode": {SlashCommandMenu: true}}}, words: CLIVocabulary(), store: h.store, driver: h.driver}).typePrompt(target, p, func(ctx context.Context, _ delivery.Driver, _ *status.Engine, _ string, _ config.Tool, _, _ string, _ func() (bool, error)) (tmux.SendResult, error) {
+			if _, ok := ctx.Deadline(); !ok {
+				t.Fatalf("%s: expected send context to carry a deadline", p)
+			}
+			return tmux.SendResult{Phase: phase}, se
+		})
+		var mh *MayHaveReachedError
+		if got, _ := h.store.Get(h.caller.ID); (se != nil) != (err != nil) || errors.As(err, &mh) != unc || got.Acked != (want == "") || got.LastPrompt != want {
+			t.Fatalf("%s: err=%v got=%+v", p, err, got)
+		}
+	}
+	check("/init", tmux.SendPhaseNotStarted, errors.New("refused"), false, "")
+	check("/compact", tmux.SendPhaseSubmitted, errors.New("rewritten"), true, "")
+	check("/sessions", tmux.SendPhaseSubmitted, nil, false, "/sessions")
 }

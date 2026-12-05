@@ -298,7 +298,7 @@ func (s effectServices) quickServices() uiquicksend.Services {
 			return driver.SendTextResult(id, text)
 		}
 	}
-	return uiquicksend.Services{Store: s.store, Config: s.cfg, Driver: s.driver, SessionExists: exists, SendText: sendText}
+	return uiquicksend.Services{Store: s.store, Config: s.cfg, Driver: s.driver, Engine: s.engine, SessionExists: exists, SendText: sendText}
 }
 
 // quickRoot is the root as the bar's surface reaches it: the key the bar

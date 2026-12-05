@@ -70,4 +70,16 @@ func TestPendingInputsPersistAndConsumeInOrder(t *testing.T) {
 	if got.PendingInputClaimed {
 		t.Fatal("delivery claim remained after consumption")
 	}
+	if ok, err := st.ClaimPendingInput("a", "second"); err != nil || !ok {
+		t.Fatalf("claim second = %v, %v", ok, err)
+	}
+	if ok1, e1 := st.ReleaseClaimedPendingInput("a", "wrong"); e1 != nil || ok1 {
+		t.Fatalf("release mismatched = %v, %v", ok1, e1)
+	}
+	if ok, err := st.ReleaseClaimedPendingInput("a", "second"); err != nil || !ok {
+		t.Fatalf("release second = %v, %v", ok, err)
+	}
+	if got, err = st.Get("a"); err != nil || got.PendingInputClaimed || !slices.Equal(got.PendingInputs, []string{"second"}) {
+		t.Fatalf("after release = (%v, %+v)", err, got)
+	}
 }

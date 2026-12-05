@@ -115,6 +115,7 @@ rules = [
 # so the model, the MCP config and the session id reach it only through a
 # private server
 command = "opencode --standalone"
+minimum_version = "2.0.0"
 session_report = "opencode"
 # opencode mints its own session id; capture it after launch and resume it
 session_store = "opencode"
@@ -136,6 +137,8 @@ model_env = 'OPENCODE_CONFIG_CONTENT={"model":{model}}'
 # opencode's positional argument is the project path, so the optional
 # session prompt travels behind this flag
 prompt_flag = "--prompt"
+# OpenCode 2's Command Menu intercepts leading "/", and --prompt only prefills.
+slash_command_menu = true
 default_status = "idle"
 activity_cutoff = "(?m)^\\s*╹"
 # The composer is the gutter row the caret sits on: opencode keeps the caret
@@ -154,7 +157,7 @@ turn_end = "^\\s*[^┃·\\n]+ · [^·\\n]+ · \\d[\\dhms. ]*(?: · [\\d.]+ tok/s
 # a wide pane carries a side panel (getting started, context, MCP) whose
 # rows start far to the right of any transcript text
 chrome_line = "^\\s*(┃.*)?$|^\\s{60,}\\S.*$"
-input_placeholder = "^Ask anything\\.\\.\\."
+input_placeholder = "^Ask anything(?:\\.\\.\\.|…)"
 # a submitted prompt echoes into the transcript inside the same ┃ gutter
 # the composer draws; the composer's own block hugs the cutoff and is
 # trimmed before the echo is read

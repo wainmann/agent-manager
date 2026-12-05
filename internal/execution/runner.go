@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"maps"
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/config"
@@ -34,6 +35,7 @@ type Options struct {
 	MCPStyles     map[string]string
 	ReportStyles  map[string]string
 	ShellTools    map[string]bool
+	Tools         map[string]config.Tool
 	Binaries      ToolBinaries
 	Interval      time.Duration
 }
@@ -104,7 +106,7 @@ func New(deps Dependencies, opts Options) *Runner {
 		store: deps.Store, tmux: deps.TMux, engine: deps.Engine, hooks: deps.Hooks,
 		gitDrv: deps.Git, inboxOwner: inbox, notifyFn: notifyFn, events: deps.Events, takeFocus: deps.TakeFocus,
 		statusSources: opts.StatusSources, sessionStores: opts.SessionStores,
-		mcpStyles: opts.MCPStyles, reportStyles: opts.ReportStyles, shellTools: opts.ShellTools, binaries: opts.Binaries,
+		mcpStyles: opts.MCPStyles, reportStyles: opts.ReportStyles, shellTools: opts.ShellTools, tools: maps.Clone(opts.Tools), binaries: opts.Binaries,
 		interval: interval, poke: make(chan struct{}, 1), paneHashes: map[string]uint64{}, turnMarks: map[string]turnMark{},
 		transcripts: map[string]transcriptTailCache{}, quietSince: map[string]quietTimer{}, waitingScreens: map[string]uint64{}, unsentPastes: map[string]string{},
 		recaptureSeen: map[string]recaptureSighting{},
@@ -112,7 +114,7 @@ func New(deps Dependencies, opts Options) *Runner {
 }
 
 func OptionsFromConfig(cfg config.Config) Options {
-	opts := Options{Interval: config.PollInterval, StatusSources: map[string]string{}, SessionStores: map[string]string{}, MCPStyles: map[string]string{}, ReportStyles: map[string]string{}, ShellTools: map[string]bool{}, Binaries: NewToolBinaries(cfg)}
+	opts := Options{Interval: config.PollInterval, StatusSources: map[string]string{}, SessionStores: map[string]string{}, MCPStyles: map[string]string{}, ReportStyles: map[string]string{}, ShellTools: map[string]bool{}, Tools: maps.Clone(cfg.Tools), Binaries: NewToolBinaries(cfg)}
 	for name, tool := range cfg.Tools {
 		opts.StatusSources[name] = tool.StatusSource
 		opts.SessionStores[name] = tool.SessionStore

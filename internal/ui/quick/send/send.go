@@ -1,12 +1,15 @@
 package send
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/delivery"
+	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/YoanWai/agent-manager/internal/ui/composer"
@@ -61,6 +64,7 @@ type Services struct {
 	Store         *store.Store
 	Config        config.Config
 	Driver        *tmux.Driver
+	Engine        *status.Engine
 	SessionExists func(*tmux.Driver, string) (bool, error)
 	SendText      func(*tmux.Driver, string, string) (tmux.SendResult, error)
 }
@@ -86,7 +90,18 @@ func RunSend(services Services, request SendRequest) (SendResult, error) {
 	if !exists {
 		return result, deadSessionError(services.Store, current)
 	}
-	sent, sendErr := services.SendText(services.Driver, current.ID, request.Text)
+	tool := services.Config.Tools[current.Tool]
+	var (
+		sent    tmux.SendResult
+		sendErr error
+	)
+	if tool.SlashCommandMenu && delivery.IsSlashCommand(request.Text) {
+		ctx, cancel := context.WithTimeout(context.Background(), tmux.CommandTimeout)
+		defer cancel()
+		sent, sendErr = delivery.Send(ctx, services.Driver, services.Engine, current.Tool, tool, current.ID, request.Text, nil)
+	} else {
+		sent, sendErr = services.SendText(services.Driver, current.ID, request.Text)
+	}
 	if sendErr != nil {
 		result.SendErr = sendErr
 		if sent.PasteMayHaveStarted() {

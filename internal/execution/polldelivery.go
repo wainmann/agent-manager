@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/delivery"
 	"github.com/YoanWai/agent-manager/internal/mcpreg"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
@@ -54,12 +55,11 @@ func (p *Runner) maybeSendPendingInput(sess store.Session, pane string, agentAli
 	if !agentAlive {
 		return false, nil
 	}
-	clean := ansi.Strip(pane)
+	clean := p.engine.Plain(sess.Tool, pane)
 	if p.engine.TypingHold(sess.Tool, clean) != "" {
 		return false, nil
 	}
-	typing, err := p.promptCarriesTypedText(sess, clean)
-	if err != nil || typing {
+	if hold, err := p.composerHold(sess, clean, true); err != nil || hold {
 		return false, err
 	}
 	region, ready := p.engine.ActivityRegion(sess.Tool, clean)
@@ -76,12 +76,23 @@ func (p *Runner) maybeSendPendingInput(sess store.Session, pane string, agentAli
 	ctx, cancel := context.WithTimeout(context.Background(), automaticDeliveryTimeout)
 	defer cancel()
 	paste := p.watchPaste(sess)
-	if _, err := p.tmux.SubmitTextContext(ctx, sess.ID, input, paste.drafted); err != nil {
+	send := p.deliverFn
+	if send == nil {
+		send = delivery.Send
+	}
+	if sent, err := send(ctx, p.tmux, p.engine, sess.Tool, p.tools[sess.Tool], sess.ID, input, paste.drafted); err != nil {
+		if !sent.PasteMayHaveStarted() && errors.Is(err, delivery.ErrPrecondition) {
+			_, releaseErr := p.store.ReleaseClaimedPendingInput(sess.ID, input)
+			return false, releaseErr
+		}
 		err = fmt.Errorf("send pending input to %s: %w", sess.Name, err)
+		if !paste.held && sent.PasteMayHaveStarted() && p.deliverFn == nil {
+			_, _ = paste.drafted()
+		}
 		if paste.held {
 			p.holdBehind(paste)
 		}
-		if errors.Is(err, tmux.ErrUnsubmitted) {
+		if errors.Is(err, tmux.ErrUnsubmitted) || errors.Is(err, delivery.ErrCommandRewritten) {
 			_, consumeErr := p.store.ConsumeClaimedPendingInput(sess.ID, input)
 			return false, errors.Join(err, consumeErr)
 		}
@@ -157,7 +168,7 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	if !agentAlive || !pendingDeliverable(derived) {
 		return false, nil
 	}
-	clean := ansi.Strip(pane)
+	clean := p.engine.Plain(sess.Tool, pane)
 	if p.engine.TypingHold(sess.Tool, clean) != "" {
 		return false, nil
 	}
@@ -177,8 +188,7 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 		}
 		return false, fmt.Errorf("dropped an unconfirmed message to %s from %s to avoid delivering it twice", sess.Name, msg.SenderName)
 	}
-	typing, err := p.promptCarriesTypedText(sess, clean)
-	if err != nil || typing {
+	if hold, err := p.composerHold(sess, clean, true); err != nil || hold {
 		return false, err
 	}
 	claimed, err := p.store.ClaimMessage(msg.ID, time.Now())
@@ -220,9 +230,16 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 // tool has drawn placeholder text into. A paste an earlier delivery left
 // unsent is such a line too, wherever its caret is now.
 func (p *Runner) promptCarriesTypedText(sess store.Session, clean string) (bool, error) {
+	return p.composerHold(sess, clean, false)
+}
+
+func (p *Runner) composerHold(sess store.Session, clean string, auto bool) (bool, error) {
 	composer, err := p.readComposer(sess, clean)
 	if err != nil || composer.typed {
 		return composer.typed, err
+	}
+	if auto && p.tools[sess.Tool].SlashCommandMenu && !composer.missing && (!composer.focused || composer.composerDraft) {
+		return true, nil
 	}
 	unsent := p.unsentPastes[sess.ID]
 	// A caret off the captured rows read nothing, so it clears no hold.
@@ -236,11 +253,14 @@ func (p *Runner) promptCarriesTypedText(sess store.Session, clean string) (bool,
 // composerRead is one look at a session's composer.
 type composerRead struct {
 	// typed reports text before the caret.
-	typed bool
+	typed         bool
+	composerDraft bool
 	// head is the text on the marker row the draft starts on, and
 	// caretOnHead whether the caret sits on that row.
 	head        string
 	caretOnHead bool
+	focused     bool
+	missing     bool
 	// caretOffPane reports a caret outside the captured rows, which the
 	// pane and the caret coming from two tmux calls allows.
 	caretOffPane bool
@@ -255,13 +275,13 @@ func (c composerRead) holds(paste string) bool {
 }
 
 func (p *Runner) readComposer(sess store.Session, clean string) (composerRead, error) {
-	caretX, caretY, err := p.tmux.Cursor(sess.ID)
+	caretX, caretY, err := p.cursor(sess.ID)
 	if err != nil {
-		if !p.tmux.Exists(sess.ID) {
+		if p.cursorFn == nil && !p.tmux.Exists(sess.ID) {
 			// The session died between the capture and now. There is no line
 			// left to protect, and the send that follows is what reports it
 			// and records the drop its sender needs to see.
-			return composerRead{}, nil
+			return composerRead{missing: true}, nil
 		}
 		return composerRead{}, fmt.Errorf("read the caret in %s: %w", sess.Name, err)
 	}
@@ -269,9 +289,21 @@ func (p *Runner) readComposer(sess store.Session, clean string) (composerRead, e
 	if caretY < 0 || caretY >= len(rows) {
 		return composerRead{caretOffPane: true}, nil
 	}
-	composer := composerRead{typed: status.HasDraftBeforeCaret(p.engine, sess.Tool, rows, caretX, caretY)}
+	_, hasComposerText := p.engine.ComposerText(sess.Tool, rows, caretX, caretY)
+	composer := composerRead{
+		typed:         status.HasDraftBeforeCaret(p.engine, sess.Tool, rows, caretX, caretY),
+		composerDraft: hasComposerText,
+		focused:       p.engine.HasComposerFocus(sess.Tool, rows, caretX, caretY),
+	}
 	composer.head, composer.caretOnHead = status.DraftHead(p.engine, sess.Tool, rows, caretY)
 	return composer, nil
+}
+
+func (p *Runner) cursor(id string) (int, int, error) {
+	if p.cursorFn != nil {
+		return p.cursorFn(id)
+	}
+	return p.tmux.Cursor(id)
 }
 
 // pasteWatch follows one paste through a session's composer, for a send
@@ -295,7 +327,7 @@ func (w *pasteWatch) drafted() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	composer, err := w.runner.readComposer(w.sess, ansi.Strip(pane))
+	composer, err := w.runner.readComposer(w.sess, w.runner.engine.Plain(w.sess.Tool, pane))
 	if err != nil {
 		return false, err
 	}

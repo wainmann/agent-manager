@@ -122,6 +122,11 @@ func TestDefaultDefinesEveryShippedTool(t *testing.T) {
 	if got := cfg.Tools["opencode"].PromptFlag; got != "--prompt" {
 		t.Fatalf("opencode prompt_flag = %q want --prompt", got)
 	}
+	for name, tool := range cfg.Tools {
+		if tool.SlashCommandMenu != (name == "opencode") {
+			t.Fatalf("%s slash_command_menu = %v", name, tool.SlashCommandMenu)
+		}
+	}
 	if got := cfg.Tools["claude"].PromptFlag; got != "" {
 		t.Fatalf("claude prompt_flag = %q want empty (positional prompt)", got)
 	}

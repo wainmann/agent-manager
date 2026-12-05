@@ -16,6 +16,7 @@ import (
 	"context"
 
 	"github.com/YoanWai/agent-manager/internal/conversation"
+	"github.com/YoanWai/agent-manager/internal/delivery"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 
@@ -44,7 +45,10 @@ type Runner struct {
 	mcpStyles     map[string]string
 	reportStyles  map[string]string
 	shellTools    map[string]bool
+	tools         map[string]config.Tool
 	binaries      ToolBinaries
+	deliverFn     func(context.Context, delivery.Driver, *status.Engine, string, config.Tool, string, string, func() (bool, error)) (tmux.SendResult, error)
+	cursorFn      func(string) (int, int, error)
 	interval      time.Duration
 	poke          chan struct{}
 

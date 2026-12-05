@@ -174,6 +174,9 @@ func TestBuiltinMinimumVersionsParse(t *testing.T) {
 	if cfg.Tools["pi"].MinimumVersion != "0.84.3" {
 		t.Fatalf("pi minimum_version = %q", cfg.Tools["pi"].MinimumVersion)
 	}
+	if cfg.Tools["opencode"].MinimumVersion != "2.0.0" {
+		t.Fatalf("opencode minimum_version = %q", cfg.Tools["opencode"].MinimumVersion)
+	}
 }
 
 func TestConcurrentVersionChecksShareTheProbe(t *testing.T) {
