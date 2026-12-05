@@ -57,9 +57,14 @@ func (d *Driver) PrintedCaptureKnownToLeak() bool {
 }
 
 // capturePrintLeaks reports whether a server of this version leaks what
-// capture-pane -p prints to a control client: 3.2, which gave control
+// capture-pane -p prints to a control client: tmux 3.2, which gave control
 // clients a print path of their own, up to the fix in 3.6.
 func capturePrintLeaks(version string) bool {
+	// psmux answers #{version} with its own release number, and none of
+	// its releases share tmux's code.
+	if Binary != "tmux" {
+		return false
+	}
 	major, minor, ok := parseVersion(version)
 	if !ok {
 		return false

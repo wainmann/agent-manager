@@ -344,3 +344,11 @@ func TestParsePsmuxVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestCapturePrintNeverLeaksOnPsmux(t *testing.T) {
+	for _, version := range []string{psmuxMinimum, "3.5a"} {
+		if capturePrintLeaks(version) {
+			t.Errorf("capturePrintLeaks(%q) = true on psmux, which is not tmux", version)
+		}
+	}
+}

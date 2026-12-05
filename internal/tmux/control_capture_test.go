@@ -10,6 +10,9 @@ import (
 )
 
 func TestCapturePrintLeaksFrom32UntilTheFixIn36(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("these are tmux versions; psmux is covered by TestCapturePrintNeverLeaksOnPsmux")
+	}
 	for version, leaks := range map[string]bool{
 		"3.1c": false, "3.2": true, "3.2a": true, "3.3a": true, "3.4": true, "3.5": true, "3.5a\n": true,
 		"3.6": false, "3.6a": false, "next-3.6": false, "3.7b": false, "4.0": false, "2.9a": false,
@@ -36,7 +39,8 @@ func askPrintedCapture(control *Control) <-chan bool {
 // The watcher asks before every capture, and every selection opens a client
 // of its own, so the server is asked once for all of them.
 func TestPrintedCaptureLeaksAsksAServerOnce(t *testing.T) {
-	for version, leaks := range map[string]bool{"3.5a": true, "3.6a": false} {
+	for _, version := range []string{"3.5a", "3.6a"} {
+		leaks := capturePrintLeaks(version)
 		var known atomic.Int32
 		first := newFakeServer()
 		first.control.printedCapture = &known
