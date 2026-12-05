@@ -831,9 +831,8 @@ func TestWriteTextOSC52SizeBoundary(t *testing.T) {
 	}
 }
 
-// A stale SSH DISPLAY selects xclip, which then dies with "Can't open
-// display"; the copy must still land through OSC 52.
-func TestWriteTextNativeFailureFallsBackToOSC52(t *testing.T) {
+// A stale SSH DISPLAY can select xclip even though it can't open the display.
+func TestWriteTextTriesOSC52AfterNativeFailure(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	defer restore()()
 	headlessLinux()
@@ -845,7 +844,7 @@ func TestWriteTextNativeFailureFallsBackToOSC52(t *testing.T) {
 	}
 	binDir := t.TempDir()
 	fake := filepath.Join(binDir, "xclip")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho 'Error: Can't open display' >&2\nexit 1\n"), 0o755); err != nil {
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir)
@@ -855,17 +854,35 @@ func TestWriteTextNativeFailureFallsBackToOSC52(t *testing.T) {
 		}
 		return "", errors.New("not found")
 	}
-	var emitted string
-	emitSeq = func(seq string) error {
-		emitted = seq
-		return nil
-	}
-	if err := WriteText("hello"); err != nil {
-		t.Fatal(err)
-	}
-	want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("hello")) + "\x07"
-	if emitted != want {
-		t.Fatalf("emitted = %q, want %q", emitted, want)
+	for _, tc := range []struct {
+		name        string
+		terminalErr error
+	}{
+		{name: "terminal accepts the copy"},
+		{name: "both paths fail", terminalErr: errors.New("terminal unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var emitted string
+			emitSeq = func(seq string) error {
+				emitted = seq
+				return tc.terminalErr
+			}
+			err := WriteText("hello")
+			if tc.terminalErr == nil {
+				if err != nil {
+					t.Fatalf("terminal accepted the copy: %v", err)
+				}
+			} else {
+				var nativeErr *exec.ExitError
+				if !errors.As(err, &nativeErr) || nativeErr.ExitCode() != 1 || !strings.Contains(err.Error(), "xclip") {
+					t.Fatalf("both copy paths failed: got %v, want the xclip failure", err)
+				}
+			}
+			want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("hello")) + "\x07"
+			if emitted != want {
+				t.Fatalf("emitted = %q, want %q", emitted, want)
+			}
+		})
 	}
 }
 

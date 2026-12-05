@@ -163,6 +163,7 @@ CREATE TABLE IF NOT EXISTS settings (
 		// through the duplicate-column swallow below.
 		`ALTER TABLE sessions ADD COLUMN spawned_by TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE session_inbox ADD COLUMN unsubmitted_at INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE file_reservations ADD COLUMN glob TEXT NOT NULL DEFAULT ''`,
 	}
 	for _, migration := range migrations {
 		if _, err := s.db.Exec(migration); err != nil {

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/semaphore"
@@ -21,6 +22,10 @@ import (
 type Control struct {
 	cmd    *exec.Cmd
 	socket string
+
+	// printedCapture is the server's answer to PrintedCaptureLeaks, shared
+	// with every other client its driver opens.
+	printedCapture *atomic.Int32
 
 	// writeGate serializes stdin writes and, held across the queue append,
 	// keeps write order identical to waiter order. A channel rather than a
@@ -134,6 +139,7 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 	control := newControl(stdin, stdout)
 	control.cmd = cmd
 	control.socket = d.socket
+	control.printedCapture = &d.printedCapture
 	control.cancelProcess = cancelProcess
 	control.reaped = make(chan struct{})
 	go func() {
@@ -192,6 +198,8 @@ func newControl(stdin io.WriteCloser, stdout io.Reader) *Control {
 		ready:     make(chan struct{}),
 		done:      make(chan struct{}),
 		reaped:    reaped,
+
+		printedCapture: new(atomic.Int32),
 	}
 	control.writeGate <- struct{}{}
 	go control.readLoop(stdout)

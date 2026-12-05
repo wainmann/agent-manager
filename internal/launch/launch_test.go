@@ -459,7 +459,7 @@ func TestEnvironmentReportsClaudeConversationsThroughItsSettings(t *testing.T) {
 			t.Fatalf("read settings: %v", err)
 		}
 		want := tc.want && tracksConversations
-		if got := strings.Contains(string(raw), " track-conversation --tool claude --key session_id"); got != want {
+		if got := strings.Contains(string(raw), " track-conversation --tool claude --key session_id --source source"); got != want {
 			t.Fatalf("session_report %q: settings report the conversation = %v, want %v:\n%s", tc.report, got, want, raw)
 		}
 		if !strings.Contains(string(raw), `"`+hooks.EnvLaunch+`": "5000000000"`) {
