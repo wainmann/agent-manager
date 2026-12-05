@@ -101,9 +101,6 @@ type Runner struct {
 	// waitingScreens is the screen each session last derived waiting on,
 	// which an acknowledgement holds idle until the screen changes.
 	waitingScreens map[string]uint64
-	// unsentPastes is the composer row each session's last unsubmitted
-	// paste was left on, which holds its queue until that row changes.
-	unsentPastes map[string]string
 	// heartbeatAt is when this manager last tried to claim the store and
 	// stamp its liveness row.
 	heartbeatAt time.Time
