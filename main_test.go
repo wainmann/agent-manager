@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -297,6 +298,48 @@ func TestMainDispatchesNonInteractiveCommands(t *testing.T) {
 				t.Fatalf("agent-manager %s output does not contain %q:\n%s", strings.Join(tt.args, " "), tt.want, out)
 			}
 		})
+	}
+}
+
+func TestRestartHandsOffArgumentsStreamsAndExitStatus(t *testing.T) {
+	const stage = "AGENT_MANAGER_RESTART_TEST"
+	const flag = "--literal-flag"
+	switch os.Getenv(stage) {
+	case "start":
+		t.Setenv(stage, "replacement")
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Fatalf("restart returned to the old process: %v", restart(exe))
+	case "replacement":
+		if _, err := io.Copy(os.Stdout, os.Stdin); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintln(os.Stdout, os.Args[len(os.Args)-2:]); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintln(os.Stderr, "replacement diagnostic")
+		os.Exit(23)
+	}
+	if os.Args[len(os.Args)-1] == flag {
+		t.Fatal("replacement process lost its environment")
+	}
+
+	cmd := mainTestCommand(t, "argument with spaces", flag)
+	cmd.Env = append(cmd.Env, stage+"=start")
+	cmd.Stdin = strings.NewReader("replacement input\n")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var exitErr *exec.ExitError
+	if err := cmd.Run(); !errors.As(err, &exitErr) || exitErr.ExitCode() != 23 {
+		t.Fatalf("restart exit = %v, want status 23\nstdout: %s\nstderr: %s", err, &stdout, &stderr)
+	}
+	if want := "replacement input\n[argument with spaces --literal-flag]\n"; stdout.String() != want {
+		t.Errorf("replacement stdout = %q, want %q", stdout.String(), want)
+	}
+	if want := "replacement diagnostic\n"; stderr.String() != want {
+		t.Errorf("replacement stderr = %q, want %q", stderr.String(), want)
 	}
 }
 
@@ -595,6 +638,43 @@ func TestCallerSessionFallsBackToTheVariableOnlyWhenTheAncestryIsHidden(t *testi
 	}
 }
 
+func TestWithConfigDirResolvesCallerOnlyWhenAsked(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENT_MANAGER_CONFIG_DIR", dir)
+	savedAncestry := callerAncestry
+	t.Cleanup(func() { callerAncestry = savedAncestry })
+	var caller string
+	lookups := 0
+	callerAncestry = func() (string, bool) {
+		lookups++
+		return caller, true
+	}
+
+	command := withConfigDir(func(args []string, resolveCaller func() string, configDir string) error {
+		if configDir != dir {
+			t.Fatalf("config dir = %q, want %q", configDir, dir)
+		}
+		if args[0] == "global" {
+			return nil
+		}
+		for range 2 {
+			if got := resolveCaller(); got != args[0] {
+				t.Fatalf("caller = %q, want %q", got, args[0])
+			}
+		}
+		return nil
+	})
+	if err := command([]string{"global"}); err != nil || lookups != 0 {
+		t.Fatalf("global command: %v, caller lookups = %d, want 0", err, lookups)
+	}
+	for i, id := range []string{"ca11ab1e", "0a11ed00"} {
+		caller = id
+		if err := command([]string{id}); err != nil || lookups != i+1 {
+			t.Fatalf("command for %q: %v, caller lookups = %d, want %d", id, err, lookups, i+1)
+		}
+	}
+}
+
 // A subcommand run outside tmux, or on a machine without it, has no pane to
 // ask, and says which of the two ways to identify a caller failed.
 func TestCallerSessionOutsideTmuxLeavesTheCommandToExplainIt(t *testing.T) {
@@ -634,6 +714,23 @@ func TestServeExitsWhenAnotherServeHoldsTheProfile(t *testing.T) {
 	if !strings.Contains(out.String(), "already running") {
 		t.Fatalf("serve printed %q", out.String())
 	}
+}
+
+func TestServeReleasesProfileLockAfterStartupFailure(t *testing.T) {
+	dir := t.TempDir()
+	empty := t.TempDir()
+	t.Chdir(empty)
+	t.Setenv("PATH", empty)
+	previous := termseq.Out
+	t.Cleanup(func() { termseq.Out = previous })
+	if err := runServe(io.Discard, io.Discard, nil, dir, nil); !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("serve without %s = %v, want missing executable error", tmux.Binary, err)
+	}
+	release, acquired, err := app.LockServe(dir)
+	if err != nil || !acquired {
+		t.Fatalf("another serve could not lock the profile after startup failed: acquired=%v, err=%v", acquired, err)
+	}
+	defer release()
 }
 
 // The SSH client runs `serve --background` with no --json and reads the

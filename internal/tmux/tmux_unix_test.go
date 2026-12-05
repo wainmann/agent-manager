@@ -256,6 +256,47 @@ func TestSessionOfProcessDistrustsATableThatDisagreesWithTheCaller(t *testing.T)
 	}
 }
 
+// Claude Code's daemon sits below the pane of the agent that started it
+// until that agent exits, and serves every session's background
+// conversations from there. A walk from one of them stops at the daemon.
+func TestSessionOfProcessStopsAtClaudesDaemon(t *testing.T) {
+	driver := requireTmux(t)
+	// A space in the path keeps the executable one argument.
+	dir := filepath.Join(t.TempDir(), "Claude Code")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A shell named claude reads ./daemon as its script, so the process has
+	// the arguments the real daemon has: claude daemon run.
+	claude := filepath.Join(dir, "claude")
+	if err := os.Symlink("/bin/sh", claude); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "daemon"), []byte("echo $$ > daemon.pid\nsleep 60 &\nwait\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := "proc" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	if err := driver.Create(id, dir, ShellQuote(claude)+" daemon run; sleep 60", nil, 80, 24); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { driver.Kill(id) })
+
+	var daemon, child int
+	for deadline := time.Now().Add(5 * time.Second); child == 0 && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		out, _ := os.ReadFile(filepath.Join(dir, "daemon.pid"))
+		if daemon, _ = strconv.Atoi(strings.TrimSpace(string(out))); daemon != 0 {
+			out, _ := exec.Command("pgrep", "-P", strconv.Itoa(daemon), "sleep").Output()
+			child, _ = strconv.Atoi(strings.TrimSpace(string(out)))
+		}
+	}
+	if child == 0 {
+		t.Fatalf("no sleep under the daemon (pid %d)", daemon)
+	}
+	if got, seen, err := driver.SessionOfProcess(child, daemon); err != nil || !seen || got != "" {
+		t.Fatalf("SessionOfProcess(daemon child) = %q, %v, %v; want no session, seen", got, seen, err)
+	}
+}
+
 // tmux hands the launch to its default-shell with -c, and Debian's dash or
 // fish stays on above a command it was not told to exec. A default-shell that
 // always waits on its command stands in for them on every platform. The launch
