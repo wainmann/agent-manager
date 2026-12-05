@@ -133,9 +133,8 @@ func (m *Model) submitFormWithReader(reader directoryPreflight) (tea.Model, tea.
 	return m, m.runFormRequest(m.form().Submit(m.spawnHost()), reader)
 }
 
-// formValueWidth is the columns a field value can occupy inside the card.
-func (m *Model) formValueWidth() int {
-	return uiframe.CardInnerWidth(m.cardWidth()) - spawn.LabelColumn
+func (m *Model) formLayout() spawn.FormLayout {
+	return spawn.FormLayout(uiframe.CardInnerWidth(m.cardWidth()))
 }
 
 // syncFormFieldWidths fits the fields to the card so long values scroll
@@ -145,15 +144,15 @@ func (m *Model) syncFormFieldWidths() {
 	if f == nil {
 		return
 	}
-	inner := m.formValueWidth()
-	f.SyncWidths(inner)
-	m.formPromptFor().Input.SetWidth(inner)
+	layout := m.formLayout()
+	f.SyncWidths(layout)
+	m.formPromptFor().Input.SetWidth(layout.ValueWidth("prompt"))
 }
 
 func (m *Model) viewForm() string {
 	f := m.form()
 	facts := spawn.FormFacts{
-		Width:  m.formValueWidth(),
+		Layout: m.formLayout(),
 		NoRepo: uilaunch.WorktreeUnavailable,
 		Group:  presentation.EscapeControlsInline(uiframe.DisplayGroup(f.GroupPath())),
 		Styles: m.spawnStyles(),

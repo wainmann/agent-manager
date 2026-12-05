@@ -339,15 +339,44 @@ func TestGroupFormFieldsTrackCardWidth(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	m.openGroupForm()
-	want := m.formValueWidth() - 3
+	want := m.formLayout().InputWidth("name")
 	if m.groupSurface().Width() != want {
 		t.Fatalf("initial width = %d, want %d", m.groupSurface().Width(), want)
 	}
 
 	m.Update(tea.WindowSizeMsg{Width: 72, Height: m.layout.height})
-	want = m.formValueWidth() - 3
+	want = m.formLayout().InputWidth("name")
 	if m.groupSurface().Width() != want {
 		t.Fatalf("resized width = %d, want %d", m.groupSurface().Width(), want)
+	}
+}
+
+func TestNarrowSessionAndConnectionCardsShowTypedNames(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		open func(*testing.T) *Model
+	}{
+		{"new session", func(t *testing.T) *Model {
+			m := buildModel(t)
+			m.openForm()
+			return m
+		}},
+		{"new SSH connection", openConnectionModel},
+		{"fork session", openForkFor},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := test.open(t)
+			m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+			preparedView(m)
+			m.Update(tea.KeyMsg{Type: tea.KeyCtrlU})
+			m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("XYZ")})
+			for _, width := range []int{27, 24, 120} {
+				m.Update(tea.WindowSizeMsg{Width: width, Height: 40})
+				if view := ansi.Strip(preparedView(m)); !strings.Contains(view, "> XYZ") {
+					t.Errorf("typed name is missing at %d columns:\n%s", width, view)
+				}
+			}
+		})
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	remote "github.com/YoanWai/agent-manager/internal/remote/value"
+	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	"github.com/YoanWai/agent-manager/internal/ui/surface"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -20,7 +21,7 @@ type stubRoot struct {
 	report error
 }
 
-func (r *stubRoot) Look() DialogView {
+func (r *stubRoot) Look(spawn.FormLayout) DialogView {
 	return DialogView{
 		Field: func(label, value string, _ bool) string { return label + " " + value },
 		Input: func(in textinput.Model) string { return in.Value() },
@@ -29,6 +30,8 @@ func (r *stubRoot) Look() DialogView {
 }
 
 func (r *stubRoot) CardWidth(int) int { return r.width }
+
+func (r *stubRoot) InnerWidth(width int) int { return width - 8 }
 
 func (r *stubRoot) Save(gen uint64, _ string, next remote.Connection) tea.Cmd {
 	r.gen, r.next, r.saved = gen, next, true

@@ -151,6 +151,53 @@ func TestSettingsMouseTogglePersists(t *testing.T) {
 	}
 }
 
+func TestNarrowSettingsShowsTheSelectedValues(t *testing.T) {
+	m := buildModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 27, Height: 50})
+	m.openSettings()
+	state := m.settingsCard().State()
+	state.ToolNames = []string{"codex", "claude"}
+	state.ToolIndex = 0
+	state.ThemeIndex = uitheme.Index("classic")
+	row := func(label string) string {
+		for _, line := range strings.Split(ansi.Strip(preparedView(m)), "\n") {
+			if strings.Contains(line, label) {
+				return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(line), "│"))
+			}
+		}
+		return ""
+	}
+	for _, value := range state.ToolNames {
+		if got := row("default"); !strings.HasSuffix(got, " "+value) {
+			t.Errorf("default tool row = %q, want visible value %q", got, value)
+		}
+		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
+	}
+	if got := row("theme"); !strings.HasSuffix(got, " "+uitheme.Palettes[state.ThemeIndex].Name) {
+		t.Errorf("theme row = %q, want visible theme %q", got, uitheme.Palettes[state.ThemeIndex].Name)
+	}
+	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
+	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
+	if got := row("theme"); !strings.HasSuffix(got, "dark") {
+		t.Errorf("theme row = %q, want visible dark variant", got)
+	}
+	for state.ThemeIndex != uitheme.Index("solarized light") {
+		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
+	}
+	if got := row("theme"); !strings.HasSuffix(got, "light") {
+		t.Errorf("theme row = %q, want visible light variant", got)
+	}
+	for _, value := range []string{"on", "off"} {
+		for state.Field != uisettings.FieldMouse {
+			m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
+		}
+		if got := row("mouse"); !strings.HasSuffix(got, " "+value) {
+			t.Errorf("mouse row = %q, want visible value %q", got, value)
+		}
+		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
+	}
+}
+
 func TestSettingsShowsVersion(t *testing.T) {
 	m := &Model{
 		layout:  layoutState{width: 120, height: 60},

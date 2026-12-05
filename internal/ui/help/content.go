@@ -81,8 +81,11 @@ type Content struct {
 // CardWidth keeps the map readable on a wide terminal while preserving the
 // established narrow-terminal policy.
 func CardWidth(terminalWidth int) int {
+	if terminalWidth < 28 {
+		return terminalWidth
+	}
 	width := helpCardMaxWidth
-	if terminalWidth >= 28 && width > terminalWidth-4 {
+	if width > terminalWidth-4 {
 		width = terminalWidth - 4
 	}
 	return width

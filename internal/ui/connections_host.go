@@ -98,12 +98,12 @@ func (r remoteRenameRoot) QueueRename(request uidialogs.RenameRequest) tea.Cmd {
 // field painter, the card width, and the store write and status line.
 type connectionsRoot struct{ *Model }
 
-func (r connectionsRoot) Look() uiconnections.DialogView {
+func (r connectionsRoot) Look(layout spawn.FormLayout) uiconnections.DialogView {
 	styles := r.spawnStyles()
 	return uiconnections.DialogView{
 		GlyphMode: r.prefs.glyphMode,
 		Field: func(label, value string, focused bool) string {
-			return spawn.FormField(styles, label, value, focused)
+			return layout.Field(styles, label, value, focused)
 		},
 		Input: uiframe.TextInputView,
 		Muted: uitheme.MutedStyle(),

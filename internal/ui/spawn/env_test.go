@@ -73,7 +73,7 @@ func TestFormEnvRowStepsAndRidesTheSpawn(t *testing.T) {
 	if !slices.Contains(d.Fields(h), FieldEnv) {
 		t.Fatal("the env row is missing with profiles defined")
 	}
-	body, _ := d.View(h, FormFacts{Width: 60, Group: "root", Styles: Styles{Input: func(in textinput.Model) string { return in.View() }}, Chrome: func([][2]string) int { return 6 }, Height: 40})
+	body, _ := d.View(h, FormFacts{Layout: 76, Group: "root", Styles: Styles{Input: func(in textinput.Model) string { return in.View() }}, Chrome: func([][2]string) int { return 6 }, Height: 40})
 	if plain := ansi.Strip(body); !strings.Contains(plain, "◂ work ▸  (group)") {
 		t.Fatalf("the env row does not show the group default:\n%s", plain)
 	}
