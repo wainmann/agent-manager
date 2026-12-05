@@ -8,9 +8,11 @@ invariants live in [AGENTS.md](../AGENTS.md).
 Under `internal/`:
 
 - `app`: assembles the local services and owns their lifetime.
+- `inputguard`: frames terminal input for Bubble Tea: complete messages, a trailing incomplete CSI or partial UTF-8; installed only for a Unix terminal.
 - `sessioncmd`: the session commands (spawn, archive, revive, messages, tasks). `Lifecycle` runs ordered effects.
 - `cli`, `mcpserver`: translate shell and MCP requests into `sessioncmd` commands.
 - `execution`: UI-free poller and runner: capture, delivery, mailbox, status, notifications.
+- `lifecyclehook`: loads `hooks.toml`, runs its commands after a stored lifecycle change, and carries an old `notify_command` into that file.
 - `ui`: the Bubble Tea program. One `Model` routes messages, runs effects, composes the frame.
 - `ui/help`, `ui/review`, `ui/focus`, `ui/rail`, `ui/settings`: feature packages with private models.
 - `ui/effects`: the effect contract (`Request`, `Runner[S]`, `Bind`, `Result`), the FIFO lanes and the quit drain's bookkeeping. It knows no request type and imports nothing from the module.
@@ -201,8 +203,11 @@ most five seconds (`effectStopWait`) for begun effects and reports the same way.
 
 **Automatic delivery is at most once.** The poller's inbox and pending-input
 delivery (`internal/execution/polldelivery.go`) claims a row with a
-compare-and-set before the paste and records it delivered or dropped after. A
-claim left behind by a manager that died between the two is retired, never
-typed again: a message once its claim is older than `inboxClaimGrace`, a
-pending input on the next poll. The schema is unchanged from `main`, so older
-and newer binaries can share a profile.
+compare-and-set before the paste and records it delivered, unsubmitted or
+dropped after. A paste last seen unsent in the composer is unsubmitted, is
+not pasted again, and holds the session's queue until that composer row
+changes. The hold is kept in memory and ends with the manager. A claim left behind by a manager that died between
+the two is retired, never typed again: a message once its claim is older than
+`inboxClaimGrace`, a pending input on the next poll. Older and newer binaries
+can share a profile: an unsubmitted message is dropped as well, which is how
+an older binary reads it.

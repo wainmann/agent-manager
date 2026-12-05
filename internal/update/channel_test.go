@@ -170,6 +170,9 @@ func TestUpgradedComparesTheInstalledBinary(t *testing.T) {
 	if _, upgraded, err := (Manager{}).Upgraded("/x", "0.48.0", ""); err != nil || upgraded {
 		t.Fatalf("same binary: %v, %v", upgraded, err)
 	}
+	if _, upgraded, err := (Manager{}).Upgraded("/x", "nightly-1234abcd", ""); err != nil || !upgraded {
+		t.Fatalf("return to stable: %v, %v", upgraded, err)
+	}
 }
 
 func TestUpgradedAsksMiseWhichBinaryItServes(t *testing.T) {

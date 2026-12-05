@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func releaseArchive(t *testing.T, binary []byte) []byte {
@@ -296,4 +297,84 @@ func TestApplyRejectsMissingProvenance(t *testing.T) {
 	if readErr != nil || string(untouched) != "old build" {
 		t.Fatalf("binary must stay untouched without provenance, got %q err %v", untouched, readErr)
 	}
+}
+
+var errHeld = errors.New("held by another process")
+
+func renameFailing(times int, failure error) func(from, to string) error {
+	return func(from, to string) error {
+		if times > 0 {
+			times--
+			return failure
+		}
+		return os.Rename(from, to)
+	}
+}
+
+func renameFixture(t *testing.T) (from, to string) {
+	t.Helper()
+	dir := t.TempDir()
+	from = filepath.Join(dir, "staged")
+	if err := os.WriteFile(from, []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return from, filepath.Join(dir, "target")
+}
+
+func TestRenameRetryingOutlastsATransientHold(t *testing.T) {
+	from, to := renameFixture(t)
+	var waited time.Duration
+	rename := renameRetrying(renameFailing(2, errHeld), func(delay time.Duration) { waited += delay }, isHeld)
+	if err := rename(from, to); err != nil {
+		t.Fatalf("rename after a short hold: %v", err)
+	}
+	if got, err := os.ReadFile(to); err != nil || string(got) != "new" {
+		t.Fatalf("target = %q, %v, want the renamed file", got, err)
+	}
+	if waited == 0 {
+		t.Fatal("a held file was renamed again without waiting")
+	}
+}
+
+func TestRenameRetryingGivesUpOnAPersistentHold(t *testing.T) {
+	from, to := renameFixture(t)
+	attempts := 0
+	rename := func(string, string) error {
+		attempts++
+		return errHeld
+	}
+	var waited time.Duration
+	err := renameRetrying(rename, func(delay time.Duration) { waited += delay }, isHeld)(from, to)
+	if !errors.Is(err, errHeld) {
+		t.Fatalf("err = %v, want the hold reported", err)
+	}
+	if attempts != renameAttempts {
+		t.Fatalf("attempts = %d, want %d", attempts, renameAttempts)
+	}
+	if waited >= time.Second {
+		t.Fatalf("waited %v before giving up, want under a second", waited)
+	}
+	if _, err := os.Stat(from); err != nil {
+		t.Fatalf("source should stay in place: %v", err)
+	}
+}
+
+func TestRenameRetryingReportsOtherErrorsAtOnce(t *testing.T) {
+	from, to := renameFixture(t)
+	denied := errors.New("access denied")
+	slept := false
+	err := renameRetrying(renameFailing(1, denied), func(time.Duration) { slept = true }, isHeld)(from, to)
+	if !errors.Is(err, denied) {
+		t.Fatalf("err = %v, want the first error", err)
+	}
+	if slept {
+		t.Fatal("an error that is not a hold was retried")
+	}
+	if _, err := os.Stat(to); !os.IsNotExist(err) {
+		t.Fatalf("target should not exist after the refused rename: %v", err)
+	}
+}
+
+func isHeld(err error) bool {
+	return errors.Is(err, errHeld)
 }

@@ -17,6 +17,7 @@ import (
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	uirailpersist "github.com/YoanWai/agent-manager/internal/ui/rail/persist"
+	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -50,6 +51,13 @@ func (m *Model) railSnapshot() uirail.Snapshot {
 		Groups:         append([]string(nil), m.workspace.groups...),
 		ArchivedGroups: make(map[string]bool, len(m.workspace.archivedGroups)),
 		Hosts:          m.ssh.RailHosts(),
+	}
+	for _, host := range snapshot.Hosts {
+		for i, session := range host.Sessions {
+			if action, busy := m.remoteLifecycleInFlight(host.Name, session.ID); busy {
+				host.Sessions[i].Pending = uilifecycle.PendingWord(action)
+			}
+		}
 	}
 	for path, archived := range m.workspace.archivedGroups {
 		snapshot.ArchivedGroups[path] = archived
@@ -85,6 +93,7 @@ func (m *Model) railSnapshot() uirail.Snapshot {
 			Elsewhere:      m.elsewhereNote(session) != "",
 			AfterTurn:      session.AfterTurn,
 			AfterTurnGlyph: m.afterTurnGlyph(session.AfterTurn),
+			Pending:        uilifecycle.PendingWord(m.ledger.lifecycle.Pending[session.ID]),
 		})
 	}
 	return snapshot
@@ -121,10 +130,12 @@ func (m *Model) selectedGroup() (string, bool) { return m.rail.SelectedGroup() }
 
 func (m *Model) focusSession(id string) bool { return m.rail.FocusSession(id) }
 
+// sessionByID runs several times a frame over every stored session, so it
+// reads each row in place and copies only the one it returns.
 func (m *Model) sessionByID(id string) (store.Session, bool) {
-	for _, session := range m.workspace.sessions {
-		if session.ID == id {
-			return session, true
+	for i := range m.workspace.sessions {
+		if m.workspace.sessions[i].ID == id {
+			return m.workspace.sessions[i], true
 		}
 	}
 	return store.Session{}, false
@@ -207,9 +218,19 @@ func (m *Model) prepareRailFrame(width, height int) {
 	}
 	rename := uirail.Rename{}
 	if s, ok := surfaceOf[*uidialogs.RenameSurface](m); ok {
-		rename.Target = uirail.Selection{Kind: uirail.SessionRow, SessionID: s.SessionID()}
-		if session, ok := m.sessionByID(s.SessionID()); ok {
-			rename.Target.Group = session.Group
+		switch {
+		case s.Group() != "":
+			rename.Target = uirail.Selection{Kind: uirail.GroupRow, Group: s.Group(), Host: s.Host()}
+		case s.Host() != "":
+			rename.Target = uirail.Selection{Kind: uirail.SessionRow, SessionID: s.SessionID(), Host: s.Host()}
+			if row, ok := m.ssh.Row(rename.Target); ok {
+				rename.Target.Group = row.Group
+			}
+		default:
+			rename.Target = uirail.Selection{Kind: uirail.SessionRow, SessionID: s.SessionID()}
+			if session, ok := m.sessionByID(s.SessionID()); ok {
+				rename.Target.Group = session.Group
+			}
 		}
 		fieldWidth := width - 4
 		for _, row := range m.rail.Rows() {
@@ -252,12 +273,13 @@ func (m *Model) railLines(width, height int) []contentLine {
 
 func (m *Model) railLegendContext() uirail.LegendContext {
 	return uirail.LegendContext{
-		GlyphMode:     m.prefs.glyphMode,
-		ListKeys:      m.services.listKeys,
-		EnterFocuses:  m.enterFocuses(),
-		MouseDisabled: m.prefs.mouseDisabled,
-		ArrowStep:     m.prefs.arrowStep,
-		FullLayout:    m.prefs.fullLayout,
+		GlyphMode:      m.prefs.glyphMode,
+		ListKeys:       m.services.listKeys,
+		EnterFocuses:   m.enterFocuses(),
+		MouseDisabled:  m.prefs.mouseDisabled,
+		ArrowStep:      m.prefs.arrowStep,
+		StepInAttaches: m.prefs.arrowAttach,
+		FullLayout:     m.prefs.fullLayout,
 	}
 }
 
@@ -295,8 +317,7 @@ func (m *Model) viewLegend() legendSection {
 }
 
 // legendReference is every footer the cursor or the messages alert can
-// bring, each row tier at its widest labels. Remote tiers go untitled, so a
-// host's name never decides the layout.
+// bring, each row tier at its widest labels.
 func (m *Model) legendReference() [][]legendSection {
 	ctx := m.railLegendContext()
 	session, group := ctx, ctx
@@ -312,14 +333,23 @@ func (m *Model) legendReference() [][]legendSection {
 		}
 	}
 	rows := []legendSection{legendOf(m.rail.RowLegendInView(session, false)), groupTier, legendOf(m.rail.RowLegendInView(session, true)), {}}
+	var widestHost string
+	hostWidth := 0
+	for _, conn := range m.ssh.List() {
+		if width := ansi.StringWidth(conn.Name); width > hostWidth {
+			widestHost, hostWidth = conn.Name, width
+		}
+	}
 	for _, row := range []uirail.RemoteRow{
 		{Kind: uirail.ConnectionRow},
-		{Kind: uirail.SessionRow, Dead: true},
-		{Kind: uirail.SessionRow, Terminal: true, Dead: true},
+		{Kind: uirail.SessionRow, Host: widestHost, Dead: true},
+		{Kind: uirail.SessionRow, Host: widestHost, Terminal: true, Dead: true},
 	} {
 		for _, archived := range []bool{false, true} {
 			remote := legendOf(m.rail.RemoteLegendInView(ctx, row, true, archived))
-			remote.Title = ""
+			if len(m.ssh.List()) == 0 {
+				remote.Title = ""
+			}
 			rows = append(rows, remote)
 		}
 	}

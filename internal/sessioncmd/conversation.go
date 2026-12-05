@@ -18,7 +18,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 )
 
-const trackConversationUsage = "usage: agent-manager track-conversation --tool <tool> (--id <id> | --key <json-field>)"
+const trackConversationUsage = "usage: agent-manager track-conversation --tool <tool> (--id <id> | --key <json-field> [--unless <json-field>] [--source <json-field>])"
 
 // A report can arrive before the row it names exists, since a spawn creates
 // the row once the pane is up. The wait stays short because the agent that
@@ -33,7 +33,9 @@ const (
 // with the id given directly or as a field of the hook's JSON input. The
 // agent its launch started moves the session onto the conversation. Any
 // other process the session's settings started, Claude Code's daemon after
-// /background, /fork or the agent view, only makes it the session's own.
+// /background, /fork or the agent view, only makes it the session's own,
+// unless the report is a /clear, which only someone viewing that
+// conversation in the pane runs.
 // Outside a managed session and in a pane an earlier manager launched
 // without a launch stamp, it does nothing.
 func TrackConversation(configDir string, args []string, stdin io.Reader) error {
@@ -42,8 +44,10 @@ func TrackConversation(configDir string, args []string, stdin io.Reader) error {
 	tool := set.String("tool", "", "the tool the reporting agent runs")
 	id := set.String("id", "", "the conversation id")
 	key := set.String("key", "", "the field of the JSON input that holds the conversation id")
+	unless := set.String("unless", "", "a field of the JSON input that marks a report from a subagent, which is not the conversation the pane shows")
+	source := set.String("source", "", "a field of the JSON input that says how the conversation started, where clear moves the session even from outside its pane")
 	spawned := set.Bool("spawned", false, "the CLI may run its agent below the process its launch started, in its process group")
-	if err := set.Parse(args); err != nil || set.NArg() > 0 || *tool == "" || (*id == "") == (*key == "") {
+	if err := set.Parse(args); err != nil || set.NArg() > 0 || *tool == "" || (*id == "") == (*key == "") || (*unless != "" && *key == "") || (*source != "" && *key == "") {
 		return errors.New(trackConversationUsage)
 	}
 	var input []byte
@@ -53,6 +57,15 @@ func TrackConversation(configDir string, args []string, stdin io.Reader) error {
 		var err error
 		if input, err = io.ReadAll(stdin); err != nil {
 			return err
+		}
+		if *unless != "" {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(input, &fields); err != nil {
+				return fmt.Errorf("hook input: %w", err)
+			}
+			if _, fromSubagent := fields[*unless]; fromSubagent {
+				return nil
+			}
 		}
 	}
 	row, launchEnv := os.Getenv(hooks.EnvSessionID), os.Getenv(hooks.EnvLaunch)
@@ -82,7 +95,13 @@ func TrackConversation(configDir string, args []string, stdin io.Reader) error {
 	}
 	defer st.Close()
 	if !launched {
-		return st.OwnConversation(row, *tool, reported)
+		if err := st.OwnConversation(row, *tool, reported); err != nil {
+			return err
+		}
+		cleared, err := reportsAClear(input, *source)
+		if err != nil || !cleared {
+			return err
+		}
 	}
 	return reportConversation(st, row, *tool, reported, launch, reportWait)
 }
@@ -97,6 +116,14 @@ func reportedByLaunchedAgent(reporter int, spawned bool) (bool, error) {
 		return false, nil
 	}
 	return conversation.FromAgent(launched, reporter, spawned)
+}
+
+func reportsAClear(input []byte, source string) (bool, error) {
+	if source == "" {
+		return false, nil
+	}
+	started, err := jsonStringField(input, source)
+	return started == "clear", err
 }
 
 func jsonStringField(input []byte, key string) (string, error) {

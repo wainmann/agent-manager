@@ -53,6 +53,9 @@ func (m *Model) routeFocusMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	case focusruntime.FrameMsg:
 		return routed(m, m.focus.pane.ApplyFrame(uifocus.FrameMessage(msg), focusFrameHost{m}))
 
+	case focusruntime.ClipboardMsg:
+		return routed(m, m.passFocusedClipboard(msg))
+
 	case uifocus.ExtendedKeyMsg:
 		if model, cmd, ok := m.routeExtendedOnTheList(msg); ok {
 			return routed(model, cmd)
@@ -150,33 +153,9 @@ func (m *Model) caretAtInputStart(sessID, tool string) bool {
 		SessionID: sessID,
 		Preview:   m.workspace.preview,
 		CaughtUp:  m.focus.runtime.CaughtUp(m.focus.pane.Pane().Writes),
-		Rules:     focusPromptRules{engine: m.services.engine, tool: tool},
+		Rules:     status.PromptRules{Engine: m.services.engine, Tool: tool},
 	})
 }
-
-// focusPromptRules binds the status engine's prompt rules to one tool.
-type focusPromptRules struct {
-	engine *status.Engine
-	tool   string
-}
-
-func (r focusPromptRules) InputPrefix(row string) (string, bool) {
-	return r.engine.InputPrefix(r.tool, row)
-}
-
-func (r focusPromptRules) TextBeforeCaret(row string, caretX int) bool {
-	return status.HasTextBeforeCaret(r.engine, r.tool, row, caretX)
-}
-
-func (r focusPromptRules) ComposerIsEmpty(row string) bool {
-	return r.engine.ComposerIsEmpty(r.tool, row)
-}
-
-func (r focusPromptRules) MatchesActivityCutoff(row string) bool {
-	return r.engine.MatchesActivityCutoff(r.tool, row)
-}
-
-func (r focusPromptRules) ParksItsCaret() bool { return r.engine.ParksItsCaret(r.tool) }
 
 // leaveFocus returns to the list. Mouse reporting stays on: handing it back to
 // the terminal here would let a wheel notch scroll the manager out of view, so
@@ -331,6 +310,19 @@ func (m *Model) focusRegionRequestCmd(request uifocus.RegionRequest) tea.Cmd {
 	}
 }
 
+func (m *Model) passFocusedClipboard(msg focusruntime.ClipboardMsg) tea.Cmd {
+	sess, ok := m.selected()
+	if !m.focused() || !ok || sess.ID != msg.SessionID {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := clipboard.WriteTerminal(msg.Text); err != nil {
+			return errMsg{err}
+		}
+		return nil
+	}
+}
+
 func copyTextCmd(text string, done func(chars int) tea.Msg) tea.Cmd {
 	return func() tea.Msg {
 		if err := clipboard.WriteText(text); err != nil {
@@ -450,6 +442,9 @@ func newFocusWatch(driver *tmux.Driver, send func(tea.Msg)) *focuswatch.Watcher 
 	return focusruntime.NewWatcher(driver, focusruntime.Sink{
 		Frame: func(frame focuswatch.Frame) { send(focusruntime.FrameMessage(frame)) },
 		Lost:  func(err error) { send(errMsg{err}) },
+		Clipboard: func(sessionID, text string) {
+			send(focusruntime.ClipboardMsg{SessionID: sessionID, Text: text})
+		},
 	})
 }
 
@@ -457,7 +452,7 @@ func newFocusWatch(driver *tmux.Driver, send func(tea.Msg)) *focuswatch.Watcher 
 // captured pane owns the whole terminal body and the list waits behind it.
 func (m *Model) viewFullFocusFrame() string {
 	footer := m.footer()
-	bodyHeight := m.listBodyHeight()
+	bodyHeight := m.listBodyHeightForFooter(footer.Text)
 	// This frame paints no rail, so a click lands on no row: the list frame's
 	// hits would otherwise select a row nobody pointed at.
 	m.layout.displayedRail = uirail.Frame{}

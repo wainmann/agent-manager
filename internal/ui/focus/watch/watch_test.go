@@ -1,11 +1,13 @@
 package watch
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -741,5 +743,278 @@ func TestFocusWatchCountsWritesToThePolledPane(t *testing.T) {
 	watch.mu.Unlock()
 	if !watch.CaughtUp(landed) {
 		t.Fatal("a frame taken once the write landed was not caught up")
+	}
+}
+
+func TestFocusWatchPassesTheWatchedSessionsClipboard(t *testing.T) {
+	skipControlMode(t)
+	driver := requireDriver(t)
+	if out, err := tmuxCmd("set-option", "-g", "set-clipboard", "on").CombinedOutput(); err != nil {
+		t.Fatalf("set-clipboard on: %v: %s", err, out)
+	}
+	t.Cleanup(func() { tmuxCmd("set-option", "-gu", "set-clipboard").Run() })
+	copies := make(chan clipboardMsg, 8)
+	watch := newTestWatcher(driver, func(msg any) {
+		if copied, ok := msg.(clipboardMsg); ok {
+			copies <- copied
+		}
+	})
+	t.Cleanup(watch.Close)
+
+	stamp := strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	focused, background := "clipfocus"+stamp, "clipbg"+stamp
+	for _, id := range []string{focused, background} {
+		if err := driver.Create(id, os.TempDir(), "", nil, 80, 24); err != nil {
+			t.Fatalf("Create %s: %v", id, err)
+		}
+		t.Cleanup(func() { driver.Kill(id) })
+	}
+	watch.SetFocus(focused)
+	deadline := time.Now().Add(5 * time.Second)
+	for !watch.Serving(focused) {
+		if time.Now().After(deadline) {
+			t.Fatal("control client never served the session")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	copyText := func(id, text string) {
+		t.Helper()
+		if err := driver.SendText(id, `printf '\033]52;c;%s\a' "$(printf `+text+` | base64)"`); err != nil {
+			t.Fatalf("SendText: %v", err)
+		}
+	}
+
+	copyText(background, "background")
+	select {
+	case got := <-copies:
+		t.Fatalf("passed on %+v from a session out of focus", got)
+	case <-time.After(time.Second):
+	}
+	copyText(focused, "hello")
+	select {
+	case got := <-copies:
+		if got != (clipboardMsg{focused, "hello"}) {
+			t.Fatalf("clipboard = %+v, want the focused session's hello", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the focused session's copy was not passed on")
+	}
+
+	if out, err := tmuxCmd("split-window", "-d", "-t", tmux.PaneTarget(focused), "/bin/sh").CombinedOutput(); err != nil {
+		t.Fatalf("split-window: %v: %s", err, out)
+	}
+	splitTarget := strings.TrimSuffix(tmux.PaneTarget(focused), ".0") + ".1"
+	if out, err := tmuxCmd("send-keys", "-t", splitTarget, `printf '\033]52;c;c3BsaXQ=\a'`, "Enter").CombinedOutput(); err != nil {
+		t.Fatalf("split copy: %v: %s", err, out)
+	}
+	select {
+	case got := <-copies:
+		t.Fatalf("passed on %+v from another pane", got)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	for _, setting := range []string{"external", "off"} {
+		if out, err := tmuxCmd("set-option", "-g", "set-clipboard", setting).CombinedOutput(); err != nil {
+			t.Fatalf("set-clipboard %s: %v: %s", setting, err, out)
+		}
+		copyText(focused, "ignored")
+		select {
+		case got := <-copies:
+			t.Fatalf("passed on %+v under set-clipboard %s", got, setting)
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	if out, err := tmuxCmd("set-option", "-g", "set-clipboard", "on").CombinedOutput(); err != nil {
+		t.Fatalf("set-clipboard on: %v: %s", err, out)
+	}
+	watch.SetFocus(background)
+	deadline = time.Now().Add(5 * time.Second)
+	for !watch.Serving(background) {
+		if time.Now().After(deadline) {
+			t.Fatal("control client never served the new session")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	copyText(focused, "oldfocus")
+	copyText(background, "newfocus")
+	select {
+	case got := <-copies:
+		if got != (clipboardMsg{background, "newfocus"}) {
+			t.Fatalf("clipboard after switching focus = %+v", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the new focused session's copy was not passed on")
+	}
+}
+
+// Where the server keeps what it prints to a control client, a forked client
+// reads the pane instead. Whichever reads, the frame has to be the same
+// bytes: colors, wide cells, blank rows and the rows of history above them.
+func TestFocusWatchFramesAgreeWhicheverClientReads(t *testing.T) {
+	skipControlMode(t)
+	testenv.SkipPOSIXShell(t)
+	driver := requireDriver(t)
+	id := "rd" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	if err := driver.Create(id, os.TempDir(), "", nil, 80, 24); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { driver.Kill(id) })
+	if err := driver.SendText(id, `clear; i=0; while [ $i -lt 40 ]; do printf '\033[31mrow %d\033[0m 界 \033[1;44m bold on blue \033[0m\n' $i; i=$((i+1)); done; printf '\n\nreaders-agree\n\n'; exec sleep 600`); err != nil {
+		t.Fatalf("SendText: %v", err)
+	}
+
+	read := func(keeps bool) (frame, history string, asked int) {
+		t.Helper()
+		msgs := make(chan any, 256)
+		watch := newTestWatcher(driver, func(msg any) {
+			select {
+			case msgs <- msg:
+			default:
+			}
+		})
+		var questions atomic.Int32
+		watch.keepsPrints = func(context.Context, *tmux.Control) bool {
+			questions.Add(1)
+			return keeps
+		}
+		defer watch.Close()
+		watch.SetFocus(id)
+		deadline := time.After(10 * time.Second)
+		for {
+			select {
+			case msg := <-msgs:
+				if lost, ok := msg.(lostMsg); ok {
+					t.Fatalf("keeps=%t: watcher lost its client: %v", keeps, lost.err)
+				}
+				got, ok := msg.(Frame)
+				if !ok || !strings.Contains(got.Preview, "\nreaders-agree\n") {
+					continue
+				}
+				rows, ok := watch.History(id, 30)
+				if !ok {
+					t.Fatalf("keeps=%t: no history", keeps)
+				}
+				return got.Preview, rows, int(questions.Load())
+			case <-deadline:
+				t.Fatalf("keeps=%t: the pane's last row never arrived in a frame", keeps)
+			}
+		}
+	}
+	overControl, historyOverControl, _ := read(false)
+	forked, historyForked, asked := read(true)
+	if forked != overControl {
+		t.Fatalf("frames differ:\n forked %q\ncontrol %q", forked, overControl)
+	}
+	if historyForked != historyOverControl {
+		t.Fatalf("history differs:\n forked %q\ncontrol %q", historyForked, historyOverControl)
+	}
+	if !strings.Contains(forked, "\x1b[31mrow 39") || !strings.Contains(forked, "界") || !strings.HasSuffix(forked, "\n") {
+		t.Fatalf("frame = %q, want the colored rows, the wide cell and the closing line break", forked)
+	}
+	if !strings.Contains(historyForked, "row 10") {
+		t.Fatalf("history = %q, want rows above the screen", historyForked)
+	}
+	if asked == 0 {
+		t.Fatal("the watcher never asked which client should read")
+	}
+}
+
+// heardLines collects what a control client is sent, written by the process
+// copying its stdout while the test reads.
+type heardLines struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (h *heardLines) Write(data []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.text.Write(data)
+}
+
+func (h *heardLines) String() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.text.String()
+}
+
+// Reading a pane must not make tmux tell other control clients anything:
+// tmux before 3.7 crashes when a control client is told something while it
+// attaches (tmux/tmux#4980), and a watched pane is read many times a second.
+// A capture into a paste buffer would do exactly that on every frame.
+func TestFocusWatchReadsWithoutNotifyingOtherControlClients(t *testing.T) {
+	skipControlMode(t)
+	testenv.SkipPOSIXShell(t)
+	driver := requireDriver(t)
+	// %client-detached arrived in tmux 3.2.
+	requireTmuxAtLeast(t, 3, 2)
+	id := "qt" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	if err := driver.Create(id, os.TempDir(), "", nil, 80, 24); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { driver.Kill(id) })
+
+	session, _, _ := strings.Cut(tmux.PaneTarget(id), ":")
+	observer := tmuxCmd("-C", "attach-session", "-t", session)
+	stdin, err := observer.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	heard := &heardLines{}
+	observer.Stdout = heard
+	if err := observer.Start(); err != nil {
+		t.Fatalf("observer: %v", err)
+	}
+	t.Cleanup(func() {
+		stdin.Close()
+		observer.Wait()
+	})
+	waitHeard := func(what string, times int) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for strings.Count(heard.String(), what) < times {
+			if time.Now().After(deadline) {
+				t.Fatalf("the observing client never heard %q; it heard %q", what, heard.String())
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitHeard("%session-changed", 1)
+	detached := strings.Count(heard.String(), "%client-detached")
+
+	for _, keeps := range []bool{false, true} {
+		frames := make(chan struct{}, 256)
+		watch := newTestWatcher(driver, func(msg any) {
+			if _, ok := msg.(Frame); ok {
+				select {
+				case frames <- struct{}{}:
+				default:
+				}
+			}
+		})
+		watch.keepsPrints = func(context.Context, *tmux.Control) bool { return keeps }
+		watch.SetFocus(id)
+		for frame := 0; frame < 4; frame++ {
+			// Typed, not pasted: a paste goes through a buffer of its own.
+			typed := tmuxCmd("send-keys", "-t", tmux.PaneTarget(id), fmt.Sprintf("echo read-%t-%d", keeps, frame), "Enter")
+			if out, err := typed.CombinedOutput(); err != nil {
+				t.Fatalf("send-keys: %v: %s", err, out)
+			}
+			select {
+			case <-frames:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("keeps=%t: no frame after the pane changed", keeps)
+			}
+		}
+		if _, ok := watch.History(id, 20); !ok {
+			t.Fatalf("keeps=%t: no history", keeps)
+		}
+		watch.Close()
+	}
+	// Each watcher's own client leaving is news to the observer; by then it
+	// has heard everything the reads before it caused.
+	waitHeard("%client-detached", detached+2)
+	if text := heard.String(); strings.Contains(text, "%paste-buffer") {
+		t.Fatalf("reading the pane changed a paste buffer, which every control client is told about:\n%s", text)
 	}
 }

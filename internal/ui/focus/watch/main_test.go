@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +72,23 @@ func requireDriver(t *testing.T) *tmux.Driver {
 	return driver
 }
 
+func requireTmuxAtLeast(t *testing.T, major, minor int) {
+	t.Helper()
+	out, err := tmuxCmd("-V").Output()
+	if err != nil {
+		t.Fatalf("tmux -V: %v", err)
+	}
+	match := regexp.MustCompile(`(\d+)\.(\d+)`).FindStringSubmatch(string(out))
+	if match == nil {
+		t.Fatalf("tmux -V = %q, want a version", strings.TrimSpace(string(out)))
+	}
+	gotMajor, _ := strconv.Atoi(match[1])
+	gotMinor, _ := strconv.Atoi(match[2])
+	if gotMajor < major || (gotMajor == major && gotMinor < minor) {
+		t.Skipf("%s is below tmux %d.%d", strings.TrimSpace(string(out)), major, minor)
+	}
+}
+
 // skipControlMode skips a test that needs the watcher's control client up:
 // on Windows OpenControl refuses by design and previews poll instead.
 func skipControlMode(t *testing.T) {
@@ -81,11 +101,17 @@ func skipControlMode(t *testing.T) {
 // lostMsg is a lost client as newTestWatcher delivers it.
 type lostMsg struct{ err error }
 
+// clipboardMsg is a clipboard write as newTestWatcher delivers it.
+type clipboardMsg struct{ sessionID, text string }
+
 // newTestWatcher delivers frames and lost clients through one send, the way
 // the root UI receives them as messages.
 func newTestWatcher(driver *tmux.Driver, send func(any)) *Watcher {
 	return New(driver, 300*time.Millisecond, Sink{
 		Frame: func(frame Frame) { send(frame) },
 		Lost:  func(err error) { send(lostMsg{err}) },
+		Clipboard: func(sessionID, text string) {
+			send(clipboardMsg{sessionID, text})
+		},
 	})
 }

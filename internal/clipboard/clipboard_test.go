@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -830,9 +831,8 @@ func TestWriteTextOSC52SizeBoundary(t *testing.T) {
 	}
 }
 
-// A stale SSH DISPLAY selects xclip, which then dies with "Can't open
-// display"; the copy must still land through OSC 52.
-func TestWriteTextNativeFailureFallsBackToOSC52(t *testing.T) {
+// A stale SSH DISPLAY can select xclip even though it can't open the display.
+func TestWriteTextTriesOSC52AfterNativeFailure(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	defer restore()()
 	headlessLinux()
@@ -844,7 +844,7 @@ func TestWriteTextNativeFailureFallsBackToOSC52(t *testing.T) {
 	}
 	binDir := t.TempDir()
 	fake := filepath.Join(binDir, "xclip")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho 'Error: Can't open display' >&2\nexit 1\n"), 0o755); err != nil {
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir)
@@ -854,17 +854,35 @@ func TestWriteTextNativeFailureFallsBackToOSC52(t *testing.T) {
 		}
 		return "", errors.New("not found")
 	}
-	var emitted string
-	emitSeq = func(seq string) error {
-		emitted = seq
-		return nil
-	}
-	if err := WriteText("hello"); err != nil {
-		t.Fatal(err)
-	}
-	want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("hello")) + "\x07"
-	if emitted != want {
-		t.Fatalf("emitted = %q, want %q", emitted, want)
+	for _, tc := range []struct {
+		name        string
+		terminalErr error
+	}{
+		{name: "terminal accepts the copy"},
+		{name: "both paths fail", terminalErr: errors.New("terminal unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var emitted string
+			emitSeq = func(seq string) error {
+				emitted = seq
+				return tc.terminalErr
+			}
+			err := WriteText("hello")
+			if tc.terminalErr == nil {
+				if err != nil {
+					t.Fatalf("terminal accepted the copy: %v", err)
+				}
+			} else {
+				var nativeErr *exec.ExitError
+				if !errors.As(err, &nativeErr) || nativeErr.ExitCode() != 1 || !strings.Contains(err.Error(), "xclip") {
+					t.Fatalf("both copy paths failed: got %v, want the xclip failure", err)
+				}
+			}
+			want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("hello")) + "\x07"
+			if emitted != want {
+				t.Fatalf("emitted = %q, want %q", emitted, want)
+			}
+		})
 	}
 }
 
@@ -913,5 +931,51 @@ func TestCopyCommandOverSSH(t *testing.T) {
 				t.Fatalf("copyCommand() = %q %v, want %q %v", name, ok, c.wantName, c.wantOK)
 			}
 		})
+	}
+}
+
+func TestLinkPasteSurvivesTheOriginalName(t *testing.T) {
+	original := filepath.Join(t.TempDir(), "paste-1.png")
+	if err := os.WriteFile(original, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := LinkPaste(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linked == original || filepath.Ext(linked) != ".png" {
+		t.Fatalf("linked name = %q", linked)
+	}
+	if err := os.Remove(original); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(linked); err != nil || string(data) != "png" {
+		t.Fatalf("linked image = %q, %v", data, err)
+	}
+	again, err := LinkPaste(linked)
+	if err != nil || !strings.HasPrefix(filepath.Base(again), fmt.Sprintf("paste-k%d-", os.Getpid())) || strings.Contains(filepath.Base(again), "paste-1") {
+		t.Fatalf("relinked name %q built on %q, err %v", again, linked, err)
+	}
+	if _, err := LinkPaste(original); err == nil {
+		t.Fatal("linking a missing image succeeded")
+	}
+}
+
+func TestLinkPasteStepsPastATakenName(t *testing.T) {
+	dir := t.TempDir()
+	original := filepath.Join(dir, "paste-1.png")
+	if err := os.WriteFile(original, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	taken := filepath.Join(dir, fmt.Sprintf("paste-k%d-%d.png", os.Getpid(), linkCount.Load()+1))
+	if err := os.WriteFile(taken, []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := LinkPaste(original)
+	if err != nil || linked == taken {
+		t.Fatalf("LinkPaste = %q, %v; the taken name was %q", linked, err, taken)
+	}
+	if data, _ := os.ReadFile(taken); string(data) != "other" {
+		t.Fatalf("the taken name was overwritten: %q", data)
 	}
 }
