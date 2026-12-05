@@ -21,10 +21,11 @@ func HasTextBeforeCaret(engine *Engine, tool, row string, caretX int) bool {
 // is a draft unless it is the hint a tool draws into an empty composer:
 // wording input_placeholder matches, or text in a faint, italic or
 // bright-black pen, which no tool draws typed text in. A pane that shows
-// no composer at or above the caret holds none. A caret below the
-// captured rows, which a pane and a caret read in two calls allow, sits on
-// rows the capture left blank. styled is the pane as captured, escapes
-// included.
+// no composer marker row at or above the caret holds no draft, even when
+// the tool draws typed text there without its marker, so a message goes
+// in. A caret below the captured rows, which a pane and a caret read in
+// two calls allow, sits on rows the capture left blank. styled is the pane
+// as captured, escapes included.
 func ComposerHoldsDraft(engine *Engine, tool, styled string, caretY int) bool {
 	tr, ok := engine.tools[tool]
 	if !ok {
@@ -133,7 +134,7 @@ func (p *composerPane) mutedBetween(y, start, end int) bool {
 	for x := start; x < end; x++ {
 		cell := p.pens.Cell(x, y)
 		// A wide rune's second cell carries no rune of its own.
-		if cell == nil || cell.Rune == 0 || unicode.IsSpace(cell.Rune) || cell.Style.Attrs&cellbuf.ReverseAttr != 0 {
+		if cell.Rune == 0 || unicode.IsSpace(cell.Rune) || cell.Style.Attrs&cellbuf.ReverseAttr != 0 {
 			continue
 		}
 		if cell.Style.Attrs&(cellbuf.FaintAttr|cellbuf.ItalicAttr) == 0 && cell.Style.Fg != ansi.BrightBlack && cell.Style.Fg != ansi.IndexedColor(8) {

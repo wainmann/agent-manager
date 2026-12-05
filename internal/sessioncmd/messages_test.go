@@ -307,11 +307,22 @@ func TestASenderSeesAMessageHeldBehindTextInThePrompt(t *testing.T) {
 		t.Fatalf("Paste: %v", err)
 	}
 	waitForSessionOutput(t, h.sessions, h.caller.ID, worker.ID, "fix the login bug")
+	// A recipient mid-turn is not held: that clears itself.
+	if err := h.store.UpdateStatus(worker.ID, status.Working); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
+	state, err := h.sessions.MessageStatus(h.caller.ID, sent.MessageID)
+	if err != nil {
+		t.Fatalf("MessageStatus: %v", err)
+	}
+	if state.State != "queued" {
+		t.Fatalf("a message to a session mid-turn reads as %+v", state)
+	}
 	if err := h.store.UpdateStatus(worker.ID, status.Idle); err != nil {
 		t.Fatalf("UpdateStatus: %v", err)
 	}
 
-	state, err := h.sessions.MessageStatus(h.caller.ID, sent.MessageID)
+	state, err = h.sessions.MessageStatus(h.caller.ID, sent.MessageID)
 	if err != nil {
 		t.Fatalf("MessageStatus: %v", err)
 	}
