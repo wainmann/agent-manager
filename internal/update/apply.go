@@ -55,8 +55,9 @@ func homebrewManaged(source, execPath string) bool {
 }
 
 // Apply downloads the release named by tag, verifies the archive for this
-// OS and architecture against the release's checksums.txt, and replaces
-// the binary at execPath through swapBinary.
+// OS and architecture against the release's checksums.txt and its build
+// provenance attestation, and replaces the binary at execPath through
+// swapBinary.
 func Apply(ctx context.Context, tag, execPath string) error {
 	if homebrewManaged(buildSource, execPath) {
 		return homebrewAdvice(execPath)
@@ -80,6 +81,9 @@ func Apply(ctx context.Context, tag, execPath string) error {
 	defer os.Remove(archive)
 
 	if err := verifyChecksum(archive, wantSum); err != nil {
+		return err
+	}
+	if err := checkProvenance(ctx, tag, asset, wantSum); err != nil {
 		return err
 	}
 
@@ -239,4 +243,26 @@ func writeStaged(staged string, body io.Reader) error {
 		return err
 	}
 	return out.Close()
+}
+
+const (
+	renameAttempts   = 5
+	renameFirstDelay = 50 * time.Millisecond
+)
+
+// renameRetrying wraps rename so an error transient accepts is tried again
+// with a doubling delay, up to renameAttempts in all, and the last error is
+// returned once they run out.
+func renameRetrying(rename func(from, to string) error, sleep func(time.Duration), transient func(error) bool) func(from, to string) error {
+	return func(from, to string) error {
+		delay := renameFirstDelay
+		for attempt := 1; ; attempt++ {
+			err := rename(from, to)
+			if err == nil || attempt == renameAttempts || !transient(err) {
+				return err
+			}
+			sleep(delay)
+			delay *= 2
+		}
+	}
 }

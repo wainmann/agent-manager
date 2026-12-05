@@ -20,10 +20,12 @@ import (
 	"github.com/YoanWai/agent-manager/internal/cli"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/hooks"
+	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/mcpserver"
 	"github.com/YoanWai/agent-manager/internal/notify"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/systheme"
+	"github.com/YoanWai/agent-manager/internal/termseq"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/YoanWai/agent-manager/internal/ui"
 	"github.com/YoanWai/agent-manager/internal/update"
@@ -139,7 +141,7 @@ func printHelp(w io.Writer, configDir string) error {
 func subcommands() map[string]func(args []string) error {
 	table := map[string]func(args []string) error{
 		"mcp": withConfigDir(func(args []string, caller func() string, configDir string) error {
-			return withBackend(configDir, func(backend *sessioncmd.Backend) error {
+			return withBackend(configDir, "mcp", func(backend *sessioncmd.Backend) error {
 				return mcpserver.RunWithBackend(configDir, caller(), version, backend)
 			})
 		}),
@@ -156,10 +158,18 @@ func subcommands() map[string]func(args []string) error {
 		"follow-telemetry": withConfigDir(func(args []string, _ func() string, configDir string) error {
 			return sessioncmd.FollowTelemetry(configDir, args)
 		}),
+		// An attached ← runs this on every press and reads its exit status.
+		sessioncmd.PromptHeadCommand: withConfigDir(func(args []string, _ func() string, configDir string) error {
+			driver, err := tmux.New()
+			if err != nil {
+				return err
+			}
+			return app.PromptHead(configDir, driver, args)
+		}),
 	}
 	for name := range cli.Commands(version, ui.SettingSpecs) {
 		table[name] = withConfigDir(func(args []string, caller func() string, configDir string) error {
-			return withBackend(configDir, func(backend *sessioncmd.Backend) error {
+			return withBackend(configDir, name, func(backend *sessioncmd.Backend) error {
 				return cli.CommandsWithBackend(version, ui.SettingSpecs, backend)[name](args, caller, configDir)
 			})
 		})
@@ -195,6 +205,7 @@ func runServe(out, errs io.Writer, args []string, dir string, start app.Starter)
 		}
 		return json.NewEncoder(out).Encode(started)
 	}
+	termseq.Out = errs
 	release, acquired, err := app.LockServe(dir)
 	if err != nil {
 		return err
@@ -208,7 +219,7 @@ func runServe(out, errs io.Writer, args []string, dir string, start app.Starter)
 	if err != nil {
 		return err
 	}
-	local, err := app.OpenLocal(dir, driver)
+	local, err := app.OpenLocal(dir, version, driver)
 	if err != nil {
 		return err
 	}
@@ -218,8 +229,19 @@ func runServe(out, errs io.Writer, args []string, dir string, start app.Starter)
 	return local.Close()
 }
 
-func withBackend(configDir string, command func(*sessioncmd.Backend) error) (err error) {
+func withBackend(configDir, commandName string, command func(*sessioncmd.Backend) error) (err error) {
 	backend := sessioncmd.OpenBackend(configDir)
+	backend.SetVersion(version)
+	// A command's stdout is its answer, read as JSON over SSH and as the MCP
+	// stream, so the first-run hook banner's terminal fallback uses stderr.
+	termseq.Out = os.Stderr
+	backend.SetShow(notify.ShowCommand)
+	switch commandName {
+	case "spawn":
+		backend.SetDrain(lifecyclehook.DrainCreate)
+	case "mcp":
+		backend.SetDrain(lifecyclehook.DrainQuit)
+	}
 	defer func() { err = errors.Join(err, backend.Close()) }()
 	return command(backend)
 }
@@ -244,7 +266,8 @@ func withConfigDir(command cli.Command) func([]string) error {
 //
 // A process no managed pane started speaks for the session that owns its
 // conversation: a conversation the manager launched keeps its session once
-// /background or /fork moves it to the daemon. One nobody launched, such
+// /background or /fork moves it to the daemon. The ancestry stops at the
+// daemon, which sits below the pane of the session that started it. One nobody launched, such
 // as a claude started by hand in a session's shell, has no owner, and the
 // process is no session's caller, whatever its environment says.
 //
@@ -316,13 +339,14 @@ func sessionFromAncestry() (id string, seen bool) {
 
 // programFilter resets the pointer while the screen that showed the hand is
 // still up, since kitty keeps one per screen and an interrupt skips Update,
-// and reads the modified keys Bubble Tea leaves undecoded.
+// and reads the modified keys and scheme reports Bubble Tea leaves
+// undecoded.
 func programFilter(_ tea.Model, msg tea.Msg) tea.Msg {
 	switch msg.(type) {
 	case tea.QuitMsg, tea.InterruptMsg:
 		ui.ResetPointer()
 	}
-	return ui.ReadExtendedKey(msg)
+	return ui.ReadColorScheme(ui.ReadExtendedKey(msg))
 }
 
 func run() (resultErr error) {
@@ -334,7 +358,7 @@ func run() (resultErr error) {
 	if err != nil {
 		return err
 	}
-	local, err := app.OpenLocal(dir, driver)
+	local, err := app.OpenLocal(dir, version, driver)
 	if err != nil {
 		return err
 	}
@@ -347,7 +371,7 @@ func run() (resultErr error) {
 	rt := local.Runtime
 	model, err := ui.NewWithServices(ui.Dependencies{
 		Config: rt.Config, Store: rt.Store, TMux: rt.Driver, Engine: local.Engine, Hooks: rt.Hooks,
-		Git: rt.Git, Lifecycle: local.Lifecycle, Execution: local.Execution, ProfileDir: dir,
+		Git: rt.Git, Lifecycle: local.Lifecycle, Execution: local.Execution, Events: rt.Events, ProfileDir: dir,
 	}, version)
 	if err != nil {
 		return err
@@ -363,15 +387,18 @@ func run() (resultErr error) {
 		tea.WithMouseCellMotion(),
 		tea.WithOutput(model.CursorOutput(os.Stdout)),
 		tea.WithFilter(programFilter),
+		inputOption(),
 	)
 	if err := ui.DisableAlternateScroll(); err != nil {
 		return err
 	}
 	ui.SetHostPalette(systheme.QueryPalette())
+	if err := ui.EnableColorSchemeReports(); err != nil {
+		return err
+	}
 	// The terminal's own text and background colors follow the theme while
 	// the manager runs, so window padding outside the cell grid matches the
-	// frame — through tmux's passthrough envelope when a multiplexer is
-	// hosting us.
+	// frame. Under a hosting tmux they stay the session's own.
 	ui.EnableTerminalPassthrough()
 	ui.SyncTerminalColors()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -384,6 +411,7 @@ func run() (resultErr error) {
 			if len(model.AbandonedEffects()) > 0 {
 				// Abandoned workers keep their resources until the process exits.
 				closeLocal = false
+				local.StopHooks()
 				return
 			}
 			<-done
@@ -394,6 +422,7 @@ func run() (resultErr error) {
 	catalog.StopAll()
 	ui.ResetTerminalColors()
 	ui.ResetPointer()
+	runErr = errors.Join(runErr, ui.DisableColorSchemeReports())
 	stopRuntime()
 	if abandoned := model.AbandonedEffects(); len(abandoned) > 0 && runErr == nil {
 		runErr = fmt.Errorf("quit before these finished, so check their result: %s", strings.Join(abandoned, "; "))

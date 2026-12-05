@@ -16,6 +16,11 @@ type renderer struct {
 	palette  palette
 	previous Frame
 	frame    Frame
+	// listed is each host's listed sessions, read once a frame: every group
+	// row counts its subtree out of them, and the listing walks every
+	// stored session. It is never read again, so a renderer is good for the
+	// one frame Render builds it for.
+	listed map[string][]Session
 }
 
 func (m Model) Render(ctx RenderContext, previous Frame) Frame {
@@ -90,7 +95,7 @@ func (r *renderer) railLines() []Line {
 func (r renderer) searchFieldLine() string {
 	indent := strings.Repeat(" ", railInset)
 	glyph := r.palette.key.Render(r.glyphs().SearchGlyph + " ")
-	caret := r.ctx.CursorMarker + lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Accent)).Render(r.chrome().CursorGlyph)
+	caret := r.ctx.CursorMarker + " "
 	hint := r.palette.keyCap("esc", "close")
 	if !r.model.searching {
 		caret, hint = "", r.palette.keyCap("esc", "clear")
@@ -270,7 +275,7 @@ func (r renderer) emptyLines(height int) []string {
 		title, hint = "no matches", r.palette.subtle.Render("for \""+query+"\"")
 	}
 	block := []string{
-		presentation.CenterLine(lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(r.ctx.Theme.Bright)).Render(title), r.ctx.Width),
+		presentation.CenterLine(lipgloss.NewStyle().Bold(true).Foreground(colorOf(r.ctx.Theme.Bright)).Render(title), r.ctx.Width),
 		"",
 		presentation.CenterLine(hint, r.ctx.Width),
 	}
@@ -317,14 +322,14 @@ func (r *renderer) entryRowLines(row treeRow, index int, tone string) []Line {
 }
 
 func (r renderer) menuButton(selected bool, background string) string {
-	style := lipgloss.NewStyle().Foreground(lipgloss.Color(r.palette.restingMark()))
+	style := lipgloss.NewStyle().Foreground(colorOf(r.palette.restingMark()))
 	if selected {
 		style = r.palette.key
 	}
 	return paint(" "+style.Render(MenuGlyph), menuButtonWidth, background)
 }
 
-func (r renderer) renderTreeRow(row treeRow, selected bool, width, index int, background string) renderedTreeRow {
+func (r *renderer) renderTreeRow(row treeRow, selected bool, width, index int, background string) renderedTreeRow {
 	pad := strings.Repeat(" ", railInset)
 	guides := r.treeGuidesAt(index)
 	trail := r.treeGuideTrail(index)
@@ -406,12 +411,12 @@ func (r renderer) rowHandle(row treeRow, selected bool) string {
 	if row.isRoot() || row.host != "" || r.renaming(row) || r.ctx.MouseDisabled {
 		return ""
 	}
-	style := lipgloss.NewStyle().Foreground(lipgloss.Color(r.palette.restingMark()))
+	style := lipgloss.NewStyle().Foreground(colorOf(r.palette.restingMark()))
 	if selected {
-		style = lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Dim))
+		style = lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Dim))
 	}
 	if r.model.reorder.active && row.key() == r.model.reorder.key {
-		style = lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Accent)).Bold(true)
+		style = lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Accent)).Bold(true)
 	}
 	return style.Render(r.glyphs().ReorderGrip) + " "
 }
@@ -427,8 +432,8 @@ func SessionGlyph(theme Theme, mode presentation.GlyphMode, session Session, sta
 }
 
 func (p palette) sessionGlyph(g presentation.GlyphSet, session Session, startupPhase int) string {
-	if session.Status == "starting" {
-		return lipgloss.NewStyle().Foreground(p.statusColor(session.Status)).
+	if session.Status == "starting" || session.Pending != "" {
+		return lipgloss.NewStyle().Foreground(p.statusColor("starting")).
 			Render(g.StartupFrame(startupPhase))
 	}
 	if session.IsShell && session.Status != "dead" && session.Status != "errored" {
@@ -444,7 +449,7 @@ func (r renderer) renderSession(row treeRow, selected bool, width int, pad, guid
 	}
 	nameStyle := r.palette.value
 	if selected {
-		nameStyle = lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Bright)).Bold(true)
+		nameStyle = lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Bright)).Bold(true)
 	}
 	lead := pad + guides + r.sessionGlyph(session) + " "
 	handle := r.rowHandle(row, selected)
@@ -474,7 +479,11 @@ func (r renderer) renderSession(row treeRow, selected bool, width int, pad, guid
 	if selected {
 		metaStyle = r.palette.muted
 	}
-	meta := lipgloss.NewStyle().Foreground(r.palette.statusColor(session.Status)).Render(presentation.EscapeControlsInline(statusLabel(session.Status))) +
+	state, label := session.Status, statusLabel(session.Status)
+	if session.Pending != "" {
+		state, label = "starting", session.Pending+"…"
+	}
+	meta := lipgloss.NewStyle().Foreground(r.palette.statusColor(state)).Render(presentation.EscapeControlsInline(label)) +
 		metaStyle.Render(" · "+presentation.EscapeControlsInline(session.Tool))
 	if session.AgentSessionID != "" && r.ctx.ComfortableRows {
 		meta += metaStyle.Render(" · " + session.AgentSessionID)
@@ -518,8 +527,8 @@ func (r renderer) compactCell(session Session, quiet lipgloss.Style, room int) s
 		return r.replyCell(session, quiet, room)
 	}
 	if prompt := oneLine(session.Prompt); prompt != "" {
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Accent)).Render(r.glyphs().PromptGlyph+" ") +
-			lipgloss.NewStyle().Foreground(lipgloss.Color(mix(r.ctx.Theme.Accent, r.ctx.Theme.Dim, 0.5))).
+		return lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Accent)).Render(r.glyphs().PromptGlyph+" ") +
+			lipgloss.NewStyle().Foreground(colorOf(mix(r.ctx.Theme.Accent, r.ctx.Theme.Dim, 0.5))).
 				Render(ansi.Truncate(prompt, max(room-2, 1), "…"))
 	}
 	return ""
@@ -536,8 +545,8 @@ func (r renderer) tallRow(session Session, head, meta, indent string, selected b
 	if !session.IsShell {
 		promptLine := indent + quiet.Render("-")
 		if prompt := oneLine(session.Prompt); prompt != "" && room >= 8 {
-			promptLine = indent + lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Accent)).Render(r.glyphs().PromptGlyph+" ") +
-				lipgloss.NewStyle().Foreground(lipgloss.Color(mix(r.ctx.Theme.Accent, r.ctx.Theme.Dim, 0.5))).Render(ansi.Truncate(prompt, room, "…"))
+			promptLine = indent + lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Accent)).Render(r.glyphs().PromptGlyph+" ") +
+				lipgloss.NewStyle().Foreground(colorOf(mix(r.ctx.Theme.Accent, r.ctx.Theme.Dim, 0.5))).Render(ansi.Truncate(prompt, room, "…"))
 		}
 		lines = append(lines, paint(promptLine, width, background))
 	}
@@ -554,24 +563,24 @@ func (r renderer) replyCell(session Session, quiet lipgloss.Style, room int) str
 		return quiet.Render("-")
 	}
 	line := ansi.Truncate(session.PaneLine, max(room-2, 1), "…")
-	style := lipgloss.NewStyle().Foreground(lipgloss.Color(mix(string(r.palette.statusColor(session.Status)), r.ctx.Theme.Subtle, 0.5)))
+	style := lipgloss.NewStyle().Foreground(colorOf(mix(r.palette.statusHex(session.Status), r.ctx.Theme.Subtle, 0.5)))
 	if session.Status == "waiting" {
 		style = lipgloss.NewStyle().Foreground(r.palette.statusColor(session.Status))
 	}
 	return r.palette.subtle.Render(r.glyphs().ReplyGlyph+" ") + style.Render(line)
 }
 
-func (r renderer) renderGroup(row treeRow, selected bool, width int, pad, guides, background string) renderedTreeRow {
+func (r *renderer) renderGroup(row treeRow, selected bool, width int, pad, guides, background string) renderedTreeRow {
 	marker := r.groupGlyph(row)
-	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Accent2)).Bold(true)
+	nameStyle := lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Accent2)).Bold(true)
 	name := presentation.EscapeControlsInline(BaseName(row.group))
 	if selected {
-		nameStyle = nameStyle.Foreground(lipgloss.Color(r.ctx.Theme.Bright))
+		nameStyle = nameStyle.Foreground(colorOf(r.ctx.Theme.Bright))
 	}
 	if row.isRoot() {
 		marker, name = " ", "root"
 		if !selected {
-			nameStyle = nameStyle.Foreground(lipgloss.Color(mix(r.ctx.Theme.Accent2, r.ctx.Theme.Subtle, 0.5)))
+			nameStyle = nameStyle.Foreground(colorOf(mix(r.ctx.Theme.Accent2, r.ctx.Theme.Subtle, 0.5)))
 		}
 	}
 	lead := pad + guides + r.palette.subtle.Render(marker) + " "
@@ -586,9 +595,9 @@ func (r renderer) renderGroup(row treeRow, selected bool, width int, pad, guides
 
 // groupStatusGlyphs counts the agents in group's subtree; a whole host
 // counts every agent on it, where the local root counts only its own.
-func (r renderer) groupStatusGlyphs(host, group string, whole bool) string {
+func (r *renderer) groupStatusGlyphs(host, group string, whole bool) string {
 	counts := map[string]int{}
-	for _, session := range r.model.listed(host, r.model.sessionsOf(host)) {
+	for _, session := range r.listedOn(host) {
 		if !session.IsShell && (whole || InGroupSubtree(session.Group, group)) {
 			counts[session.Status]++
 		}
@@ -602,6 +611,18 @@ func (r renderer) groupStatusGlyphs(host, group string, whole bool) string {
 			Render(fmt.Sprintf("%s %d", r.glyphs().StatusGlyph(state), counts[state])))
 	}
 	return strings.Join(parts, r.palette.subtle.Render("  "))
+}
+
+func (r *renderer) listedOn(host string) []Session {
+	sessions, read := r.listed[host]
+	if !read {
+		sessions = r.model.listed(host, r.model.sessionsOf(host))
+		if r.listed == nil {
+			r.listed = map[string][]Session{}
+		}
+		r.listed[host] = sessions
+	}
+	return sessions
 }
 
 func (r renderer) glyphs() presentation.GlyphSet { return presentation.GlyphsFor(r.ctx.GlyphMode) }

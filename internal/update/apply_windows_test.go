@@ -7,11 +7,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 // TestHoldRunningHelper is the process TestApplySwapsARunningBinaryAside
@@ -113,4 +118,117 @@ func asideBinaries(t *testing.T, target string) []string {
 		t.Fatal(err)
 	}
 	return matches
+}
+
+func swapFixture(t *testing.T) (staged, target string) {
+	t.Helper()
+	dir := t.TempDir()
+	staged = filepath.Join(dir, binaryName+".update")
+	target = filepath.Join(dir, binaryName)
+	if err := os.WriteFile(staged, []byte("new build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("old build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return staged, target
+}
+
+func sharingViolation(from, to string) error {
+	return &os.LinkError{Op: "rename", Old: from, New: to, Err: windows.ERROR_SHARING_VIOLATION}
+}
+
+func renameHeldFrom(source string, times int) func(from, to string) error {
+	return func(from, to string) error {
+		if from == source && times != 0 {
+			times--
+			return sharingViolation(from, to)
+		}
+		return os.Rename(from, to)
+	}
+}
+
+func retryingWithoutWait(rename func(from, to string) error) func(from, to string) error {
+	return renameRetrying(rename, func(time.Duration) {}, heldByAnotherProcess)
+}
+
+func assertBinary(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("%s = %q, want %q", filepath.Base(path), got, want)
+	}
+}
+
+func TestSwapAsideWaitsOutAScannerHold(t *testing.T) {
+	staged, target := swapFixture(t)
+	if err := swapAside(staged, target, retryingWithoutWait(renameHeldFrom(target, 2))); err != nil {
+		t.Fatalf("swap after a short hold: %v", err)
+	}
+	assertBinary(t, target, "new build")
+	if aside := asideBinaries(t, target); len(aside) != 1 {
+		t.Fatalf("binaries moved aside = %v, want one", aside)
+	}
+}
+
+func TestSwapAsideRestoresTheOldBinaryWhenTheHoldPersists(t *testing.T) {
+	staged, target := swapFixture(t)
+	err := swapAside(staged, target, retryingWithoutWait(renameHeldFrom(staged, -1)))
+	if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("err = %v, want the sharing violation", err)
+	}
+	assertBinary(t, target, "old build")
+	if aside := asideBinaries(t, target); len(aside) != 0 {
+		t.Fatalf("binaries left aside = %v, want the old one back in place", aside)
+	}
+	if _, err := os.Stat(staged); !os.IsNotExist(err) {
+		t.Fatalf("staged binary should be removed: %v", err)
+	}
+}
+
+func TestSwapAsideReportsAccessDeniedAtOnce(t *testing.T) {
+	staged, target := swapFixture(t)
+	denied := func(from, to string) error {
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: windows.ERROR_ACCESS_DENIED}
+	}
+	slept := false
+	rename := renameRetrying(denied, func(time.Duration) { slept = true }, heldByAnotherProcess)
+	if err := swapAside(staged, target, rename); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("err = %v, want access denied", err)
+	}
+	if slept {
+		t.Fatal("access denied was retried")
+	}
+	assertBinary(t, target, "old build")
+}
+
+func TestSwapAsideNamesTheOldBinaryWhenItCannotBePutBack(t *testing.T) {
+	staged, target := swapFixture(t)
+	refused := func(from, to string) error {
+		switch from {
+		case target:
+			return os.Rename(from, to)
+		case staged:
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: windows.ERROR_ACCESS_DENIED}
+		}
+		return sharingViolation(from, to)
+	}
+	err := swapAside(staged, target, refused)
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) || !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("err = %v, want the install and the restore failures", err)
+	}
+	aside := asideBinaries(t, target)
+	if len(aside) != 1 {
+		t.Fatalf("binaries moved aside = %v, want the old one kept", aside)
+	}
+	assertBinary(t, aside[0], "old build")
+	if !strings.Contains(err.Error(), aside[0]) {
+		t.Fatalf("err = %v, want it to name %s", err, aside[0])
+	}
+	if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
+		t.Fatalf("target should be missing: %v", statErr)
+	}
 }

@@ -459,6 +459,8 @@ func TestPendingFocusDistinguishesIgnoredAndBoundKeys(t *testing.T) {
 				}
 				m.services.listKeys = m.services.listKeys.With(keybind.Help, keybind.Keys(key))
 			}
+			requested := railSelectedSession(m)
+			generation := m.gens.foreground
 			_, pending := m.focusSelected()
 			m.Update(tea.KeyMsg{Type: tea.KeyF12})
 			if bound {
@@ -472,15 +474,18 @@ func TestPendingFocusDistinguishesIgnoredAndBoundKeys(t *testing.T) {
 				t.Fatal("old focus reopened after help was dismissed")
 			}
 			if !bound && !m.focused() {
-				t.Fatal("ignored key cancelled pending focus")
+				t.Fatalf("ignored key cancelled pending focus: err=%q, grounded=%t (requested=%d current=%d quitting=%t), listClear=%t, selected=%q requested=%q, screen=%v", m.errBar.text, (focusProbeHost{m}).Grounded(generation), generation, m.gens.foreground, m.effects.Quitting, m.listClear(), railSelectedSession(m).ID, requested.ID, m.screenID())
 			}
 		})
 	}
 }
 
 // A live focus watcher carries keys over its existing control client. The
-// driver wrapper logs every new tmux process, so an empty log after runInput
-// proves the acknowledged control command did not also take the forked path.
+// driver wrapper logs every new tmux process, so a log without a send after
+// runInput proves the acknowledged control command did not also take the
+// forked path. The watcher's own reads of the pane may be in the log: on a
+// server that keeps what it prints to a control client, a forked client
+// does the reading, and another lets go of one that was left waiting.
 func TestInputKeysUseServingControlWithoutDriverFallback(t *testing.T) {
 	skipControlMode(t)
 	m := buildModel(t)
@@ -529,8 +534,10 @@ func TestInputKeysUseServingControlWithoutDriverFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(invocations) != 0 {
-		t.Fatalf("serving control key also forked tmux: %q", invocations)
+	for _, invocation := range strings.Split(strings.TrimSpace(string(invocations)), "\n") {
+		if invocation != "" && !strings.Contains(invocation, " capture-pane -p -e ") && !strings.Contains(invocation, " wait-for -S ") {
+			t.Fatalf("serving control key also forked tmux: %q", invocations)
+		}
 	}
 	deadline = time.Now().Add(5 * time.Second)
 	for {

@@ -122,6 +122,7 @@ func buildModel(t *testing.T) *harness {
 				TurnEnd:        `^[✻✳✶✽✢·✦✧+*] \S+ for \d.*$`,
 				BusyLine:       `^[✻✳✶✽✢·✦✧+*] Waiting for \d+ background agents? to finish`,
 				LimitLine:      `(?m)You've hit your .+limit`,
+				DialogQuestion: `(?m)^ ((?:Do you want)[^?\n]*\?)`,
 				Rules: []config.Rule{
 					{State: status.Waiting, Pattern: "Enter to confirm"},
 					{State: status.Errored, Pattern: `(?im)^\s*error:`},
@@ -234,6 +235,9 @@ func buildModel(t *testing.T) *harness {
 				Command:       `sh -c 'printf "\033[?1003h" && exec cat'`,
 				DefaultStatus: status.Idle,
 			},
+			"claude-statusline": fakeClaude(t, "statusline", 2),
+			"claude-plain":      fakeClaude(t, "plain", 2),
+			"claude-stranded":   fakeClaude(t, "statusline", 0),
 		},
 	}
 	// Windows has no cat or sh: the tools run the test binary's stand-ins.
@@ -578,4 +582,41 @@ func (r *notifyRecorder) all() []notify.Event {
 // asserting the recorder stayed empty.
 func settle() {
 	time.Sleep(100 * time.Millisecond)
+}
+
+// fakeClaude replays frames captured from Claude Code 2.1.332 under the
+// built-in claude pane rules. submit is the Enter after a paste that submits
+// it, 0 for none; every other Enter leaves the paste in the composer with
+// the caret at its start.
+func fakeClaude(t *testing.T, layout string, submit int) config.Tool {
+	t.Helper()
+	defaults, err := config.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames, err := filepath.Abs(filepath.Join("testdata", "claude", "2.1.332"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude := defaults.Tools["claude"]
+	return config.Tool{
+		Command:          fmt.Sprintf("sh %s %s %s %d", tmux.ShellQuote(filepath.Join(frames, "fake-claude.sh")), tmux.ShellQuote(frames), layout, submit),
+		DefaultStatus:    claude.DefaultStatus,
+		ActivityCutoff:   claude.ActivityCutoff,
+		TurnEnd:          claude.TurnEnd,
+		ChromeLine:       claude.ChromeLine,
+		ChromeBlock:      claude.ChromeBlock,
+		BlockedLine:      claude.BlockedLine,
+		TrailingNote:     claude.TrailingNote,
+		DialogFooter:     claude.DialogFooter,
+		DialogQuestion:   claude.DialogQuestion,
+		BusyLine:         claude.BusyLine,
+		LimitLine:        claude.LimitLine,
+		MessageStart:     claude.MessageStart,
+		BlinkingMarker:   claude.BlinkingMarker,
+		ToolResult:       claude.ToolResult,
+		UserEcho:         claude.UserEcho,
+		InputPlaceholder: claude.InputPlaceholder,
+		Rules:            claude.Rules,
+	}
 }

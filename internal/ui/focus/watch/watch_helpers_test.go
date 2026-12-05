@@ -23,11 +23,12 @@ func startCaptureLoop(t *testing.T) *captureLoopTest {
 		t: t, stop: make(chan struct{}), input: make(chan struct{}, 1),
 		events: make(chan struct{}, 1), pane: "seed", arrivals: make(chan focusArrival, 1024),
 	}
-	go captureLoop(loop.stop, loop.input, loop.events, nil, func() (string, bool) {
+	watch := &Watcher{fast: true, paced: make(chan struct{}, 1)}
+	go watch.captureLoop(paneSignals{stop: loop.stop, input: loop.input, output: loop.events}, func() (string, bool) {
 		pane := loop.currentPane()
 		loop.arrivals <- focusArrival{time.Now(), pane}
 		return pane, true
-	})
+	}, nil)
 	synctest.Wait()
 	loop.wantFrames(1)
 	return loop

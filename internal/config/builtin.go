@@ -46,7 +46,9 @@ chrome_line = "^\\s*[─q]{4,}.*$|^[\\s─q]*$|^\\s*✔ Update installed · Rest
 # hint; the spinner owns the tip, effort badge and notices drawn under it;
 # the welcome logo owns the version, model and directory beside it
 chrome_block = "^❯ |^[✻✳✶✽✢·✦✧+*] \\S+…|^\\s*▐▛███▛█ "
-blocked_line = "Interrupted ·"
+# Esc cuts a turn short with the interrupt banner, or on a question dialog
+# with the decline; neither fires a hook
+blocked_line = "Interrupted ·|^[●⏺] User declined to answer questions"
 # recap blocks ("※ recap: …") render below the turn-end summary
 trailing_note = "^※"
 # a question dialog draws its selected option on the composer's own row
@@ -65,7 +67,12 @@ dialog_question = "(?m)^ (?:Quick safety check: )?((?:Do you want|Is this a proj
 # moved to the background ("· 1 MCP task still running"). Shells and
 # monitors can outlive their use, so they do not count, and neither does a
 # mixed "· 2 background tasks still running", which names no kind.
-busy_line = "^[✻✳✶✽✢·✦✧+*] (?:Waiting for \\d+ (?:background agents?(?: and \\d+ dynamic workflows?)?|dynamic workflows?) to finish|.* · \\d+ MCP tasks? still running)"
+# The groups count agents and workflows, which each print a line when they
+# end ("● Agent "Run tests" finished · 9s", "⏺ Dynamic workflow "…" completed");
+# the line is redrawn only when the count changes, so an agent whose report
+# woke the main agent can end after that turn with no newer summary below.
+busy_line = "^[✻✳✶✽✢·✦✧+*] (?:Waiting for (\\d+) (?:background agents?(?: and (\\d+) dynamic workflows?)?|dynamic workflows?) to finish|.* · \\d+ MCP tasks? still running)"
+busy_done = "^[●⏺] (?:Agent|Dynamic workflow) \""
 # a usage/rate-limit banner sits above the turn-end summary
 limit_line = "(?m)You've hit your .+limit"
 # every message and tool call opens on a bullet at the left edge; the
@@ -91,6 +98,11 @@ rules = [
   # screen, its Submit row and review screen included, which carry neither
   # a numbered selected option nor always a footer
   { state = "waiting", pattern = "(?m)^←  .*✔ Submit  →" },
+  # an MCP server's elicitation dialogs (a form, a URL to open) start their
+  # title this way, and a narrow pane wraps or cuts the rest; they indent two
+  # columns like a quote, so the top border at column 0, which no message
+  # draws, marks one live
+  { state = "waiting", pattern = "(?m)^[─q]{4,}.*\\n  MCP server\\s+“" },
   # spinner row of an active turn, any duration format:
   # "✳ Drizzling… (6s · thinking)" / "✽ Zigzagging… (3m 18s · ↓ 1.4k tokens)"
   { state = "working", pattern = "(?m)^[✻✳✶✽✢·✦✧+*] \\S+… \\(" },
@@ -654,5 +666,54 @@ rules = [
   { state = "waiting", pattern = "(?m)^ [^\\n]*\\S requires approval[ \\t]*\\n(?:[^\\n]*\\n){1,16}? esc to close · ↑↓ to navigate · ↵ to select[^\\n]*(?:\\n(?:[^─›\\n][^\\n]*)?)*\\z" },
   { state = "waiting", pattern = "(?m)^ /sessions[ \\t]*\\n(?:[^\\n]*\\n)*? ↑↓ to navigate · ↵ to select · ctrl\\+p to preview · \\+ to view all controls[ \\t]*(?:\\n(?:[^─›\\n][^\\n]*)?)*\\z" },
   { state = "working", pattern = "(?m)^›[ \\t]+Kiro is working · [^\\n]*(?:\\n(?:[^›\\n][^\\n]*)?)*\\z" },
+]
+
+[tools.copilot]
+command = "copilot"
+# 1.0.51 is the first release whose --session-id starts a new session under
+# the id it is given.
+minimum_version = "1.0.51"
+# a plugin of the manager's own reports each conversation at its next prompt
+session_report = "copilot"
+session_id_flag = "--session-id"
+resume_by_id_command = "copilot --resume {id}"
+resume_picker_command = "copilot --resume"
+revive_command = "copilot --continue"
+prompt_flag = "-i"
+# ACP lists the models a plan offers, each with its reasoning levels. A plan
+# with only Copilot Fusion (Copilot Free) lists none.
+catalog = "acp"
+catalog_command = "copilot --acp"
+model_args = "--model {model}"
+effort_args = "--reasoning-effort {effort}"
+default_status = "idle"
+# The composer is the only "❯" row at column zero: an echoed prompt, a
+# thought summary and a dialog's selected option are all indented.
+activity_cutoff = "(?m)^❯"
+# the transcript's scrollbar, in the pane's last column
+scrollbar = "[ \\t]+┃$"
+# The workspace row above the composer counts the session's AI credits,
+# which tick after every turn. The header box, its blinking mascot and the
+# tab bar are frame too; the box starts at the left edge, where a table in a
+# reply is indented under its bullet.
+chrome_line = "^\\s*[│─╭╮╰╯├┤]*\\s*$|^│.*│\\s*$|^ \\S.*\\s(?:Run on: .+|Session: [\\d.]+ AIC used)$|^\\s*\\[?Current\\]?\\s+\\[?Sessions\\]?\\s"
+message_start = "^ [●✗$] "
+# a submitted prompt echoes indented, with the time it was sent at the
+# right edge of its first row, one space after the text when the prompt wraps
+user_echo = "^ ❯ (.*?)\\s+\\d{1,2}:\\d{2}$"
+# the trust prompt and the permission asks replace the composer with a box
+dialog_question = "(?m)^│ ((?:Do you want|Do you trust)[^?\\n]*\\?)"
+rules = [
+  # the trust prompt and every permission ask draw this footer as the last
+  # row of a box that replaces the composer
+  { state = "waiting", pattern = "(?m)^│ ↑/↓ to navigate · enter to select · esc to cancel[ \\t]*│[ \\t]*\\n╰─+╯[ \\t]*(?:\\n[ \\t]*)*\\z" },
+  # the ask_user form replaces the composer, its own input indented
+  { state = "waiting", pattern = "(?m)^ Copilot needs information\\.[ \\t]*(?:\\n(?:[^❯\\n][^\\n]*)?)*\\z" },
+  # the session picker that --resume opens
+  { state = "waiting", pattern = "(?m)^ / search · ↑/↓ navigate\\b" },
+  # the footer under the composer while a turn runs, its spinner first
+  { state = "working", pattern = "(?m)^ \\S Working\\b[^\\n]*(?:\\n[ \\t]*)*\\z" },
+  # a failed turn leaves its "✗" row as the last thing above the composer
+  { state = "errored", pattern = "(?m)^ ✗ [^\\n]*(?:\\n   \\S[^\\n]*)*(?:\\n[ \\t]*)*\\n \\S[^\\n]*\\n─{8,}[ \\t]*\\n❯[^\\n]*(?:\\n[^─\\n][^\\n]*)*\\n─{8,}[ \\t]*\\n[^\\n]*(?:\\n[ \\t]*)*\\z" },
 ]
 `

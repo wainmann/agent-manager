@@ -62,7 +62,7 @@ func TestSnapshotIsCleaned(t *testing.T) {
 		{"id":"t2"},
 		{"id":"t3","parent_id":"$(whoami)"},
 		{"id":"t4\n"}],
-	"groups":[{"path":"`+hostile+`","directory":"`+hostile+`","worktree":"`+hostile+`"}]}`)
+	"groups":[{"path":"`+hostile+`","directory":"`+hostile+`","worktree":"`+hostile+`","base":"`+hostile+`"}]}`)
 	got, err := c.Snapshot(context.Background(), "gpu")
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestSnapshotIsCleaned(t *testing.T) {
 			{ID: "t1", Name: clean, Group: clean, Directory: clean, Status: clean, ParentID: "a1", ParentName: clean},
 			{ID: "t2"},
 		},
-		Groups: []sessioncmd.Group{{Path: clean, Directory: clean, Worktree: clean}},
+		Groups: []sessioncmd.Group{{Path: clean, Directory: clean, Worktree: clean, Base: clean}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Snapshot =\n%+v\nwant\n%+v", got, want)

@@ -43,6 +43,18 @@ func HasDraftBeforeCaret(engine *Engine, tool string, rows []string, caretX, car
 	return false
 }
 
+// DraftHead is what follows the prompt marker on the row a draft under the
+// caret starts on, the nearest marker row at or above it, and whether that
+// is the caret's own row.
+func DraftHead(engine *Engine, tool string, rows []string, caretY int) (head string, underCaret bool) {
+	for y := caretY; y >= 0; y-- {
+		if prefix, ok := engine.InputPrefix(tool, rows[y]); ok {
+			return strings.TrimSpace(rows[y][len(prefix):]), y == caretY
+		}
+	}
+	return "", false
+}
+
 func blankRows(rows []string) bool {
 	for _, row := range rows {
 		if strings.TrimSpace(row) != "" {
@@ -78,3 +90,27 @@ func RuneAtColumn(line []rune, column int) int {
 	}
 	return len(line)
 }
+
+// PromptRules binds the engine's prompt rules to one tool.
+type PromptRules struct {
+	Engine *Engine
+	Tool   string
+}
+
+func (r PromptRules) InputPrefix(row string) (string, bool) {
+	return r.Engine.InputPrefix(r.Tool, row)
+}
+
+func (r PromptRules) TextBeforeCaret(row string, caretX int) bool {
+	return HasTextBeforeCaret(r.Engine, r.Tool, row, caretX)
+}
+
+func (r PromptRules) ComposerIsEmpty(row string) bool {
+	return r.Engine.ComposerIsEmpty(r.Tool, row)
+}
+
+func (r PromptRules) MatchesActivityCutoff(row string) bool {
+	return r.Engine.MatchesActivityCutoff(r.Tool, row)
+}
+
+func (r PromptRules) ParksItsCaret() bool { return r.Engine.ParksItsCaret(r.Tool) }

@@ -82,6 +82,32 @@ func TestTrackConversationTakesTheIDOrAHookInputField(t *testing.T) {
 	}
 }
 
+// Copilot fires the same hooks for a subagent, whose input carries an agentId.
+func TestTrackConversationSkipsAReportCarryingTheUnlessField(t *testing.T) {
+	configDir, st := conversationStore(t)
+	createConversationRow(t, st, "abcd1234")
+	runningAs(t, "abcd1234", 0)
+	args := []string{"--tool", "pi", "--key", "sessionId", "--unless", "agentId"}
+	if err := TrackConversation(configDir, args, strings.NewReader(`{"sessionId":"main-conv"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := TrackConversation(configDir, args, strings.NewReader(`{"sessionId":"sub-conv","agentId":"sub-conv"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedConversation(t, st, "abcd1234"); got != "main-conv" {
+		t.Fatalf("a subagent's report moved the row onto %q", got)
+	}
+	if err := TrackConversation(configDir, []string{"--tool", "pi", "--id", "x", "--unless", "agentId"}, strings.NewReader("")); err == nil {
+		t.Fatal("--unless without --key was accepted")
+	}
+	if err := TrackConversation(configDir, args, strings.NewReader("not json")); err == nil || !strings.HasPrefix(err.Error(), "hook input") {
+		t.Fatalf("non-JSON input = %v, want a hook input error", err)
+	}
+	if got := storedConversation(t, st, "abcd1234"); got != "main-conv" {
+		t.Fatalf("non-JSON input moved the row onto %q", got)
+	}
+}
+
 // Every conversation a launched agent reported names its session, also the
 // ones it has since left: an MCP server keeps the id it started with across
 // /clear and /resume. A conversation started by hand has no owner.
@@ -200,6 +226,57 @@ func TestTrackConversationOutsideThePaneOwnsTheConversation(t *testing.T) {
 		if got := ConversationOwner(configDir); got != want {
 			t.Errorf("owner of %q = %q, want %q", conversation, got, want)
 		}
+	}
+}
+
+// Claude Code's agent view runs the conversation the pane shows in its
+// daemon, so a /clear typed there reports from outside the pane. Only
+// someone viewing a conversation clears it, so that report moves the row,
+// while the daemon's other starts, a /background fork among them, do not.
+func TestTrackConversationOutsideThePaneFollowsAClear(t *testing.T) {
+	configDir, st := conversationStore(t)
+	createConversationRow(t, st, "abcd1234")
+	runningAs(t, "abcd1234", 0)
+	t.Setenv(hooks.EnvAgentPID, strconv.Itoa(os.Getpid()))
+	args := []string{"--tool", "pi", "--key", "session_id", "--source", "source"}
+	for _, input := range []string{
+		`{"session_id":"forked","source":"fork"}`,
+		`{"session_id":"dispatched","source":"startup"}`,
+		`{"session_id":"resumed","source":"resume"}`,
+	} {
+		if err := TrackConversation(configDir, args, strings.NewReader(input)); err != nil {
+			t.Fatalf("%s: %v", input, err)
+		}
+		if got := storedConversation(t, st, "abcd1234"); got != "" {
+			t.Fatalf("%s moved the row onto %q", input, got)
+		}
+	}
+	if err := TrackConversation(configDir, args, strings.NewReader(`{"session_id":"cleared","source":"clear"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedConversation(t, st, "abcd1234"); got != "cleared" {
+		t.Fatalf("a /clear outside the pane left the row on %q", got)
+	}
+	if err := st.SetAgentLaunchedAt("abcd1234", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := TrackConversation(configDir, args, strings.NewReader(`{"session_id":"cleared-before-revive","source":"clear"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedConversation(t, st, "abcd1234"); got != "cleared" {
+		t.Fatalf("a /clear from a replaced launch moved the row onto %q", got)
+	}
+	for _, conversation := range []string{"forked", "cleared", "cleared-before-revive"} {
+		t.Setenv(EnvConversation, conversation)
+		if got := ConversationOwner(configDir); got != "abcd1234" {
+			t.Errorf("owner of %q = %q, want abcd1234", conversation, got)
+		}
+	}
+	if err := TrackConversation(configDir, args, strings.NewReader(`{"session_id":"no-source"}`)); err == nil {
+		t.Fatal("hook input without the source field was accepted")
+	}
+	if err := TrackConversation(configDir, []string{"--tool", "pi", "--id", "x", "--source", "source"}, strings.NewReader("")); err == nil {
+		t.Fatal("--source without --key was accepted")
 	}
 }
 
