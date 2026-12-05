@@ -912,9 +912,6 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 	return server
 }
 
-// addTool registers a tool that refuses outright when the server has no
-// calling session, so no tool, present or future, opens the workspace to a
-// CLI running outside Agent Manager.
 // applyFailure carries the declarations a review call already applied
 // into its error, so a caller that set several at once knows which took
 // effect before the failing one.
