@@ -60,6 +60,9 @@ func TestSnapshotHoldsWhatTheListsHoldPlusArchivedRows(t *testing.T) {
 	if snapshot.Terminals[0].ID != terminal.ID {
 		t.Fatalf("live terminal not first: %+v", snapshot.Terminals)
 	}
+	if snapshot.Terminals[0].Directory != h.caller.Cwd {
+		t.Fatalf("live terminal directory = %q, want the stored %q", snapshot.Terminals[0].Directory, h.caller.Cwd)
+	}
 	groups, err := h.sessions.Groups(h.caller.ID)
 	if err != nil {
 		t.Fatalf("Groups: %v", err)

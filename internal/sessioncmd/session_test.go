@@ -133,8 +133,12 @@ func testConfigLoader(t *testing.T, doc string) func() (config.Config, error) {
 
 // unwrapExecFixtures drops the sh -c wrapper a POSIX launch needs to exec a
 // two-command fixture whole. A Windows launch types the line into the pane's
-// PowerShell without exec, which runs both commands as written.
-var unwrapExecFixtures = strings.NewReplacer(`sh -c \"`, "", `&& exec cat\"`, "&& cat")
+// PowerShell without exec, which runs both commands as written. PowerShell's
+// cat asks for a path on three lines under the prompt marker, which reads as
+// text in the prompt, so the resting stand-in holds its pane with a sleep.
+var unwrapExecFixtures = strings.NewReplacer(
+	`sh -c \"printf '❯ ' && exec cat\"`, "printf '❯ ' && Start-Sleep 3600",
+	`sh -c \"`, "", `&& exec cat\"`, "&& cat")
 
 func newStoreSessionHarness(t *testing.T) *sessionHarness {
 	t.Helper()
@@ -209,7 +213,11 @@ func newSessionHarness(t *testing.T) *sessionHarness {
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
-	callerDir := t.TempDir()
+	// Panes report the resolved spelling (macOS /private/var, Windows long names, not RUNNER~1).
+	callerDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve caller dir: %v", err)
+	}
 	caller := store.Session{
 		ID:     uuid.NewString()[:8],
 		Name:   "calling-agent",

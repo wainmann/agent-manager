@@ -181,3 +181,20 @@ func TestCaretFrameReadsTheCaretOfItsOwnCapture(t *testing.T) {
 		}
 	}
 }
+
+func TestParseCursorRefusesAReplyWithoutTwoNumbers(t *testing.T) {
+	if x, y, err := parseCursor("s1", "12,3\n"); err != nil || x != 12 || y != 3 {
+		t.Fatalf("parseCursor(12,3) = %d,%d,%v", x, y, err)
+	}
+	for reply, want := range map[string]string{
+		"":     "no cursor",
+		"12":   "no cursor",
+		"a,3":  "cursor column",
+		"12,b": "cursor row",
+	} {
+		x, y, err := parseCursor("s1", reply)
+		if err == nil || !strings.Contains(err.Error(), want) || x != 0 || y != 0 {
+			t.Errorf("parseCursor(%q) = %d,%d,%v, want an error naming %q", reply, x, y, err, want)
+		}
+	}
+}
