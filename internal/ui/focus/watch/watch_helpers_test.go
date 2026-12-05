@@ -7,10 +7,12 @@ import (
 	"time"
 )
 
+const captureLoopFocusID = "active"
+
 type captureLoopTest struct {
 	t        *testing.T
 	stop     chan struct{}
-	input    chan struct{}
+	watch    *Watcher
 	events   chan struct{}
 	mu       sync.Mutex
 	pane     string
@@ -19,12 +21,12 @@ type captureLoopTest struct {
 }
 
 func startCaptureLoop(t *testing.T) *captureLoopTest {
+	watch := &Watcher{id: captureLoopFocusID, input: make(chan struct{}, 1), fast: true, paced: make(chan struct{}, 1)}
 	loop := &captureLoopTest{
-		t: t, stop: make(chan struct{}), input: make(chan struct{}, 1),
+		t: t, stop: make(chan struct{}), watch: watch,
 		events: make(chan struct{}, 1), pane: "seed", arrivals: make(chan focusArrival, 1024),
 	}
-	watch := &Watcher{fast: true, paced: make(chan struct{}, 1)}
-	go watch.captureLoop(paneSignals{stop: loop.stop, input: loop.input, output: loop.events}, func() (string, bool) {
+	go watch.captureLoop(paneSignals{stop: loop.stop, input: watch.input, output: loop.events}, func() (string, bool) {
 		pane := loop.currentPane()
 		loop.arrivals <- focusArrival{time.Now(), pane}
 		return pane, true
