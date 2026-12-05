@@ -6,10 +6,20 @@
 # SUBMIT is the Enter after a paste that submits it, 0 for none.
 frames=$1 layout=$2 submit=$3
 row=$(grep -n '❯' "$frames/$layout-empty.txt" | tail -n 1 | cut -d: -f1)
+# A frame reaches the pane in one write, painted over the last, as a TUI
+# draws: a screen blanked first and filled by a later process reads as an
+# emptied composer in between.
+cache=$(mktemp -d)
+trap 'rm -rf "$cache"; exit' HUP INT TERM
+trap 'rm -rf "$cache"' EXIT
 show() {
-	printf '\033[2J\033[H'
-	awk 'NR > 1 { printf "\r\n" } { printf "%s", $0 }' "$frames/$layout-$1.txt"
-	printf '\033[%d;%dH' "$row" "$2"
+	frame=$cache/$1-$2
+	[ -f "$frame" ] || {
+		printf '\033[H'
+		awk 'NR > 1 { printf "\033[K\r\n" } { printf "%s", $0 } END { printf "\033[K\033[J" }' "$frames/$layout-$1.txt"
+		printf '\033[%d;%dH' "$row" "$2"
+	} >"$frame"
+	cat "$frame"
 }
 stty raw -echo
 printf '\033[?2004h'

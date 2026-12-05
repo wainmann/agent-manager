@@ -59,12 +59,10 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 	defer cleanup()
-	// psmux under a loaded CI runner can take longer than the production
-	// budget to paste and confirm a submit; a run out of time fails the
-	// send, which is not what the delivery tests check.
-	if runtime.GOOS == "windows" {
-		automaticDeliveryTimeout = 20 * time.Second
-	}
+	// A loaded runner can take longer than the production budget to paste
+	// and confirm a submit; a run out of time fails the send, which is not
+	// what the delivery tests check. The tests that do check it set their own.
+	automaticDeliveryTimeout = 20 * time.Second
 	tmuxCmd("kill-server").Run()
 	if _, err := exec.LookPath(tmux.Binary); err == nil {
 		if out, err := tmuxCmd("new-session", "-d", "-s", "anchor").CombinedOutput(); err != nil {
@@ -241,6 +239,10 @@ func buildModel(t *testing.T) *harness {
 			"claude-statusline": fakeClaude(t, "statusline", 2),
 			"claude-plain":      fakeClaude(t, "plain", 2),
 			"claude-stranded":   fakeClaude(t, "statusline", 0),
+			// A slow check outlasts the submit check's two empty reads, and a
+			// fast one puts the paste back before them.
+			"claude-slow-hook": fakeClaudeHooked(t, 2),
+			"claude-fast-hook": fakeClaudeHooked(t, 0),
 		},
 	}
 	for _, frames := range composerFrames {
@@ -601,15 +603,34 @@ func settle() {
 // the caret at its start.
 func fakeClaude(t *testing.T, layout string, submit int) config.Tool {
 	t.Helper()
+	return claudeStandIn(t, "2.1.332", fmt.Sprintf("%s %d", layout, submit))
+}
+
+// fakeClaudeHooked replays frames captured from Claude Code 2.1.335 behind a
+// UserPromptSubmit hook of the user's that checks a prompt for delay
+// seconds and blocks one carrying the word BLOCKME, and reports status
+// through the hooks the manager generates for the session, as Claude Code
+// does.
+func fakeClaudeHooked(t *testing.T, delay int) config.Tool {
+	t.Helper()
+	tool := claudeStandIn(t, "2.1.335", fmt.Sprint(delay))
+	tool.StatusSource = hooks.StatusSourceClaude
+	return tool
+}
+
+// claudeStandIn runs a release's fake-claude.sh under the built-in claude
+// pane rules.
+func claudeStandIn(t *testing.T, release, args string) config.Tool {
+	t.Helper()
 	defaults, err := config.Default()
 	if err != nil {
 		t.Fatal(err)
 	}
-	frames, err := filepath.Abs(filepath.Join("testdata", "claude", "2.1.332"))
+	frames, err := filepath.Abs(filepath.Join("testdata", "claude", release))
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := fmt.Sprintf("sh %s %s %s %d", tmux.ShellQuote(filepath.Join(frames, "fake-claude.sh")), tmux.ShellQuote(frames), layout, submit)
+	command := fmt.Sprintf("sh %s %s %s", tmux.ShellQuote(filepath.Join(frames, "fake-claude.sh")), tmux.ShellQuote(frames), args)
 	return paneRules(defaults.Tools["claude"], command)
 }
 

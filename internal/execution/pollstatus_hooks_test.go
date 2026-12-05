@@ -1,6 +1,8 @@
 package execution
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/hooks"
@@ -252,4 +254,43 @@ func TestHookFinishedHoldsOverQuotedSignedOutText(t *testing.T) {
 			t.Fatalf("%s: successful turn = %q, want finished", name, got)
 		}
 	}
+}
+
+// Claude Code fires no hook after a prompt a UserPromptSubmit hook blocks,
+// so the submit's report cannot say the turn runs. The pane does: the
+// check's spinner reads working, and the blocked prompt back in the
+// composer reads at rest once the pane goes quiet. Frames are real
+// captures, Claude Code 2.1.335.
+func TestHookSubmittedLeavesTheVerdictToThePane(t *testing.T) {
+	disableQuietEndGrace(t)
+	m := buildModel(t)
+	defaultEngine(t, m)
+	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+	sess := store.Session{ID: "hooked-blocked", Tool: "claude", Status: status.Working}
+	writeHookStatus(t, m, sess.ID, hooks.Submitted)
+
+	checking := claudeFrame(t, "checking")
+	seedRegionHash(t, m, sess, checking)
+	if got := deriveStatus(t, m, sess, checking, true); got != status.Working {
+		t.Fatalf("a submit hook still checking = %q, want working", got)
+	}
+	blocked := claudeFrame(t, "blocked")
+	seedRegionHash(t, m, sess, blocked)
+	if got := deriveStatus(t, m, sess, blocked, true); got != status.Finished {
+		t.Fatalf("a quiet pane after the hook blocked the prompt = %q, want finished", got)
+	}
+
+	writeHookStatus(t, m, sess.ID, status.Working)
+	if got := deriveStatus(t, m, sess, blocked, true); got != status.Working {
+		t.Fatalf("a turn event over the same pane = %q, want the hook's working", got)
+	}
+}
+
+func claudeFrame(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "claude", "2.1.335", name+".txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }

@@ -212,8 +212,14 @@ on the composer row wherever the caret sits, for every tool. The hint a
 tool draws into its empty composer is not text: it is told by a faint,
 italic or bright-black pen, or by the wording `input_placeholder` matches.
 Nothing is remembered between reads, so the hold outlives the manager, and
-`message_status` reports a message behind it as `held`. A claim left behind by a manager that died between
+`message_status` reports a message behind it as `held`.
+A message to a session whose hooks report its prompts is recorded
+submitted once they report the submit, since a submit hook can still turn
+it away. It is settled as delivered once the hooks report an event inside
+a turn, and as unsubmitted if the session comes to rest without one. A claim left behind by a manager that died between
 the two is retired, never typed again: a message once its claim is older than
 `inboxClaimGrace`, a pending input on the next poll. Older and newer binaries
 can share a profile: an unsubmitted message is dropped as well, which is how
-an older binary reads it.
+an older binary reads it. A submitted message is stamped delivered as well,
+at the time it was sent, so an older binary reads it as delivered and
+leaves it for a newer one to settle.

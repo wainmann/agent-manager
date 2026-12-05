@@ -324,6 +324,135 @@ func TestMarkUnsubmittedRetiresTheMessageAsADropWithItsOwnStamp(t *testing.T) {
 	}
 }
 
+// A message sent with Enter to a recipient that may still turn it away is
+// stamped delivered at the time it was sent, which is all a manager from
+// before the state reads, and counts as waiting until it settles. Only a
+// claimed message still undelivered can be marked.
+func TestMarkSubmittedStampsTheDeliveryAndWaitsToBeSettled(t *testing.T) {
+	st := newTestStore(t)
+	now := time.Now()
+
+	id, err := st.Enqueue(message("rebase on main", now), DefaultInboxLimits)
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if err := st.MarkSubmitted(id, now); err != nil {
+		t.Fatalf("MarkSubmitted: %v", err)
+	}
+	if head, _, err := st.HeadMessage("target01"); err != nil || !head.SubmittedAt.IsZero() {
+		t.Fatalf("an unclaimed message was marked submitted: %+v err %v", head, err)
+	}
+	if claimed, err := st.ClaimMessage(id, now); err != nil || !claimed {
+		t.Fatalf("ClaimMessage: %v, %v", claimed, err)
+	}
+	sent := now.Add(time.Second)
+	if err := st.MarkSubmitted(id, sent); err != nil {
+		t.Fatalf("MarkSubmitted: %v", err)
+	}
+	next, err := st.Enqueue(message("then run the suite", now), DefaultInboxLimits)
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	head, queued, err := st.HeadMessage("target01")
+	if err != nil || !queued || head.ID != id || !head.SubmittedAt.Equal(sent) {
+		t.Fatalf("a submitted message left the head of its queue: %+v queued=%v err %v", head, queued, err)
+	}
+	if err := st.MarkDelivered(next, now); err != nil {
+		t.Fatalf("MarkDelivered: %v", err)
+	}
+	if count, err := st.QueuedCount("target01"); err != nil || count != 1 {
+		t.Fatalf("a submitted message counts %d waiting, err %v", count, err)
+	}
+	if counts, err := st.QueuedCounts(); err != nil || counts["target01"] != 1 {
+		t.Fatalf("a submitted message counts %v waiting, err %v", counts, err)
+	}
+	state, err := st.Message(id, "sender01")
+	if err != nil {
+		t.Fatalf("Message: %v", err)
+	}
+	if !state.SubmittedAt.Equal(sent) || !state.DeliveredAt.Equal(sent) || !state.DroppedAt.IsZero() {
+		t.Fatalf("a submitted message reads %+v", state)
+	}
+	if err := st.MarkSubmitted(id, sent.Add(time.Minute)); err != nil {
+		t.Fatalf("MarkSubmitted: %v", err)
+	}
+	if again, err := st.Message(id, "sender01"); err != nil || !again.SubmittedAt.Equal(sent) {
+		t.Fatalf("a submitted message was marked again: %+v err %v", again, err)
+	}
+}
+
+// A turn settles a submitted message as the delivery it is already stamped
+// as, and nothing settles it a second time.
+func TestConfirmSubmittedLeavesTheMessageDelivered(t *testing.T) {
+	st := newTestStore(t)
+	id, sent := submittedMessage(t, st)
+
+	if err := st.ConfirmSubmitted(id); err != nil {
+		t.Fatalf("ConfirmSubmitted: %v", err)
+	}
+	if err := st.RetireSubmitted(id, sent.Add(time.Minute)); err != nil {
+		t.Fatalf("RetireSubmitted: %v", err)
+	}
+	state, err := st.Message(id, "sender01")
+	if err != nil {
+		t.Fatalf("Message: %v", err)
+	}
+	if !state.SubmittedAt.IsZero() || !state.DeliveredAt.Equal(sent) || !state.DroppedAt.IsZero() || !state.UnsubmittedAt.IsZero() {
+		t.Fatalf("a confirmed message reads %+v", state)
+	}
+	if _, waiting, err := st.HeadMessage("target01"); err != nil || waiting {
+		t.Fatalf("a confirmed message still waits: %v, %v", waiting, err)
+	}
+	if count, err := st.QueuedCount("target01"); err != nil || count != 0 {
+		t.Fatalf("a confirmed message counts %d waiting, err %v", count, err)
+	}
+}
+
+// A recipient at rest with no turn settles a submitted message as
+// unsubmitted, dropped as well for a manager from before either state, and
+// a reply does not then read it as answered.
+func TestRetireSubmittedLeavesTheMessageUnsubmitted(t *testing.T) {
+	st := newTestStore(t)
+	id, sent := submittedMessage(t, st)
+
+	retired := sent.Add(time.Minute)
+	if err := st.RetireSubmitted(id, retired); err != nil {
+		t.Fatalf("RetireSubmitted: %v", err)
+	}
+	if err := st.ConfirmSubmitted(id); err != nil {
+		t.Fatalf("ConfirmSubmitted: %v", err)
+	}
+	if err := st.MarkRead("target01", "sender01", retired); err != nil {
+		t.Fatalf("MarkRead: %v", err)
+	}
+	state, err := st.Message(id, "sender01")
+	if err != nil {
+		t.Fatalf("Message: %v", err)
+	}
+	if !state.SubmittedAt.IsZero() || !state.UnsubmittedAt.Equal(retired) || !state.DroppedAt.Equal(retired) || !state.ReadAt.IsZero() {
+		t.Fatalf("a retired message reads %+v", state)
+	}
+	if _, waiting, err := st.HeadMessage("target01"); err != nil || waiting {
+		t.Fatalf("a retired message still waits: %v, %v", waiting, err)
+	}
+}
+
+func submittedMessage(t *testing.T, st *Store) (int64, time.Time) {
+	t.Helper()
+	sent := time.Now()
+	id, err := st.Enqueue(message("rebase on main", sent), DefaultInboxLimits)
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if claimed, err := st.ClaimMessage(id, sent); err != nil || !claimed {
+		t.Fatalf("ClaimMessage: %v, %v", claimed, err)
+	}
+	if err := st.MarkSubmitted(id, sent); err != nil {
+		t.Fatalf("MarkSubmitted: %v", err)
+	}
+	return id, sent
+}
+
 // Two managers starting against one store must not both come away holding
 // it: the loser would speak for the same unclaimed sessions from a tmux
 // server that cannot see their panes.
