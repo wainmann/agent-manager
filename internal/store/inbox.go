@@ -18,6 +18,7 @@ type InboxMessage struct {
 	SessionID   string
 	SenderID    string
 	SenderName  string
+	Subject     string
 	Body        string
 	Fingerprint string
 	SentAt      time.Time
@@ -138,15 +139,15 @@ func (s *Store) Enqueue(msg InboxMessage, limits InboxLimits) (int64, error) {
 	rateFrom := encodeTime(msg.SentAt.Add(-limits.RateWindow))
 	dedupeFrom := encodeTime(msg.SentAt.Add(-limits.DedupeWindow))
 	res, err := s.db.Exec(`
-INSERT INTO session_inbox (session_id, sender_id, sender_name, body, fingerprint, sent_at)
-SELECT ?, ?, ?, ?, ?, ?
+INSERT INTO session_inbox (session_id, sender_id, sender_name, subject, body, fingerprint, sent_at)
+SELECT ?, ?, ?, ?, ?, ?, ?
 WHERE (SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND delivered_at = 0) < ?
   AND (SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND sender_id = ? AND sent_at >= ?) < ?
   AND NOT EXISTS (
     SELECT 1 FROM session_inbox
      WHERE session_id = ? AND sender_id = ? AND fingerprint = ? AND sent_at >= ?
   )`,
-		msg.SessionID, msg.SenderID, msg.SenderName, msg.Body, msg.Fingerprint, sentAt,
+		msg.SessionID, msg.SenderID, msg.SenderName, msg.Subject, msg.Body, msg.Fingerprint, sentAt,
 		msg.SessionID, limits.QueueCap,
 		msg.SessionID, msg.SenderID, rateFrom, limits.RateCap,
 		msg.SessionID, msg.SenderID, msg.Fingerprint, dedupeFrom)
@@ -273,22 +274,7 @@ UPDATE session_inbox SET read_at = ?
 // Message reads back one message the given sender sent, so a sender can
 // confirm delivery without reading the recipient's screen.
 func (s *Store) Message(id int64, senderID string) (InboxMessage, error) {
-	msg := InboxMessage{ID: id, SenderID: senderID}
-	var sentAt, claimedAt, deliveredAt, droppedAt, unsubmittedAt, readAt int64
-	err := s.db.QueryRow(`
-SELECT session_id, sender_name, body, fingerprint, sent_at, claimed_at, delivered_at, dropped_at, unsubmitted_at, read_at
-  FROM session_inbox WHERE id = ? AND sender_id = ?`, id, senderID).
-		Scan(&msg.SessionID, &msg.SenderName, &msg.Body, &msg.Fingerprint, &sentAt, &claimedAt, &deliveredAt, &droppedAt, &unsubmittedAt, &readAt)
-	if err != nil {
-		return InboxMessage{}, err
-	}
-	msg.SentAt = decodeTime(sentAt)
-	msg.ClaimedAt = decodeTime(claimedAt)
-	msg.DeliveredAt = decodeTime(deliveredAt)
-	msg.DroppedAt = decodeTime(droppedAt)
-	msg.UnsubmittedAt = decodeTime(unsubmittedAt)
-	msg.ReadAt = decodeTime(readAt)
-	return msg, nil
+	return scanInboxMessage(s.db.QueryRow(`SELECT `+inboxColumns+` FROM session_inbox WHERE id = ? AND sender_id = ?`, id, senderID))
 }
 
 // QueuedCount is how many messages a session has waiting, which the sender
