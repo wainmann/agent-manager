@@ -122,6 +122,13 @@ class SelectionTests(unittest.TestCase):
             ssh_scenarios.select_archived_agent(self.sandbox)
         selected.assert_called_once()
 
+    def test_preview_box_counts_the_rows_under_the_detail_rule(self):
+        rule = '─' * 6
+        frame = '\n'.join([preview('header'), preview(rule), preview('detail'), preview(rule),
+                           preview('pane'), preview(''), preview(rule), preview('footer')])
+        self.assertEqual(scenarios.preview_box(frame), '6x2')
+        self.assertEqual(scenarios.preview_box(preview('Settings')), '')
+
     def test_rail_visibility_does_not_prove_selected_row(self):
         frame = 'wanted'.ljust(scenarios.RAIL_WIDTH) + 'other agent'
         self.assertFalse(scenarios.row_selected(frame, 'wanted'))
