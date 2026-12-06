@@ -5,6 +5,7 @@ package tmux
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -82,6 +83,112 @@ func promptHeadBinding(check string) [][]string {
 		{"set-option", "-g", promptHeadOption, "1"},
 		{"bind-key", "-n", "Left", "if-shell", "-F", agentPaneBindingTest, ask, "send-keys Left"},
 	}
+}
+
+// attachSizeHookIndex reserves a stable hook-array slot on tmux 3.0+ so
+// repeated EnsureBindings runs replace only the manager's entries without
+// clearing user-configured hooks or appending duplicates.
+const attachSizeHookIndex = "[99]"
+
+// tmuxDoubleQuote wraps s in double quotes for tmux's command parser.
+func tmuxDoubleQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// attachSizeHook restores automatic window sizing whenever an interactive
+// client attaches to or switches into a managed session whose window Resize
+// pinned to manual, including remote SSH attaches and plain tmux attach calls.
+// The check queries clients on #{session_name} rather than reading the
+// current-client #{client_control_mode} directly, because tmux 3.1 notification
+// hooks can resolve current-client against a different, more recently active
+// control client.
+func (d *Driver) attachSizeHook() [][]string {
+	bin := ShellQuote(strings.ReplaceAll(d.bin, "#", "##"))
+	script := "if " + bin + " -S #{q:socket_path} list-clients -t #{q:session_name} -F '##{client_control_mode}' 2>/dev/null | grep -qx 0; then " +
+		bin + " -S #{q:socket_path} set-window-option -q -t #{q:session_name} window-size latest; " +
+		bin + " -S #{q:socket_path} set-window-option -q -t #{q:session_name}:^ window-size latest; fi"
+	runCmd := "run-shell -b " + tmuxDoubleQuote(script)
+	action := "if-shell -F " + tmuxDoubleQuote(ownedBindingTest) + " " + tmuxDoubleQuote(runCmd)
+	return [][]string{
+		{"set-hook", "-g", "client-attached" + attachSizeHookIndex, action},
+		{"set-hook", "-g", "client-session-changed" + attachSizeHookIndex, action},
+	}
+}
+
+const geometryFormat = "#{window_panes} #{window_width} #{window_height} #{pane_width} #{pane_height} #{session_attached}"
+
+// hasInteractiveClient reports whether a non-control client is attached to
+// session id. When one is (such as a remote SSH attach), Resize leaves the
+// window to that client instead of re-pinning it to manual.
+func (d *Driver) hasInteractiveClient(id string, attached int) (bool, error) {
+	if attached == 0 {
+		return false, nil
+	}
+	out, err := d.run("list-clients", "-t", sessionName(id), "-F", "#{client_control_mode}")
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == "0" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// resizeWindow pins the window (and agent pane when split) and reads
+// #{session_attached} in the same command list. If an interactive client
+// attached between Resize's pre-check and resize-window, it restores automatic
+// sizing and returns ErrClientAttached so the session is not left pinned to
+// manual.
+func (d *Driver) resizeWindow(id string, windowWidth, windowHeight, paneWidth, paneHeight int, split bool) error {
+	commands := [][]string{
+		{"resize-window", "-t", windowTarget(id), "-x", strconv.Itoa(windowWidth), "-y", strconv.Itoa(windowHeight)},
+	}
+	if split {
+		commands = append(commands, []string{"resize-pane", "-t", PaneTarget(id), "-x", strconv.Itoa(paneWidth), "-y", strconv.Itoa(paneHeight)})
+	}
+	commands = append(commands, []string{"display-message", "-p", "-t", PaneTarget(id), "#{session_attached}"})
+	out, err := d.run(commandList(commands...)...)
+	if err != nil {
+		return err
+	}
+	attached, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return fmt.Errorf("tmux attached count %q for session %s: %w", strings.TrimSpace(out), id, err)
+	}
+	interactive, err := d.hasInteractiveClient(id, attached)
+	if err != nil {
+		return err
+	}
+	if interactive {
+		if restoreErr := d.PrepareAttach(id); restoreErr != nil {
+			return errors.Join(ErrClientAttached, restoreErr)
+		}
+		return ErrClientAttached
+	}
+	return nil
+}
+
+// listPanes fetches all panes and attached clients in a single tmux invocation.
+func (d *Driver) listPanes() (panesOut, clientsOut string, err error) {
+	boundary := rand.Text()
+	out, err := d.command(commandList(
+		[]string{"list-panes", "-a", "-F", panesFormat},
+		[]string{"display-message", "-p", boundary},
+		[]string{"list-clients", "-F", "#{session_name} #{client_control_mode}"},
+	)...).CombinedOutput()
+	if err != nil {
+		if noServer(string(out)) || strings.Contains(string(out), "no current target") {
+			return "", "", nil
+		}
+		return "", "", fmt.Errorf("tmux list-panes: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	panesOut, clientsOut, ok := strings.Cut(string(out), boundary+"\n")
+	if !ok {
+		return "", "", fmt.Errorf("tmux list panes: missing boundary in output: %q", strings.TrimSpace(string(out)))
+	}
+	return panesOut, clientsOut, nil
 }
 
 // requestAction leaves the request marker and detaches, as the one command
