@@ -36,6 +36,7 @@ type Group struct {
 type Session struct {
 	ID, Name, Tool, Directory, Group, Status, ParentID string
 	Archived                                           bool
+	Queued                                             int
 }
 
 // Connections holds the list and each host's state. gen counts list

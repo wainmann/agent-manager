@@ -18,8 +18,15 @@ func TestSnapshotHoldsWhatTheListsHoldPlusArchivedRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create terminal: %v", err)
 	}
-	if _, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"}); err != nil {
+	worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"})
+	if err != nil {
 		t.Fatalf("Create: %v", err)
+	}
+	for _, body := range []string{"first", "second"} {
+		msg := store.InboxMessage{SessionID: worker.ID, SenderID: h.caller.ID, SenderName: "lead", Body: body, Fingerprint: body, SentAt: time.Now()}
+		if _, err := h.store.Enqueue(msg, store.DefaultInboxLimits); err != nil {
+			t.Fatalf("Enqueue: %v", err)
+		}
 	}
 	archivedAgent := store.Session{ID: uuid.NewString()[:8], Name: "done-agent", Tool: "echoer", Cwd: h.caller.Cwd, Group: "backend", Status: status.Idle, Archived: true}
 	archivedShell := store.Session{ID: uuid.NewString()[:8], Name: "old-shell", Tool: "terminal", Cwd: h.caller.Cwd, Group: "backend", Status: status.Idle, Archived: true, ParentID: archivedAgent.ID}
@@ -42,6 +49,16 @@ func TestSnapshotHoldsWhatTheListsHoldPlusArchivedRows(t *testing.T) {
 	}
 	if !reflect.DeepEqual(snapshot.Sessions, listed) {
 		t.Fatalf("snapshot sessions = %+v\nlist = %+v", snapshot.Sessions, listed)
+	}
+	// Another manager reads the waiting count from here to badge the row.
+	for _, s := range snapshot.Sessions {
+		want := 0
+		if s.ID == worker.ID {
+			want = 2
+		}
+		if s.Queued != want {
+			t.Fatalf("%s queued = %d, want %d", s.Name, s.Queued, want)
+		}
 	}
 	if !slices.ContainsFunc(snapshot.Sessions, func(s Session) bool { return s.ID == archivedAgent.ID && s.Archived && !s.Running }) {
 		t.Fatalf("archived agent missing from %+v", snapshot.Sessions)
