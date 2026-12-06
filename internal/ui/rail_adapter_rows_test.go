@@ -1102,3 +1102,19 @@ func TestADeadRowWithAPendingEndOffersItsCancel(t *testing.T) {
 		t.Fatalf("Cancel kill on the dead row left %q pending", got.AfterTurn)
 	}
 }
+
+// The copy menu's directory is where the pane is now: a terminal that ran cd
+// copies the directory it moved to, not the one it launched in.
+func TestRailSnapshotCarriesTheLiveDirectory(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.workspace.sessions = []store.Session{{ID: "moved", Name: "moved", Tool: "terminal", Cwd: "/launch"}, {ID: "unread", Name: "unread", Tool: "terminal", Cwd: "/stored"}}
+	m.workspace.panes = map[string]tmux.Pane{"moved": {Path: "/launch/subdir"}}
+	got := map[string]string{}
+	for _, session := range m.railSnapshot().Sessions {
+		got[session.ID] = session.Cwd
+	}
+	if got["moved"] != "/launch/subdir" || got["unread"] != "/stored" {
+		t.Fatalf("rail directories = %v, want the live pane path and the stored one without a pane", got)
+	}
+}

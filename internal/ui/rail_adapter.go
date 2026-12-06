@@ -75,7 +75,7 @@ func (m *Model) railSnapshot() uirail.Snapshot {
 			Name:           session.Name,
 			DisplayName:    m.displayName(session),
 			Tool:           session.Tool,
-			Cwd:            session.Cwd,
+			Cwd:            m.sessionDir(session),
 			Group:          session.Group,
 			Status:         session.Status,
 			Archived:       session.Archived,
@@ -84,6 +84,7 @@ func (m *Model) railSnapshot() uirail.Snapshot {
 			LastStatusAt:   session.LastStatusAt,
 			LaunchAt:       session.LaunchTime(),
 			AgentSessionID: session.AgentSessionID,
+			Branch:         session.WorktreeBranch,
 			ParentID:       session.ParentID,
 			Prompt:         prompt,
 			PaneLine:       m.workspace.paneLines[session.ID],
@@ -527,6 +528,11 @@ func (m *Model) runRailIntent(intent uirail.Intent) (tea.Model, tea.Cmd) {
 		return m, m.openQuickMode()
 	case uirail.CopyReply:
 		return m.copyReplySelected()
+	case uirail.CopyValue:
+		copied := intent.Copy
+		return m, copyTextCmd(copied.Value, func(int) tea.Msg {
+			return valueCopiedMsg{notice: "copied the " + copied.What + " of " + copied.Session}
+		})
 	case uirail.CancelEnd:
 		return m.cancelEndSelected()
 	case uirail.OpenSettings:
