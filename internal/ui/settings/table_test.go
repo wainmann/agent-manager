@@ -87,3 +87,14 @@ func TestScrollStepMirrorsItsLines(t *testing.T) {
 		}
 	}
 }
+
+func TestScrollStepRowUsesTheSingularForOneLine(t *testing.T) {
+	for stored, want := range map[string]string{"1": "1 line", "3": "3 lines", "10": "10 lines"} {
+		s := openState(testContext())
+		s.ScrollStep = stored
+		lines := strings.Split(s.View(viewContext()).Body, "\n")
+		if !strings.Contains(lines[FieldScrollStep], want) || strings.Contains(lines[FieldScrollStep], want+"s") {
+			t.Errorf("scroll step %q paints %q, want %q", stored, lines[FieldScrollStep], want)
+		}
+	}
+}
