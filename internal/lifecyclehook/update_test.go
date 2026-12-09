@@ -2,6 +2,8 @@ package lifecyclehook
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -142,5 +144,52 @@ cat >> `+quote(out)+`.tmp && mv `+quote(out)+`.tmp `+quote(out)+"\n")
 	got := readFile(t, out)
 	if !strings.HasPrefix(got, "upgraded||v0.52.0|v0.53.0|\n") || !strings.Contains(got, `"update":{"current":"v0.53.0","previous":"v0.52.0"}`) {
 		t.Fatalf("hook saw %q", got)
+	}
+}
+
+func TestAnnounceUpdateAvailableKeepsStableAndNightlyMarkersApart(t *testing.T) {
+	st := openStore(t)
+	rec := &Recorder{}
+	for _, latest := range []string{"v0.53.0", "nightly-0a1b2c3d", "v0.53.0", "nightly-0a1b2c3d", "nightly-1a2b3c4d", "v0.54.0"} {
+		if err := AnnounceUpdateAvailable(st, rec, "v0.52.0", latest, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	for _, ev := range rec.Events() {
+		got = append(got, ev.Update.Latest)
+	}
+	want := []string{"v0.53.0", "nightly-0a1b2c3d", "nightly-1a2b3c4d", "v0.54.0"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("announced %v, want %v", got, want)
+	}
+}
+
+func TestLogAnnounceErrorWritesToHooksLog(t *testing.T) {
+	dir := t.TempDir()
+	LogAnnounceError(dir, EventUpgraded, nil)
+	if _, err := os.Stat(filepath.Join(dir, LogFile)); err == nil {
+		t.Fatal("no error wrote a log")
+	}
+	LogAnnounceError(dir, EventUpgraded, errors.New("database is locked"))
+	if got := readFile(t, filepath.Join(dir, LogFile)); !strings.HasSuffix(got, " upgraded: database is locked\n") {
+		t.Fatalf("log = %q", got)
+	}
+}
+
+func TestHookDoesNotInheritUpdateVariables(t *testing.T) {
+	for _, key := range []string{"AM_VERSION_CURRENT", "AM_VERSION_LATEST", "AM_VERSION_PREVIOUS", "AM_RELEASE_URL"} {
+		t.Setenv(key, "stale")
+	}
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out")
+	hook := script(t, "{ env | grep '^AM_VERSION_\\|^AM_RELEASE_URL='; echo ran; } | sort > "+quote(out)+"\n")
+	writeHooks(t, dir, EventSessionState, []string{hook}, "")
+	d, _ := openDispatcher(t, dir)
+	d.Emit(sessionEvent("s1", "working"))
+	waitUntil(t, func() bool { return readFile(t, out) != "" })
+	closeDispatcher(d, 3*time.Second)
+	if got := readFile(t, out); got != "ran\n" {
+		t.Fatalf("hook inherited %q", got)
 	}
 }

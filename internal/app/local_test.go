@@ -137,7 +137,7 @@ func TestOpenLocalRunsTheUpgradedHookOnceAfterTheVersionChanges(t *testing.T) {
 	}
 	dir := t.TempDir()
 	out := filepath.Join(dir, "out")
-	command := []string{"sh", "-c", `echo "$AM_EVENT $AM_VERSION_PREVIOUS $AM_VERSION_CURRENT" >> ` + out}
+	command := []string{"sh", "-c", `echo "$AM_EVENT $AM_VERSION_PREVIOUS $AM_VERSION_CURRENT" >> ` + tmux.ShellQuote(out)}
 	hooks := "schema_version = 1\n\n[[hooks.upgraded]]\ncommand = [\"sh\", \"-c\", " + strconv.Quote(command[2]) + "]\n"
 	if err := os.WriteFile(filepath.Join(dir, lifecyclehook.HooksFile), []byte(hooks), 0o600); err != nil {
 		t.Fatal(err)

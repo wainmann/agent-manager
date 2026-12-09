@@ -18,6 +18,15 @@ const (
 	updateNotifiedKey  = "hook_update_notified"
 )
 
+// Each build kind keeps its own update_available marker, so a stable and a
+// nightly manager on one profile do not replace each other's.
+func notifiedKey(latest string) string {
+	if update.IsNightly(latest) {
+		return updateNotifiedKey + "_nightly"
+	}
+	return updateNotifiedKey
+}
+
 // AnnounceUpgrade emits upgraded when this manager starts on a newer build
 // than the last one that recorded itself. The first start only records the
 // version, and a dev build records nothing. A compare-and-swap on the stored
@@ -57,11 +66,12 @@ func AnnounceUpdateAvailable(st *store.Store, events Emitter, current, latest, u
 	if latest == "" {
 		return nil
 	}
-	notified, err := st.Setting(updateNotifiedKey)
+	key := notifiedKey(latest)
+	notified, err := st.Setting(key)
 	if err != nil || notified == latest {
 		return err
 	}
-	won, err := st.SwapSetting(updateNotifiedKey, notified, latest)
+	won, err := st.SwapSetting(key, notified, latest)
 	if err != nil || !won {
 		return err
 	}

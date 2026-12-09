@@ -324,9 +324,9 @@ func (m *Model) announceUpdate(msg tea.Msg) tea.Cmd {
 	if !ok || found.Failed || found.Latest == "" {
 		return nil
 	}
-	st, events, version := m.services.store, m.services.events, m.release.Version
+	st, events, version, dir := m.services.store, m.services.events, m.release.Version, m.services.configDir
 	return func() tea.Msg {
-		_ = lifecyclehook.AnnounceUpdateAvailable(st, events, version, found.Latest, found.URL)
+		lifecyclehook.LogAnnounceError(dir, lifecyclehook.EventUpdateAvailable, lifecyclehook.AnnounceUpdateAvailable(st, events, version, found.Latest, found.URL))
 		return nil
 	}
 }
