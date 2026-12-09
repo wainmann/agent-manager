@@ -1,0 +1,146 @@
+package lifecyclehook
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAnnounceUpgradeRecordsTheFirstStartAndReportsLaterUpgrades(t *testing.T) {
+	st := openStore(t)
+	rec := &Recorder{}
+	steps := []struct {
+		version string
+		want    []UpdateInfo
+	}{
+		{"v0.52.0", nil},
+		{"v0.52.0", nil},
+		{"v0.53.0", []UpdateInfo{{Current: "v0.53.0", Previous: "v0.52.0"}}},
+		{"v0.53.0", nil},
+		{"v0.52.0", nil},
+		{"v0.53.0", []UpdateInfo{{Current: "v0.53.0", Previous: "v0.52.0"}}},
+		{"dev", nil},
+		{"v0.53.0", nil},
+	}
+	for _, step := range steps {
+		rec.Reset()
+		if err := AnnounceUpgrade(st, rec, step.version); err != nil {
+			t.Fatal(err)
+		}
+		var got []UpdateInfo
+		for _, ev := range rec.Events() {
+			if ev.Name != EventUpgraded || ev.Session.ID != "" {
+				t.Fatalf("event = %+v", ev)
+			}
+			got = append(got, *ev.Update)
+		}
+		if !slices.Equal(got, step.want) {
+			t.Fatalf("start on %s emitted %+v, want %+v", step.version, got, step.want)
+		}
+	}
+}
+
+func TestAnnounceUpgradeReportsOnceAcrossManagers(t *testing.T) {
+	st := openStore(t)
+	rec := &Recorder{}
+	if err := AnnounceUpgrade(st, rec, "v0.52.0"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := AnnounceUpgrade(st, rec, "v0.53.0"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := rec.Events(); len(got) != 1 {
+		t.Fatalf("events = %+v", got)
+	}
+}
+
+func TestAnnounceUpgradeCountsNightlyAndChannelMovesAsUpgrades(t *testing.T) {
+	st := openStore(t)
+	rec := &Recorder{}
+	for _, version := range []string{"v0.52.0", "nightly-0a1b2c3d", "nightly-1a2b3c4d", "v0.53.0"} {
+		if err := AnnounceUpgrade(st, rec, version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	for _, ev := range rec.Events() {
+		got = append(got, ev.Update.Previous+">"+ev.Update.Current)
+	}
+	want := []string{"v0.52.0>nightly-0a1b2c3d", "nightly-0a1b2c3d>nightly-1a2b3c4d", "nightly-1a2b3c4d>v0.53.0"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestAnnounceUpdateAvailableReportsEachLatestOnce(t *testing.T) {
+	st := openStore(t)
+	rec := &Recorder{}
+	calls := [][2]string{{"", ""}, {"v0.53.0", "https://github.com/x/y/releases/tag/v0.53.0"}, {"v0.53.0", "u"}, {"", ""}, {"v0.53.0", "u"}, {"v0.54.0", "u2"}}
+	for _, call := range calls {
+		if err := AnnounceUpdateAvailable(st, rec, "v0.52.0", call[0], call[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := rec.Events()
+	if len(got) != 2 || got[0].Name != EventUpdateAvailable || got[1].Name != EventUpdateAvailable {
+		t.Fatalf("events = %+v", got)
+	}
+	if *got[0].Update != (UpdateInfo{Current: "v0.52.0", Latest: "v0.53.0", URL: calls[1][1]}) || got[1].Update.Latest != "v0.54.0" {
+		t.Fatalf("updates = %+v %+v", got[0].Update, got[1].Update)
+	}
+}
+
+func TestUpdateEventsCarryEmptySessionFieldsAndTheVersions(t *testing.T) {
+	ev := Event{Name: EventUpdateAvailable, Update: &UpdateInfo{Current: "v0.52.0", Latest: "v0.53.0", URL: "https://github.com/x/y/releases/tag/v0.53.0"}}
+	var payload envelope
+	if err := json.Unmarshal(Line(ev, "v0.52.0"), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.V != EnvelopeVersion || payload.Event != EventUpdateAvailable || payload.Session != (sessionJSON{}) {
+		t.Fatalf("payload = %+v", payload)
+	}
+	if *payload.Update != (updateJSON{Current: "v0.52.0", Latest: "v0.53.0", URL: ev.Update.URL}) {
+		t.Fatalf("update = %+v", payload.Update)
+	}
+	env := Env(ev)
+	for _, want := range []string{"AM_EVENT=update_available", "AM_SESSION_ID=", "AM_VERSION_CURRENT=v0.52.0", "AM_VERSION_LATEST=v0.53.0", "AM_RELEASE_URL=" + ev.Update.URL} {
+		if !slices.Contains(env, want) {
+			t.Fatalf("env %q misses %q", env, want)
+		}
+	}
+	if joined := strings.Join(env, "\n"); strings.Contains(joined, "AM_VERSION_PREVIOUS") {
+		t.Fatalf("env = %q", env)
+	}
+	up := Env(Event{Name: EventUpgraded, Update: &UpdateInfo{Current: "v0.53.0", Previous: "v0.52.0"}})
+	if !slices.Contains(up, "AM_VERSION_PREVIOUS=v0.52.0") || !slices.Contains(up, "AM_VERSION_CURRENT=v0.53.0") || strings.Contains(strings.Join(up, "\n"), "AM_VERSION_LATEST") {
+		t.Fatalf("env = %q", up)
+	}
+	if raw := string(Line(sessionEvent("s1", "working"), "dev")); strings.Contains(raw, `"update"`) {
+		t.Fatalf("session event line = %s", raw)
+	}
+}
+
+func TestUpgradedHookGetsTheVersionsOnStdinAndInTheEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out")
+	hook := script(t, `printf '%s|%s|%s|%s|%s\n' "$AM_EVENT" "$AM_SESSION_ID" "$AM_VERSION_PREVIOUS" "$AM_VERSION_CURRENT" "$AM_VERSION_LATEST" > `+quote(out)+`.tmp
+cat >> `+quote(out)+`.tmp && mv `+quote(out)+`.tmp `+quote(out)+"\n")
+	writeHooks(t, dir, EventUpgraded, []string{hook}, "")
+	d, st := openDispatcher(t, dir)
+	for _, version := range []string{"v0.52.0", "v0.53.0"} {
+		if err := AnnounceUpgrade(st, d, version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitUntil(t, func() bool { return readFile(t, out) != "" })
+	closeDispatcher(d, 3*time.Second)
+	got := readFile(t, out)
+	if !strings.HasPrefix(got, "upgraded||v0.52.0|v0.53.0|\n") || !strings.Contains(got, `"update":{"current":"v0.53.0","previous":"v0.52.0"}`) {
+		t.Fatalf("hook saw %q", got)
+	}
+}

@@ -126,3 +126,37 @@ func TestCloseSaysItWaitsForARunningHook(t *testing.T) {
 		t.Fatalf("the hook was stopped instead of drained: %s", failures)
 	}
 }
+
+func TestOpenLocalRunsTheUpgradedHookOnceAfterTheVersionChanges(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	driver, err := tmux.NewWithSocket("amupgradetest-" + uuid.NewString()[:8])
+	if err != nil {
+		t.Fatalf("tmux driver: %v", err)
+	}
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out")
+	command := []string{"sh", "-c", `echo "$AM_EVENT $AM_VERSION_PREVIOUS $AM_VERSION_CURRENT" >> ` + out}
+	hooks := "schema_version = 1\n\n[[hooks.upgraded]]\ncommand = [\"sh\", \"-c\", " + strconv.Quote(command[2]) + "]\n"
+	if err := os.WriteFile(filepath.Join(dir, lifecyclehook.HooksFile), []byte(hooks), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"v0.52.0", "v0.53.0", "v0.53.0"} {
+		local, err := OpenLocal(dir, version, driver)
+		if err != nil {
+			t.Fatalf("OpenLocal: %v", err)
+		}
+		if _, err := local.Runtime.Store.ClaimHookShown(lifecyclehook.Fingerprint(lifecyclehook.EventUpgraded, command)); err != nil {
+			t.Fatal(err)
+		}
+		if err := local.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The first open claims the banner for the hook, and Close waits for
+	// the hook, so the log is complete here.
+	if raw, _ := os.ReadFile(out); string(raw) != "upgraded v0.52.0 v0.53.0\n" {
+		t.Fatalf("hook log = %q", raw)
+	}
+}

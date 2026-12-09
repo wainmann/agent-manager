@@ -13,6 +13,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/execution"
 	"github.com/YoanWai/agent-manager/internal/feed"
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/sysstat"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
@@ -1887,5 +1888,44 @@ func TestMovingAnOpenPanelMarksItsNoticeSeen(t *testing.T) {
 	m.drainEffects(t)
 	if got := unreadIDs(m.activeNotices()); got != nil {
 		t.Fatalf("unread after the open panel moved to the news = %v, want none", got)
+	}
+}
+
+func runCmd(cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	if batch, ok := cmd().(tea.BatchMsg); ok {
+		for _, c := range batch {
+			runCmd(c)
+		}
+	}
+}
+
+func TestSuccessfulReleaseCheckEmitsUpdateAvailableOncePerVersion(t *testing.T) {
+	m := buildModel(t)
+	rec := &lifecyclehook.Recorder{}
+	m.services.events = rec
+	m.release.Version = "v0.1.0"
+	route := func(msg uirelease.UpdateMsg) {
+		_, cmd, ok := m.routeNoticesMsg(msg)
+		if !ok {
+			t.Fatal("update message was not routed")
+		}
+		runCmd(cmd)
+	}
+	found := uirelease.UpdateMsg{Latest: "v0.2.0", URL: "https://github.com/YoanWai/agent-manager/releases/tag/v0.2.0"}
+	route(found)
+	route(found)
+	route(uirelease.UpdateMsg{})
+	route(uirelease.UpdateMsg{Latest: "v0.3.0", Failed: true, Err: errors.New("offline")})
+	got := rec.Events()
+	if len(got) != 1 || got[0].Name != lifecyclehook.EventUpdateAvailable || got[0].Session.ID != "" ||
+		*got[0].Update != (lifecyclehook.UpdateInfo{Current: "v0.1.0", Latest: "v0.2.0", URL: found.URL}) {
+		t.Fatalf("events = %+v", got)
+	}
+	route(uirelease.UpdateMsg{Latest: "v0.3.0", URL: "u"})
+	if got := rec.Events(); len(got) != 2 || got[1].Update.Latest != "v0.3.0" {
+		t.Fatalf("events = %+v", got)
 	}
 }
