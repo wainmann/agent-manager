@@ -38,7 +38,11 @@ const (
 	// MouseSetting is app-wide mouse reporting: "off" gives the rail and
 	// content column back to the terminal's own click-drag text selection,
 	// anything else leaves it on (the default).
-	MouseSetting    = "mouse_mode"
+	MouseSetting = "mouse_mode"
+	// ListWheelScrollSetting is the rail's wheel: "off" keeps a wheel notch
+	// or trackpad scroll from stepping the session selection while mouse
+	// reporting stays on for clicks. Anything else leaves it on (default).
+	ListWheelScrollSetting = "list_wheel_scroll"
 	WorktreeSetting = "worktree_default"
 	// BaseFetchSetting is the fetch ahead of a worktree spawn: "off" skips
 	// it, anything else fetches (the default).
@@ -228,6 +232,17 @@ func FromSnapshot(s Snapshot) State {
 		}
 	}
 	return state
+}
+
+// WheelMovesSelection reports whether a wheel notch over the rail steps the
+// session selection. Mouse reporting off hands the wheel to the terminal's
+// own scrollback, and list_wheel_scroll off keeps the selection put while
+// clicks still reach the rail.
+func WheelMovesSelection(mouseDisabled, listWheelScrollOff bool) bool {
+	if mouseDisabled || listWheelScrollOff {
+		return false
+	}
+	return true
 }
 
 // Busy reports a dialog a fresh store read must not rebuild: one with
