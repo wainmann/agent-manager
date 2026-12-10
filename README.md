@@ -188,6 +188,10 @@ Bug reports, feature ideas, and pull requests are welcome. See [CONTRIBUTING.md]
 
 <p align="center"><sub>Tooling provided by <a href="https://www.jetbrains.com/community/opensource/">JetBrains</a>.</sub></p>
 
+## Code signing policy
+
+See the [Code signing policy](docs/code-signing.md) for signing scope, team roles, and privacy.
+
 ## License
 
 [Apache-2.0](LICENSE)
