@@ -193,3 +193,39 @@ func TestHookDoesNotInheritUpdateVariables(t *testing.T) {
 		t.Fatalf("hook inherited %q", got)
 	}
 }
+
+func TestAnnounceUpdateAvailableGivesTheClaimBackWhenTheDispatcherIsShutDown(t *testing.T) {
+	st := openStore(t)
+	stopped, _ := openDispatcher(t, t.TempDir())
+	closeDispatcher(stopped, 3*time.Second)
+	if err := AnnounceUpdateAvailable(st, stopped, "v0.52.0", "v0.53.0", "u"); err != nil {
+		t.Fatal(err)
+	}
+	if marker, err := st.Setting(updateNotifiedKey); err != nil || marker != "" {
+		t.Fatalf("marker after a refused event = %q, %v", marker, err)
+	}
+	rec := &Recorder{}
+	for range 2 {
+		if err := AnnounceUpdateAvailable(st, rec, "v0.52.0", "v0.53.0", "u"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := rec.Events(); len(got) != 1 || got[0].Update.Latest != "v0.53.0" {
+		t.Fatalf("later check announced %+v", got)
+	}
+}
+
+func TestAnnounceUpdateAvailableGivesBackOnlyItsOwnClaim(t *testing.T) {
+	st := openStore(t)
+	stopped, _ := openDispatcher(t, t.TempDir())
+	closeDispatcher(stopped, 3*time.Second)
+	if err := st.SetSetting(updateNotifiedKey, "v0.52.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := AnnounceUpdateAvailable(st, stopped, "v0.51.0", "v0.53.0", "u"); err != nil {
+		t.Fatal(err)
+	}
+	if marker, err := st.Setting(updateNotifiedKey); err != nil || marker != "v0.52.0" {
+		t.Fatalf("rollback left marker %q, %v", marker, err)
+	}
+}

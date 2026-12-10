@@ -75,6 +75,24 @@ func AnnounceUpdateAvailable(st *store.Store, events Emitter, current, latest, u
 	if err != nil || !won {
 		return err
 	}
-	events.Emit(Event{Name: EventUpdateAvailable, Update: &UpdateInfo{Current: current, Latest: latest, URL: url}})
-	return nil
+	if emitAccepted(events, Event{Name: EventUpdateAvailable, Update: &UpdateInfo{Current: current, Latest: latest, URL: url}}) {
+		return nil
+	}
+	// The dispatcher refused the event, as it does once it is shutting down.
+	// Give the claim back so a later check reports the version.
+	_, err = st.SwapSetting(key, latest, notified)
+	return err
+}
+
+// accepting is an Emitter that says whether it queued the event.
+type accepting interface {
+	TryEmit(Event) bool
+}
+
+func emitAccepted(events Emitter, ev Event) bool {
+	if a, ok := events.(accepting); ok {
+		return a.TryEmit(ev)
+	}
+	events.Emit(ev)
+	return true
 }
