@@ -63,7 +63,7 @@ each of these with the reason behind it.
 
 ## Setup
 
-You need Go 1.27.4+ and tmux.
+You need Go 1.27.5+ and tmux.
 
 ```bash
 git clone https://github.com/wainmann/agent-manager.git
