@@ -5,13 +5,25 @@
   </picture>
 </h1>
 
-<p align="center"><b>The fastest developer workflow for every AI coding agent.</b></p>
-
-<p align="center">agent manager is a local terminal app that connects to your existing subscriptions and tools.</p>
-
 <p align="center">
   English · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a>
 </p>
+
+agent-manager runs all your AI coding agents in one terminal and shows which ones are working, waiting, or done.
+
+![three agents spawned from the quick prompt bar, one each on Claude Code, Codex and Gemini CLI, tab picking the CLI each time, each new agent landing in the list](docs/demo.gif)
+
+## Quick start
+
+```bash
+brew install agent-manager   # Homebrew (macOS / Linux)
+curl -fsSL https://github.com/wainmann/agent-manager/releases/latest/download/install.sh | sh   # install script (macOS / Linux / WSL2)
+agent-manager                # run
+```
+
+<p align="center"><b>The fastest developer workflow for every AI coding agent.</b></p>
+
+<p align="center">agent manager is a local terminal app that connects to your existing subscriptions and tools.</p>
 
 <p align="center">
   <a href="https://peerlist.io/yoanwai/project/agent-manager" target="_blank" rel="noopener noreferrer">
@@ -39,8 +51,6 @@
   <a href="https://pkg.go.dev/github.com/YoanWai/agent-manager"><img src="https://img.shields.io/badge/go.dev-reference-007d9c?style=for-the-badge&logo=go&logoColor=white" alt="Go package reference"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/wainmann/agent-manager?style=for-the-badge&label=license&labelColor=1f2328&color=59636e" alt="licence"></a>
 </p>
-
-![three agents spawned from the quick prompt bar, one each on Claude Code, Codex and Gemini CLI, tab picking the CLI each time, each new agent landing in the list](docs/demo.gif)
 
 Claude Code, Codex, OpenCode, Grok, Gemini CLI, Antigravity CLI, Pi, Command Code, Hermes Agent, Muse Code, Oh My Pi, Cursor CLI, Kiro CLI, and GitHub Copilot CLI run side by side. Each tool runs in its own persistent tmux session.
 
@@ -95,6 +105,26 @@ scoop install yoanwai/agent-manager
 ```
 
 Prebuilt binaries for every platform are on [Releases](https://github.com/wainmann/agent-manager/releases). [docs/install.md](docs/install.md) covers dependencies, checking a download, updating and uninstalling.
+
+## Setup prompt
+
+Paste this into your coding assistant to install and set up agent-manager:
+
+```text
+Install and set up agent-manager on my machine. Read the install guide first:
+https://github.com/wainmann/agent-manager/blob/main/docs/install.md
+
+1. Check that tmux 3.1 or newer and git are installed, and tell me if either is missing.
+2. Install agent-manager with the method that fits my system. On macOS or Linux use
+   `brew install agent-manager` or
+   `curl -fsSL https://github.com/wainmann/agent-manager/releases/latest/download/install.sh | sh`.
+   On Windows use Scoop or the install.ps1 script from the install guide.
+3. Run `agent-manager --version` and show me the version.
+4. Tell me how to open it (`agent-manager`), and that the first launch opens a setup that
+   picks my agents, layout, density and theme.
+
+Ask me before each step that installs or changes anything.
+```
 
 ## Usage
 

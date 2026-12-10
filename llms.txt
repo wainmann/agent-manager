@@ -1,0 +1,26 @@
+# agent-manager
+
+> agent-manager is a local terminal app, a Go TUI on top of tmux, that runs all your AI coding agents side by side in one list with live status. It connects to your existing subscriptions and tools, and each session runs your own installed CLI as is.
+
+agent-manager is free and open source under the Apache-2.0 license. It runs on macOS, Linux, Windows (with psmux) and WSL2, and needs tmux 3.1+ and git.
+
+## Docs
+
+- [README](https://github.com/wainmann/agent-manager/blob/main/README.md): what agent-manager does, quick start, supported tools, install and keys
+- [Install](https://github.com/wainmann/agent-manager/blob/main/docs/install.md): every install method, dependencies, checking a download, updating and uninstalling
+- [Usage](https://github.com/wainmann/agent-manager/blob/main/docs/usage.md): first run, every key, quick prompt mode, review, groups, worktrees and MCP
+- [Configuration](https://github.com/wainmann/agent-manager/blob/main/docs/configuration.md): Settings, the editor and the key tables
+- [Docs site](https://agent-manager.dev/docs/): the full documentation on agent-manager.dev
+
+## Install
+
+- [Homebrew](https://formulae.brew.sh/formula/agent-manager): `brew install agent-manager`
+- Install script (macOS, Linux, WSL2): `curl -fsSL https://github.com/wainmann/agent-manager/releases/latest/download/install.sh | sh`
+- [Releases](https://github.com/wainmann/agent-manager/releases): prebuilt binaries for every platform
+
+## For agents
+
+- [AGENTS.md](https://github.com/wainmann/agent-manager/blob/main/AGENTS.md): project notes for coding agents working in this repository
+- [agent-manager skill](https://github.com/wainmann/agent-manager/blob/main/skills/agent-manager/SKILL.md): how an agent runs and drives agent-manager sessions
+- [agent-manager.dev llms.txt](https://agent-manager.dev/llms.txt): the docs site index for agents
+- [Documentation MCP server](https://agent-manager.dev/mcp): query the documentation over MCP
