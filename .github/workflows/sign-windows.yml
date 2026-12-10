@@ -80,6 +80,7 @@ jobs:
           path: ${{ runner.temp }}/unsigned/
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
       - if: steps.config.outputs.enabled == 'true'
         uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
@@ -103,3 +104,4 @@ jobs:
           path: ${{ runner.temp }}/signed/
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
