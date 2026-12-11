@@ -6,9 +6,12 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/update"
 	"github.com/getsentry/sentry-go"
 )
 
@@ -56,7 +59,7 @@ func (reporter *Reporter) Capture() {
 			dsn = DefaultDSN
 		}
 		client, err := sentry.NewClient(sentry.ClientOptions{
-			Dsn: dsn, Release: reporter.release,
+			Dsn: dsn, Release: reporter.release, Environment: reporter.environment(),
 			AttachStacktrace: true, MaxBreadcrumbs: -1,
 			EnableTracing: false, Transport: reporter.transport,
 			DisableClientReports: true, DisableTelemetryBuffer: true,
@@ -76,16 +79,29 @@ func (reporter *Reporter) Capture() {
 }
 
 var appFunction = regexp.MustCompile(`^(main|github\.com/YoanWai/agent-manager/internal/[a-z/]+)\.[A-Za-z0-9_.*()]+$`)
-var releaseVersion = regexp.MustCompile(`^(dev|[0-9]+\.[0-9]+\.[0-9]+(?:[.-][A-Za-z0-9.-]+)?)$`)
+
+func (reporter *Reporter) environment() string {
+	if update.IsRelease(reporter.release) {
+		return "release"
+	}
+	return "dev"
+}
 
 func (reporter *Reporter) scrub(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
-	release := "dev"
-	if releaseVersion.MatchString(reporter.release) {
-		release = reporter.release
+	cfg, err := config.Default()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "agent-manager: could not load crash reporting redactions")
+		return nil
 	}
+	names := cfg.ToolNames()
+	for index, name := range names {
+		names[index] = strings.ReplaceAll(regexp.QuoteMeta(name), "-", "[-_ ]?")
+	}
+	cliNames := regexp.MustCompile("(?i)" + strings.Join(names, "|"))
+	release := reporter.release
 	clean := &sentry.Event{
 		EventID: event.EventID, Timestamp: event.Timestamp,
-		Level: sentry.LevelFatal, Platform: "go", Release: release,
+		Level: sentry.LevelFatal, Platform: "go", Release: release, Environment: reporter.environment(),
 		Tags:     map[string]string{"release": release, "os": runtime.GOOS, "arch": runtime.GOARCH},
 		Contexts: map[string]sentry.Context{"os": {"name": runtime.GOOS}, "device": {"arch": runtime.GOARCH}},
 	}
@@ -98,7 +114,7 @@ func (reporter *Reporter) scrub(event *sentry.Event, _ *sentry.EventHint) *sentr
 		for _, frame := range original.Stacktrace.Frames {
 			function := frame.Module + "." + frame.Function
 			if appFunction.MatchString(function) {
-				frames = append(frames, sentry.Frame{Function: function, Lineno: frame.Lineno, InApp: true})
+				frames = append(frames, sentry.Frame{Function: cliNames.ReplaceAllString(function, "<CLI>"), Lineno: frame.Lineno, InApp: true})
 			}
 		}
 	}

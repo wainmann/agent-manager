@@ -31,13 +31,15 @@ also disable it. `AGENT_MANAGER_SENTRY_DSN` selects another Sentry destination
 only when reporting is enabled.
 
 Opted-in panic reports go to Sentry's EU region by default. Reports contain
-application function names and line numbers, the application version, OS and
-CPU architecture, plus an event ID and timestamp. Panic messages and types,
-paths (including home and working directories), frame variables and source
-snippets, session and tmux identifiers, command arguments, environment values,
+application function names and line numbers, the application version,
+release/dev environment, OS and CPU architecture, plus an event ID and
+timestamp. Panic messages and types, paths (including home and working
+directories), frame variables and source snippets, agent names, agent CLI
+names, session and tmux identifiers, command arguments, environment values,
 hostnames, user and request data, module lists, extra data and breadcrumbs are
-omitted. This allowlist also removes tokens and personal data contained in those
-fields. Sentry receives the connection's IP address and standard request metadata.
+omitted. This allowlist also removes tokens and personal data contained in
+those fields. CLI names in stack symbols are replaced with `<CLI>`. Sentry
+receives the connection's IP address and standard request metadata.
 Normal errors, logs, analytics, tracing and release health are not collected.
 Bubble Tea command panics caught inside its own recovery can only include the
 reporting call's stack, rather than the original panic stack.

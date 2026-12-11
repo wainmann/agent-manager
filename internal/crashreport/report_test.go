@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/getsentry/sentry-go"
 )
 
@@ -155,5 +156,68 @@ func TestScrubAllowlist(t *testing.T) {
 	}
 	if len(clean.Tags) != 3 || len(clean.Contexts) != 2 {
 		t.Fatal("unexpected metadata")
+	}
+}
+
+func TestBuildEnvironment(t *testing.T) {
+	t.Setenv("AGENT_MANAGER_CRASH_REPORTS", "1")
+	t.Setenv("AGENT_MANAGER_SENTRY_DSN", "https://public@example.invalid/42")
+	t.Setenv("SENTRY_ENVIRONMENT", "private-environment")
+	for _, test := range []struct{ version, environment string }{
+		{"1.2.3", "release"}, {"nightly-abcdef01", "release"},
+		{"dev", "dev"}, {"1.2.3-2-gabcdef01-dirty", "dev"},
+	} {
+		t.Run(test.version, func(t *testing.T) {
+			reporter := New(test.version, nil)
+			transport := &memoryTransport{}
+			reporter.transport = transport
+			reporter.Capture()
+			if len(transport.events) != 1 {
+				t.Fatal("panic event missing")
+			}
+			event := transport.events[0]
+			if transport.options.Environment != test.environment || event.Environment != test.environment {
+				t.Fatalf("environment = %q / %q, want %q", transport.options.Environment, event.Environment, test.environment)
+			}
+			if transport.options.Release != test.version || event.Release != test.version {
+				t.Fatal("application version changed")
+			}
+		})
+	}
+}
+
+func TestAgentNamesAreOmitted(t *testing.T) {
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	private := append(cfg.AgentToolNames(), "private-agent-name", "private-session-name")
+	secret := strings.Join(private, " ")
+	reporter := New("1.2.3", nil)
+	event := &sentry.Event{
+		Message: secret, Transaction: secret,
+		Tags:        map[string]string{"agent": secret},
+		Contexts:    map[string]sentry.Context{"session": {"name": secret}},
+		Breadcrumbs: []*sentry.Breadcrumb{{Message: secret}},
+		Exception: []sentry.Exception{{Type: secret, Value: secret, Stacktrace: &sentry.Stacktrace{Frames: []sentry.Frame{
+			{Function: secret, Module: secret, Filename: secret, AbsPath: secret, Vars: map[string]any{"agent": secret}},
+		}}}},
+	}
+	for _, name := range cfg.AgentToolNames() {
+		event.Exception[0].Stacktrace.Frames = append(event.Exception[0].Stacktrace.Frames,
+			sentry.Frame{Module: "main", Function: strings.ReplaceAll(name, "-", "") + "Session", Lineno: 42})
+	}
+	clean := reporter.scrub(event, nil)
+	if len(clean.Exception[0].Stacktrace.Frames) != len(cfg.AgentToolNames()) {
+		t.Fatal("safe stack locations lost")
+	}
+	payload, err := json.Marshal(clean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range private {
+		if strings.Contains(string(payload), name) {
+			t.Errorf("payload leaks agent or session name %q", name)
+		}
 	}
 }
