@@ -125,6 +125,8 @@ var table = []Setting{
 		Flag: func(s *State) *bool { return &s.Notifications }, True: "on", False: "off"},
 	{Spec: Spec{Key: NotifyFinishedSetting, Values: onOff, Default: "off", Row: "notify on finish"}, Field: FieldNotifyFinish,
 		Flag: func(s *State) *bool { return &s.NotifyFinished }, True: "on", False: "off"},
+	{Spec: Spec{Key: CrashReportsSetting, Values: onOff, Default: "off", Row: "crash reports"}, Field: FieldCrashReports,
+		Flag: func(s *State) *bool { return &s.CrashReports }, True: "on", False: "off"},
 	{Spec: Spec{Key: NotifyCommandSetting}},
 	{Spec: Spec{Key: EditorSetting, Row: "editor"}, Field: FieldEditor},
 	{Spec: Spec{Key: HiddenToolsSetting, List: true, Row: "CLIs"}, Field: FieldCLIs},

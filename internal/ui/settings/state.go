@@ -45,6 +45,7 @@ const (
 	BaseFetchSetting      = "worktree_fetch"
 	CoordinationSetting   = "coordination"
 	NotificationsSetting  = "notifications"
+	CrashReportsSetting   = "crash_reports"
 	NotifyFinishedSetting = "notify_finished"
 	// NotifyCommandSetting is the leftover of the shell command an older
 	// release ran on a notification. It stays so an old export still
@@ -80,6 +81,7 @@ const (
 	FieldCoordination
 	FieldNotify
 	FieldNotifyFinish
+	FieldCrashReports
 	FieldEditor
 	FieldKeybindings
 	FieldCLIs
@@ -114,6 +116,7 @@ type State struct {
 	WorktreeDefault bool
 	BaseFetch       bool
 	Proactive       bool
+	CrashReports    bool
 	Notifications   bool
 	NotifyFinished  bool
 	ThemeAuto       bool

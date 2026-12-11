@@ -21,7 +21,27 @@ project's message feed. Depending on the installation method, it also checks
 package availability through Homebrew, Scoop, the Arch User Repository, or
 mise. These requests expose the connection's IP address and standard request
 metadata to the receiving services. They do not include session contents or
-prompts. agent-manager does not send analytics or crash reports.
+prompts. agent-manager does not send analytics.
+
+Crash reporting is off by default. Opt in with the **crash reports** row in
+Settings or `agent-manager settings set crash_reports on`. Set it to `off` to
+opt out. `AGENT_MANAGER_CRASH_REPORTS=1` or `true` enables reporting, and `0` or
+`false` disables it, overriding the stored choice. Other environment values
+also disable it. `AGENT_MANAGER_SENTRY_DSN` selects another Sentry destination
+only when reporting is enabled.
+
+Opted-in panic reports go to Sentry's EU region by default. Reports contain
+application function names and line numbers, the application version, OS and
+CPU architecture, plus an event ID and timestamp. Panic messages and types,
+paths (including home and working directories), frame variables and source
+snippets, session and tmux identifiers, command arguments, environment values,
+hostnames, user and request data, module lists, extra data and breadcrumbs are
+omitted. This allowlist also removes tokens and personal data contained in those
+fields. Sentry receives the connection's IP address and standard request metadata.
+Normal errors, logs, analytics, tracing and release health are not collected.
+Bubble Tea command panics caught inside its own recovery can only include the
+reporting call's stack, rather than the original panic stack.
+See [Configuration](configuration.md#crash-reports) for the controls.
 
 User-requested operations can make additional network connections, including
 updates and provenance verification, dependency installation, SSH connections,
@@ -30,4 +50,5 @@ own services under their own privacy policies and user configuration.
 
 Service privacy policies include [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
 [Homebrew](https://docs.brew.sh/Analytics#data),
-and [Arch Linux](https://terms.archlinux.org/docs/privacy-policy/).
+[Arch Linux](https://terms.archlinux.org/docs/privacy-policy/),
+and [Sentry](https://sentry.io/privacy/).

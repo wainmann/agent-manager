@@ -191,6 +191,7 @@ Bug reports, feature ideas, and pull requests are welcome. See [CONTRIBUTING.md]
 ## Code signing policy
 
 See the [Code signing policy](docs/code-signing.md) for signing scope, team roles, and privacy.
+Crash reports are off by default. [Opt in through Settings or the shell](docs/configuration.md#crash-reports).
 
 ## License
 

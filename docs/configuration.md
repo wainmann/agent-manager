@@ -4,6 +4,33 @@ Everything you can change lives in Settings (`s` by default): the keys, the edit
 
 The **editor** row picks the command `o` opens a directory in (see [Opening the editor](usage.md#opening-the-editor)), and the **keybindings** row opens the [key picker](#key-bindings). Panes are polled every two seconds for status, preview, and stats.
 
+## Crash reports
+
+Crash reporting is strictly opt-in and off by default. The **crash reports** row
+in Settings stores `crash_reports` in `state.db`, with values `on` and `off`.
+The shell reads and writes the same choice:
+
+```bash
+agent-manager settings set crash_reports on
+agent-manager settings get crash_reports
+agent-manager settings set crash_reports off
+```
+
+The preference is read when a panic is reported, so a saved change applies
+without restarting, including a change made from another process.
+
+- `AGENT_MANAGER_CRASH_REPORTS=1` or `true` enables reporting.
+- `AGENT_MANAGER_CRASH_REPORTS=0` or `false` disables reporting even when the
+  stored setting is `on`. Any other set value also disables it.
+- `AGENT_MANAGER_SENTRY_DSN` overrides the default Sentry EU destination only
+  when opted in. It does not enable reporting by itself.
+
+Reporting initializes Sentry only after an opted-in panic and waits up to two
+seconds to flush it. It preserves panic propagation and Bubble Tea's terminal
+restoration and exit behavior. Reports contain a minimal application stack,
+version, OS and architecture. See [Privacy](code-signing.md#privacy) for the
+allowlist and Sentry's privacy policy.
+
 ## Lifecycle hooks
 
 `hooks.toml` in the config directory runs commands after a lifecycle event is stored. There is no Settings row for it. `agent-manager hooks` prints the file, and `agent-manager hooks --json` prints the same facts as JSON. A missing file is normal and exits 0. A file the manager refuses exits 1.

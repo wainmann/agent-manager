@@ -14,6 +14,7 @@ require (
 	github.com/charmbracelet/x/term v0.2.2
 	github.com/distatus/battery v0.11.0
 	github.com/ebitengine/purego v0.11.3
+	github.com/getsentry/sentry-go v0.50.1
 	github.com/golang/snappy v1.0.0
 	github.com/google/uuid v1.6.0
 	github.com/in-toto/attestation v1.2.0

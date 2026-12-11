@@ -19,6 +19,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/cli"
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/crashreport"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/mcpserver"
@@ -64,6 +65,8 @@ func main() {
 	info, hasInfo := debug.ReadBuildInfo()
 	version = resolveVersion(version, info, hasInfo)
 	update.SetBuildSource(buildSource)
+	reporter := crashreport.New(version, crashReportsEnabled)
+	defer reporter.Repanic()
 
 	// The macOS notifier bundle runs a copy of this binary; a click on a
 	// banner relaunches it with no arguments at all.
@@ -117,7 +120,7 @@ func main() {
 		}
 		return
 	}
-	if err := run(); err != nil {
+	if err := run(reporter); err != nil {
 		fmt.Fprintln(os.Stderr, "agent-manager:", err)
 		os.Exit(1)
 	}
@@ -349,7 +352,7 @@ func programFilter(_ tea.Model, msg tea.Msg) tea.Msg {
 	return ui.ReadColorScheme(ui.ReadExtendedKey(msg))
 }
 
-func run() (resultErr error) {
+func run(reporter *crashreport.Reporter) (resultErr error) {
 	dir, err := config.Dir()
 	if err != nil {
 		return err
@@ -381,7 +384,7 @@ func run() (resultErr error) {
 	// scrolls the host's scrollback out from under the manager nor arrives
 	// as an arrow key that walks the session cursor. Alternate scroll is
 	// cleared too: a crashed earlier run can leave it set.
-	program := tea.NewProgram(model,
+	program := tea.NewProgram(crashModel{Model: model, reporter: reporter},
 		tea.WithAltScreen(),
 		tea.WithFPS(120),
 		tea.WithMouseCellMotion(),
@@ -419,6 +422,12 @@ func run() (resultErr error) {
 	}
 	defer stopRuntime()
 	final, runErr := program.Run()
+	if errors.Is(runErr, tea.ErrProgramPanic) {
+		reporter.Capture()
+	}
+	if wrapped, ok := final.(crashModel); ok {
+		final = wrapped.Model
+	}
 	catalog.StopAll()
 	ui.ResetTerminalColors()
 	ui.ResetPointer()
