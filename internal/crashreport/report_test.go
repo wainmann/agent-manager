@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -109,8 +110,18 @@ func TestDSNOverrideAndRepanic(t *testing.T) {
 	if transport.options.EnableTracing || transport.options.MaxBreadcrumbs != -1 {
 		t.Fatal("unexpected data collection")
 	}
-	if len(transport.events[0].Exception[0].Stacktrace.Frames) == 0 {
-		t.Fatal("panic stack missing")
+	frames := transport.events[0].Exception[0].Stacktrace.Frames
+	foundSource := false
+	for _, frame := range frames {
+		if frame.AbsPath != "" {
+			t.Fatal("absolute source path leaked")
+		}
+		if frame.Filename == "internal/crashreport/report_test.go" {
+			foundSource = true
+		}
+	}
+	if !foundSource {
+		t.Fatal("repo-relative panic source missing")
 	}
 }
 
@@ -203,14 +214,7 @@ func TestAgentNamesAreOmitted(t *testing.T) {
 			{Function: secret, Module: secret, Filename: secret, AbsPath: secret, Vars: map[string]any{"agent": secret}},
 		}}}},
 	}
-	for _, name := range cfg.AgentToolNames() {
-		event.Exception[0].Stacktrace.Frames = append(event.Exception[0].Stacktrace.Frames,
-			sentry.Frame{Module: "main", Function: strings.ReplaceAll(name, "-", "") + "Session", Lineno: 42})
-	}
 	clean := reporter.scrub(event, nil)
-	if len(clean.Exception[0].Stacktrace.Frames) != len(cfg.AgentToolNames()) {
-		t.Fatal("safe stack locations lost")
-	}
 	payload, err := json.Marshal(clean)
 	if err != nil {
 		t.Fatal(err)
@@ -219,5 +223,67 @@ func TestAgentNamesAreOmitted(t *testing.T) {
 		if strings.Contains(string(payload), name) {
 			t.Errorf("payload leaks agent or session name %q", name)
 		}
+	}
+}
+
+func TestStackIdentifiersArePreserved(t *testing.T) {
+	reporter := New("1.2.3", nil)
+	for _, function := range []string{"pick", "api", "Pipeline", "compose", "complete", "terminal", "ClaudeTranscriptPath"} {
+		event := &sentry.Event{Exception: []sentry.Exception{{Stacktrace: &sentry.Stacktrace{Frames: []sentry.Frame{
+			{Module: "main", Function: function, Filename: "main.go", Lineno: 42},
+		}}}}}
+		clean := reporter.scrub(event, nil)
+		frame := clean.Exception[0].Stacktrace.Frames[0]
+		if frame.Function != "main."+function || frame.Filename != "main.go" || frame.Lineno != 42 {
+			t.Fatalf("stack identifier changed: %+v", frame)
+		}
+	}
+}
+
+func TestRelativeFilename(t *testing.T) {
+	const module = "github.com/YoanWai/agent-manager/internal/ui"
+	for _, test := range []struct{ name, root, filename, want string }{
+		{"linux", "/home/builder/private/checkout", "/home/builder/private/checkout/internal/ui/updates.go", "internal/ui/updates.go"},
+		{"macos", "/Users/builder/private/checkout", "/Users/builder/private/checkout/internal/ui/updates.go", "internal/ui/updates.go"},
+		{"windows", `C:\Users\builder\private\checkout`, `C:\Users\builder\private\checkout\internal\ui\updates.go`, "internal/ui/updates.go"},
+		{"module", "/unused", "github.com/YoanWai/agent-manager/internal/ui/updates.go", "internal/ui/updates.go"},
+		{"module-prefix", "/unused", "/home/builder/go/src/github.com/YoanWai/agent-manager/internal/ui/updates.go", "internal/ui/updates.go"},
+		{"relative", "/unused", "internal/ui/updates.go", "internal/ui/updates.go"},
+		{"unrelated", "/build/checkout", "/home/private/internal/ui/updates.go", ""},
+		{"sibling", "/build/checkout", "/build/checkout-private/internal/ui/updates.go", ""},
+		{"traversal", "/build/checkout", "/build/checkout/internal/ui/../../private.go", ""},
+		{"other-package", "/build/checkout", "/build/checkout/internal/config/config.go", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, frame := range []sentry.Frame{{Module: module, AbsPath: test.filename}, {Module: module, Filename: test.filename}} {
+				if got := relativeFilename(frame, test.root); got != test.want {
+					t.Fatalf("filename = %q, want %q", got, test.want)
+				}
+			}
+		})
+	}
+}
+
+func TestScrubKeepsRepoRelativeFilename(t *testing.T) {
+	_, source, _, _ := runtime.Caller(0)
+	root := strings.TrimSuffix(strings.ReplaceAll(source, `\`, "/"), "/internal/crashreport/report_test.go")
+	reporter := New("1.2.3", nil)
+	event := &sentry.Event{Exception: []sentry.Exception{{Stacktrace: &sentry.Stacktrace{Frames: []sentry.Frame{
+		{Module: "github.com/YoanWai/agent-manager/internal/ui", Function: "(*Model).Update", AbsPath: root + "/internal/ui/updates.go", Lineno: 42},
+		{Module: "main", Function: "main", AbsPath: root + "/main.go", Lineno: 43},
+	}}}}}
+	clean := reporter.scrub(event, nil)
+	frames := clean.Exception[0].Stacktrace.Frames
+	for index, want := range []string{"internal/ui/updates.go", "main.go"} {
+		if frames[index].Filename != want || frames[index].AbsPath != "" {
+			t.Fatalf("frame = %+v", frames[index])
+		}
+	}
+	payload, err := json.Marshal(clean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(payload), root) {
+		t.Fatal("build checkout leaked")
 	}
 }

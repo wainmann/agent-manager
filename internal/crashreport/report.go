@@ -3,14 +3,15 @@ package crashreport
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/update"
 	"github.com/getsentry/sentry-go"
 )
@@ -88,16 +89,9 @@ func (reporter *Reporter) environment() string {
 }
 
 func (reporter *Reporter) scrub(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
-	cfg, err := config.Default()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "agent-manager: could not load crash reporting redactions")
-		return nil
-	}
-	names := cfg.ToolNames()
-	for index, name := range names {
-		names[index] = strings.ReplaceAll(regexp.QuoteMeta(name), "-", "[-_ ]?")
-	}
-	cliNames := regexp.MustCompile("(?i)" + strings.Join(names, "|"))
+	// Source paths belong to the build checkout, not the user's current directory.
+	_, source, _, _ := runtime.Caller(0)
+	root := strings.TrimSuffix(strings.ReplaceAll(source, `\`, "/"), "/internal/crashreport/report.go")
 	release := reporter.release
 	clean := &sentry.Event{
 		EventID: event.EventID, Timestamp: event.Timestamp,
@@ -114,11 +108,32 @@ func (reporter *Reporter) scrub(event *sentry.Event, _ *sentry.EventHint) *sentr
 		for _, frame := range original.Stacktrace.Frames {
 			function := frame.Module + "." + frame.Function
 			if appFunction.MatchString(function) {
-				frames = append(frames, sentry.Frame{Function: cliNames.ReplaceAllString(function, "<CLI>"), Lineno: frame.Lineno, InApp: true})
+				frames = append(frames, sentry.Frame{Function: function, Filename: relativeFilename(frame, root), Lineno: frame.Lineno, InApp: true})
 			}
 		}
 	}
 	exception.Stacktrace = &sentry.Stacktrace{Frames: frames}
 	clean.Exception = []sentry.Exception{exception}
 	return clean
+}
+
+func relativeFilename(frame sentry.Frame, root string) string {
+	const module = "github.com/YoanWai/agent-manager/"
+	directory := strings.TrimPrefix(frame.Module, module)
+	if frame.Module == "main" {
+		directory = "."
+	}
+	root = strings.ReplaceAll(root, `\`, "/")
+	for _, filename := range []string{frame.AbsPath, frame.Filename} {
+		filename = strings.ReplaceAll(filename, `\`, "/")
+		if index := strings.LastIndex(filename, module); index >= 0 {
+			filename = filename[index+len(module):]
+		} else {
+			filename = strings.TrimPrefix(filename, root+"/")
+		}
+		if fs.ValidPath(filename) && !strings.Contains(filename, ":") && path.Dir(filename) == directory && path.Ext(filename) == ".go" {
+			return filename
+		}
+	}
+	return ""
 }

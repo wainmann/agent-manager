@@ -27,10 +27,11 @@ without restarting, including a change made from another process.
 
 Reporting initializes Sentry only after an opted-in panic and waits up to two
 seconds to flush it. It preserves panic propagation and Bubble Tea's terminal
-restoration and exit behavior. Reports contain a minimal application stack,
-version, release/dev environment, OS and architecture. The environment follows
-the same release detection as the updater, including nightly releases. See
-[Privacy](code-signing.md#privacy) for the allowlist and Sentry's privacy policy.
+restoration and exit behavior. Reports contain application function names,
+repo-relative filenames and line numbers, version, release/dev environment, OS
+and architecture. The environment follows the same release detection as the
+updater, including nightly releases. See [Privacy](code-signing.md#privacy)
+for the allowlist and Sentry's privacy policy.
 
 ## Lifecycle hooks
 
