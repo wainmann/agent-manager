@@ -42,6 +42,7 @@ func TestSecondQuitBindingAbandonsDrain(t *testing.T) {
 	for _, name := range []string{"q", "f12"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			ownServer(t)
 			m := buildModel(t)
 			key, err := keybind.Parse(name)
 			if err != nil {

@@ -448,6 +448,7 @@ func TestPendingFocusDistinguishesIgnoredAndBoundKeys(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			ownServer(t)
 			m := buildModel(t)
 			createSession(t, m, "alpha", t.TempDir(), "")
 			m.drainEffects(t)
