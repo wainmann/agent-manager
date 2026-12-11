@@ -177,6 +177,8 @@ Bug reports, feature ideas, and pull requests are welcome. See [CONTRIBUTING.md]
   <a href="https://github.com/sponsors/YoanWai"><img src="https://img.shields.io/badge/Sponsor_this_project-bf4b78?style=for-the-badge&logo=githubsponsors&logoColor=white&labelColor=1f2328" alt="Sponsor this project" height="28"></a>
 </p>
 
+<p align="center"><sub>Sponsored by</sub></p>
+
 <p align="center">
   <a href="https://www.jetbrains.com/community/opensource/">
     <picture>
@@ -200,9 +202,7 @@ Bug reports, feature ideas, and pull requests are welcome. See [CONTRIBUTING.md]
   </a>
 </p>
 
-<p align="center"><sub>Tooling provided by <a href="https://www.jetbrains.com/community/opensource/">JetBrains</a>.<br>
-Error and performance monitoring sponsored by <a href="https://sentry.io">Sentry</a>.<br>
-Free code signing provided by <a href="https://signpath.io">SignPath.io</a>, certificate by <a href="https://signpath.org">SignPath Foundation</a>.</sub></p>
+<p align="center"><sub>Tooling provided by <a href="https://www.jetbrains.com/community/opensource/">JetBrains</a>.</sub></p>
 
 ## Code signing policy
 
