@@ -181,12 +181,28 @@ Bug reports, feature ideas, and pull requests are welcome. See [CONTRIBUTING.md]
   <a href="https://www.jetbrains.com/community/opensource/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JetBrains/logos/master/web/jetbrains/jetbrains-white.svg">
-      <img src="https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg" alt="JetBrains logo" width="90">
+      <img src="https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg" alt="JetBrains logo" height="28">
+    </picture>
+  </a>
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://sentry.io">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/brand/sponsors/sentry-dark.svg">
+      <img src="docs/brand/sponsors/sentry-light.svg" alt="Sentry logo" height="28">
+    </picture>
+  </a>
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://signpath.io">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/brand/sponsors/signpath-dark.svg">
+      <img src="docs/brand/sponsors/signpath-light.svg" alt="SignPath logo" height="28">
     </picture>
   </a>
 </p>
 
-<p align="center"><sub>Tooling provided by <a href="https://www.jetbrains.com/community/opensource/">JetBrains</a>.</sub></p>
+<p align="center"><sub>Tooling provided by <a href="https://www.jetbrains.com/community/opensource/">JetBrains</a>.<br>
+Error and performance monitoring sponsored by <a href="https://sentry.io">Sentry</a>.<br>
+Free code signing provided by <a href="https://signpath.io">SignPath.io</a>, certificate by <a href="https://signpath.org">SignPath Foundation</a>.</sub></p>
 
 ## Code signing policy
 
