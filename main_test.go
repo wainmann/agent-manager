@@ -697,6 +697,23 @@ func TestCallerSessionOutsideTmuxLeavesTheCommandToExplainIt(t *testing.T) {
 	}
 }
 
+// A `background_color` setting wins over the theme's backdrop, so a true-black
+// terminal profile is not overwritten by the palette; an unset or malformed
+// setting leaves the theme in charge.
+func TestBackdropColorPrefersExplicitOverride(t *testing.T) {
+	if got := backdropColor("#000000", "#0f1115"); got != "#000000" {
+		t.Fatalf("backdropColor with an override = %q, want #000000", got)
+	}
+	if got := backdropColor("#ABC", "#0f1115"); got != "#aabbcc" {
+		t.Fatalf("backdropColor with a short hex = %q, want #aabbcc", got)
+	}
+	for _, invalid := range []string{"", "  ", "000000", "#12345", "#gggggg"} {
+		if got := backdropColor(invalid, "#0f1115"); got != "#0f1115" {
+			t.Fatalf("backdropColor with %q = %q, want the theme backdrop", invalid, got)
+		}
+	}
+}
+
 // A second serve on one profile leaves the first alone and exits cleanly,
 // so a supervisor that starts one on every login does not see a failure.
 func TestServeExitsWhenAnotherServeHoldsTheProfile(t *testing.T) {
