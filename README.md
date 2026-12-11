@@ -157,7 +157,7 @@ Join the [Agent Manager Community](https://discord.gg/ecS88An7pF) on Discord. As
 
 **Contributors and collaborators wanted.** agent-manager is actively looking for people to help build it. Unassigned issues are free to take, comment on one to claim it, and regular contributors get invited as collaborators. Say hi in #dev on [Discord](https://discord.gg/ecS88An7pF).
 
-Bug reports, feature ideas, and pull requests are welcome. See [CONTRIBUTING.md](.github/CONTRIBUTING.md) for setup and the checks CI runs. Project roles and how decisions are made are in [GOVERNANCE.md](GOVERNANCE.md), with the current roster in [MAINTAINERS.md](MAINTAINERS.md). Questions and setups worth sharing go in [Discussions](https://github.com/wainmann/agent-manager/discussions). Security reports go through a [private advisory](https://github.com/wainmann/agent-manager/security/advisories/new); see [SECURITY.md](.github/SECURITY.md).
+Bug reports, feature ideas, and pull requests are welcome. See [CONTRIBUTING.md](.github/CONTRIBUTING.md) for setup and the checks CI runs. Project roles and how decisions are made are in [GOVERNANCE.md](GOVERNANCE.md), with the current roster in [MAINTAINERS.md](MAINTAINERS.md). Questions and setups worth sharing go in [Discussions](https://github.com/wainmann/agent-manager/discussions). Security reports go through a [private advisory](https://github.com/wainmann/agent-manager/security/advisories/new); see [SECURITY.md](SECURITY.md).
 
 ### Contributors
 
@@ -180,29 +180,12 @@ Bug reports, feature ideas, and pull requests are welcome. See [CONTRIBUTING.md]
 <p align="center"><sub>Sponsored by</sub></p>
 
 <p align="center">
-  <a href="https://www.jetbrains.com/community/opensource/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JetBrains/logos/master/web/jetbrains/jetbrains-white.svg">
-      <img src="https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg" alt="JetBrains logo" height="28">
-    </picture>
-  </a>
+  <a href="https://www.jetbrains.com/community/opensource/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JetBrains/logos/master/web/jetbrains/jetbrains-white.svg"><img src="https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg" alt="JetBrains logo" height="28"></picture></a>
   &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://sentry.io">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/brand/sponsors/sentry-dark.svg">
-      <img src="docs/brand/sponsors/sentry-light.svg" alt="Sentry logo" height="28">
-    </picture>
-  </a>
+  <a href="https://sentry.io"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/sponsors/sentry-dark.svg"><img src="docs/brand/sponsors/sentry-light.svg" alt="Sentry logo" height="28"></picture></a>
   &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://signpath.io">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/brand/sponsors/signpath-dark.svg">
-      <img src="docs/brand/sponsors/signpath-light.svg" alt="SignPath logo" height="28">
-    </picture>
-  </a>
+  <a href="https://signpath.io"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/sponsors/signpath-dark.svg"><img src="docs/brand/sponsors/signpath-light.svg" alt="SignPath logo" height="28"></picture></a>
 </p>
-
-<p align="center"><sub>Tooling provided by <a href="https://www.jetbrains.com/community/opensource/">JetBrains</a>.</sub></p>
 
 ## Code signing policy
 
