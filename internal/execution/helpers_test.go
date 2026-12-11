@@ -1,11 +1,14 @@
 package execution
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -705,4 +708,36 @@ func replayComposer(t *testing.T, frames composerFrame, start string) config.Too
 		t.Fatal(err)
 	}
 	return paneRules(defaults.Tools[frames.tool], fmt.Sprintf("sh %s %s %s", tmux.ShellQuote(script), tmux.ShellQuote(dir), start))
+}
+
+func TestReplayComposerReadsAByteStream(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	dd, err := exec.LookPath("dd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []int{65536, 1} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			dir := t.TempDir()
+			command := "#!/bin/sh\nexec " + tmux.ShellQuote(dd) + " bs=" + strconv.Itoa(size) + " count=1\n"
+			if err := os.WriteFile(filepath.Join(dir, "dd"), []byte(command), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "sh", "testdata/replay-composer.sh", "testdata/pi/1.8.0", "composer-empty")
+			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			cmd.Stdin = strings.NewReader("\x1b[200~hello\rworld\x1b[201~\r\r")
+			var output, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &output, &stderr
+			cmd.WaitDelay = time.Second
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("replay: %v\n%s\n%s", err, stderr.String(), output.String())
+			}
+			frames := strings.Split(output.String(), "\x1b[2J\x1b[H")
+			if len(frames) != 4 || !strings.Contains(frames[2], capturedDraft) || strings.Contains(frames[3], capturedDraft) {
+				t.Fatalf("want empty, pasted, submitted frames, got:\n%s", output.String())
+			}
+		})
+	}
 }
