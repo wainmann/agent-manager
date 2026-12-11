@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/ui/settings"
 )
 
 func writeMuseSession(t *testing.T, root, relative, id, cwd string, created, modified time.Time) string {
@@ -166,5 +168,22 @@ func TestMuseForkedFromSkipsAnEarlierForkStillInUse(t *testing.T) {
 	writeMuseFork(t, root, "new-fork", "source", forked.Add(time.Second))
 	if id, ok := ForkedFrom("muse", "source", forked, earlier); !ok || id != "new-fork" {
 		t.Fatalf("ForkedFrom = %q, %v; want new-fork", id, ok)
+	}
+}
+
+// A stray trackpad notch must not move the session selection once the wheel
+// is opted out, and mouse_mode off must keep the wheel out of the rail too.
+func TestWheelMovesSelectionIsGatedByMouseModeAndListWheelScroll(t *testing.T) {
+	if !settings.WheelMovesSelection(false, false) {
+		t.Fatal("default mouse_mode on with list_wheel_scroll on must still step the selection")
+	}
+	if settings.WheelMovesSelection(false, true) {
+		t.Fatal("list_wheel_scroll off must keep the wheel out of the selection")
+	}
+	if settings.WheelMovesSelection(true, false) {
+		t.Fatal("mouse_mode off must keep the wheel out of the selection")
+	}
+	if settings.MouseSetting == settings.ListWheelScrollSetting {
+		t.Fatal("list_wheel_scroll must be its own setting key")
 	}
 }
