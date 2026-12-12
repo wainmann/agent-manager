@@ -5,14 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func ompFrame(t *testing.T, name string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", "omp", name+".txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	// A Windows checkout with core.autocrlf holds the fixtures with CRLF
 	// endings; the panes the engine matches use LF.
 	return strings.ReplaceAll(string(data), "\r\n", "\n")

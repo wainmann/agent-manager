@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/pwsh"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // The line typed into the pane names the shell Path found and quotes the
@@ -47,9 +49,7 @@ func TestInstallScriptRecordsExitAndCommandNotFound(t *testing.T) {
 			dir := t.TempDir()
 			statusFile := filepath.Join(dir, "status")
 			script := filepath.Join(dir, "install.ps1")
-			if err := os.WriteFile(script, pwsh.ScriptFile(Script(tc.command, statusFile)), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, os.WriteFile(script, pwsh.ScriptFile(Script(tc.command, statusFile)), 0o644))
 			if _, err := Line(script); err != nil {
 				t.Fatal(err)
 			}

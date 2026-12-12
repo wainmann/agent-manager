@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestIsolateGit(t *testing.T) {
@@ -57,5 +58,25 @@ func TestIsolateGitWithoutGit(t *testing.T) {
 	}
 	if got := os.Getenv("GIT_DIR"); got != "/elsewhere/.git" {
 		t.Fatalf("GIT_DIR = %q, want it left alone", got)
+	}
+}
+
+func TestWaitForReportsWhenDoneTurnsTrue(t *testing.T) {
+	calls := 0
+	if !WaitFor(time.Second, func() bool { calls++; return calls == 3 }) {
+		t.Fatal("WaitFor gave up before done reported true")
+	}
+	if calls != 3 {
+		t.Fatalf("done ran %d times, want 3", calls)
+	}
+}
+
+func TestWaitForGivesUpAfterTheTimeout(t *testing.T) {
+	start := time.Now()
+	if WaitFor(50*time.Millisecond, func() bool { return false }) {
+		t.Fatal("WaitFor reported a condition that never held")
+	}
+	if waited := time.Since(start); waited < 50*time.Millisecond {
+		t.Fatalf("WaitFor gave up after %v, before its timeout", waited)
 	}
 }

@@ -24,6 +24,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func typeHelpSearch(m *Model, query string, finish bool) {
@@ -184,9 +186,7 @@ func TestHelpContentAndLayout(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			golden, err := os.ReadFile(filepath.Join("testdata", "help", test.name+".txt"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			got := readableHelpFrame(preparedView(test.model))
 			want := strings.TrimSuffix(string(golden), "\n")
 			if got != want {

@@ -13,6 +13,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type backdropTick struct{}
@@ -54,9 +56,7 @@ func TestFillBackdropRedrawsNarrowKeycap(t *testing.T) {
 		t.Skip("tmux is not installed")
 	}
 	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	// Keep the Unix socket below tmux's path limit, including on macOS.
 	t.Setenv("TMPDIR", "/tmp")
 	socket := filepath.Join(t.TempDir(), "tmux.sock")

@@ -15,6 +15,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/remote/remotetest"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestGroupsJSONKeepsStoredWorktreeAndBase(t *testing.T) {
@@ -22,18 +24,12 @@ func TestGroupsJSONKeepsStoredWorktreeAndBase(t *testing.T) {
 		t.Run("worktree="+worktree, func(t *testing.T) {
 			configDir := t.TempDir()
 			st := settingsStore(t, configDir)
-			if err := st.AddGroup("project", "", worktree, "main", ""); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, st.AddGroup("project", "", worktree, "main", ""))
 			var out bytes.Buffer
 			sessions := sessioncmd.NewSessions(configDir, sessioncmd.CLIVocabulary())
-			if err := runGroups(&out, sessions, []string{"--json"}, ""); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, runGroups(&out, sessions, []string{"--json"}, ""))
 			var groups []map[string]any
-			if err := json.Unmarshal(out.Bytes(), &groups); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, json.Unmarshal(out.Bytes(), &groups))
 			if len(groups) != 1 || groups[0]["path"] != "project" || groups[0]["base"] != "main" {
 				t.Fatalf("groups JSON = %s", &out)
 			}
@@ -578,9 +574,7 @@ func TestMoveRunsAHostIDOnThatHost(t *testing.T) {
 		return []byte(`{"id":"r1","name":"remote-worker","tool":"claude","group":"work","directory":"/srv","running":true,"spawned_by":"creator"}`), nil, nil
 	})
 	var out bytes.Buffer
-	if err := runMove(&out, layer, []string{"--json", "gpu::r1", "work"}, "cafe0001"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runMove(&out, layer, []string{"--json", "gpu::r1", "work"}, "cafe0001"))
 	if len(*calls) != 1 || !slices.Equal((*calls)[0], []string{"move", "--json", "--", "r1", "work"}) {
 		t.Fatalf("remote calls = %q", *calls)
 	}
@@ -624,17 +618,11 @@ func TestAMoveToAnUnknownConnectionNeverReachesSSH(t *testing.T) {
 func TestStoredHostsReadsTheConnectionsSavedInTheManager(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.AddConnection(store.Connection{Name: "gpu", Destination: "me@gpu", Binary: "~/bin/agent-manager"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, st.AddConnection(store.Connection{Name: "gpu", Destination: "me@gpu", Binary: "~/bin/agent-manager"}))
 	st.Close()
 	client, err := storedHosts(dir)()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := []remote.Connection{{Name: "gpu", Destination: "me@gpu", Binary: "~/bin/agent-manager"}}
 	if got := client.Connections(); !slices.Equal(got, want) {
 		t.Fatalf("connections = %+v, want %+v", got, want)

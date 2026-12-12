@@ -17,6 +17,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type exitStatus int
@@ -67,9 +69,7 @@ func (f *fakeHosts) reset() {
 func mustJSON(t *testing.T, value any) []byte {
 	t.Helper()
 	out, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return out
 }
 
@@ -134,13 +134,11 @@ func (f *remoteFixture) connect(t *testing.T, sessionID string) *mcp.ClientSessi
 func (f *remoteFixture) opener(t *testing.T, host, terminalID string) string {
 	t.Helper()
 	var opener string
-	if err := f.withStore(func(st *store.Store) error {
+	testenv.Must(t, f.withStore(func(st *store.Store) error {
 		var err error
 		opener, err = st.RemoteTerminalOpener(host, terminalID)
 		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	return opener
 }
 
@@ -149,9 +147,7 @@ func structured(t *testing.T, result *mcp.CallToolResult, into any) {
 	if result.IsError {
 		t.Fatalf("tool error: %+v", result.Content)
 	}
-	if err := json.Unmarshal(mustJSON(t, result.StructuredContent), into); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(mustJSON(t, result.StructuredContent), into))
 }
 
 func resultText(result *mcp.CallToolResult) string {
@@ -300,9 +296,7 @@ func TestListingsWithNoConnectionsKeepTheirOutput(t *testing.T) {
 			t.Errorf("%s text = %q, want %q", tc.tool, text, tc.text)
 		}
 		var want any
-		if err := json.Unmarshal(mustJSON(t, tc.want), &want); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, json.Unmarshal(mustJSON(t, tc.want), &want))
 		if !reflect.DeepEqual(result.StructuredContent, want) {
 			t.Errorf("%s structured = %v, want %v", tc.tool, result.StructuredContent, want)
 		}
@@ -324,9 +318,7 @@ func TestListingsWithNoConnectionsKeepTheirOutput(t *testing.T) {
 
 func TestQualifiedIDsRouteToTheirHost(t *testing.T) {
 	hostname, err := os.Hostname()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	hostname, _, _ = strings.Cut(hostname, ".")
 	from := "--from=" + senderName("lead", hostname)
 	remoteSession := sessioncmd.Session{ID: "r1", Name: "remote-worker", Tool: "claude", Status: "idle"}
@@ -432,9 +424,7 @@ func TestARemoteRefusalReachesTheAgent(t *testing.T) {
 	f := newRemoteFixture(t, "cafe", func(string, []string) ([]byte, []byte, error) {
 		return nil, []byte("agent-manager: terminal t1 is nested under remote-worker; only that session drives it\n"), exitStatus(1)
 	})
-	if err := f.withStore(func(st *store.Store) error { return st.SetRemoteTerminalOpener("gpu", "t1", "cafe") }); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, f.withStore(func(st *store.Store) error { return st.SetRemoteTerminalOpener("gpu", "t1", "cafe") }))
 	text, isError := callText(t, f.session, "send_terminal", map[string]any{"terminal_id": "gpu::t1", "command": "ls"})
 	if !isError || text != "gpu: terminal t1 is nested under remote-worker; only that session drives it" {
 		t.Fatalf("send_terminal = %q, error %v", text, isError)

@@ -12,6 +12,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/crashreport"
 	"github.com/YoanWai/agent-manager/internal/store"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type panicFixture struct{ method string }
@@ -32,14 +34,10 @@ func TestCrashPreferenceUsesStore(t *testing.T) {
 		t.Fatalf("missing store = %v, %v", enabled, err)
 	}
 	saved, err := store.Open(filepath.Join(dir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer saved.Close()
 	for _, value := range []string{"on", "off", "", "true"} {
-		if err := saved.SetSetting(crashreport.Setting, value); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, saved.SetSetting(crashreport.Setting, value))
 		enabled, err := crashReportsEnabled()
 		if err != nil || enabled != (value == "on") {
 			t.Fatalf("stored %q = %v, %v", value, enabled, err)

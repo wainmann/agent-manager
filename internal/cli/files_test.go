@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestReserveParsesPathsAndFlags(t *testing.T) {
@@ -111,13 +113,9 @@ func TestReserveAndReleaseRefuseAPathWhenTheShellDirectoryIsGone(t *testing.T) {
 		t.Skip("Windows refuses to remove the working directory")
 	}
 	dir := filepath.Join(t.TempDir(), "gone")
-	if err := os.Mkdir(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(dir, 0o755))
 	t.Chdir(dir)
-	if err := os.Remove(dir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Remove(dir))
 	fake := &fakeSessions{}
 	if err := runReserve(&bytes.Buffer{}, fake, []string{"file.md"}, "cafe0001"); err == nil {
 		t.Error("reserve resolved a path against a directory that is gone")

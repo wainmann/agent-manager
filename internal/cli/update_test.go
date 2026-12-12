@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/update"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // swapUpdateSeams steers the update path: exec, detection and the refresh
@@ -103,9 +105,7 @@ func TestUpdateDelegatedTellsCurrentFromStuck(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if !strings.Contains(out.String(), tc.wantOut) {
 				t.Fatalf("out = %q, want %q", out.String(), tc.wantOut)
 			}

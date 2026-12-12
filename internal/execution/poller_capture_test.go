@@ -22,12 +22,8 @@ func TestPromptsScrolledOffAreRecoveredFromHistory(t *testing.T) {
 	useScrollingTool(t, m)
 	for _, name := range []string{"first", "second"} {
 		dir := filepath.Join(t.TempDir(), name)
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := m.spawnSession("scrolling-tool", name, dir, "", "", false, false); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.Mkdir(dir, 0o755))
+		testenv.Must(t, m.spawnSession("scrolling-tool", name, dir, "", "", false, false))
 	}
 	for _, sess := range m.sessionRows() {
 		if pane := settledPane(t, m, sess.ID, "60", "❯"); strings.Contains(pane, "prompt in") {
@@ -50,12 +46,8 @@ func TestPromptsScrolledOffAreRecoveredFromHistory(t *testing.T) {
 // its row quotes what its pane shows now.
 func TestAPaneReachedAfterASendIsReadAgain(t *testing.T) {
 	m := buildModel(t)
-	if err := m.spawnSession("ready-tool", "sender-abcd", t.TempDir(), "", "", true, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.spawnSession("quietchat", "reached-later", t.TempDir(), "", "", false, false); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.spawnSession("ready-tool", "sender-abcd", t.TempDir(), "", "", true, false))
+	testenv.Must(t, m.spawnSession("quietchat", "reached-later", t.TempDir(), "", "", false, false))
 	sender, later := m.sessionRows()[0], m.sessionRows()[1]
 	settledPane(t, m, sender.ID, "❯")
 
@@ -137,9 +129,7 @@ func TestARowReadAgainReadsItsHistoryAgain(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	m := buildModel(t)
 	useScrollingTool(t, m)
-	if err := m.spawnSession("scrolling-tool", "worker", t.TempDir(), "", "", false, false); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.spawnSession("scrolling-tool", "worker", t.TempDir(), "", "", false, false))
 	sess := m.sessionRows()[0]
 	settledPane(t, m, sess.ID, "60", "❯")
 	queueMessage(t, m, sess.ID, "rebase on main")
@@ -175,9 +165,7 @@ func useScrollingTool(t *testing.T, m *harness) {
 		UserEcho:       "^> ",
 	}
 	engine, err := status.NewEngine(m.cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	m.poller.engine = engine
 }
 
@@ -193,9 +181,7 @@ func TestAnEndAfterTheTurnWaitsOnATurnBegunAfterThePassBegan(t *testing.T) {
 			t.Fatal("the session never came to rest")
 		}
 	}
-	if err := m.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, time.Now()))
 	grace := quietEndGrace
 	quietEndGrace = 0
 	t.Cleanup(func() { quietEndGrace = grace })

@@ -338,9 +338,7 @@ func TestSessionsWithNoCallerListAndReadButStillRefuseToMessage(t *testing.T) {
 func harnessRuntime(t *testing.T, h *sessionHarness) Runtime {
 	t.Helper()
 	cfg, err := h.sessions.loadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return Runtime{
 		Config:   cfg,
 		Store:    h.store,
@@ -356,9 +354,7 @@ func harnessRuntime(t *testing.T, h *sessionHarness) Runtime {
 func TestSessionsStartThroughAMCPRegistrationThatTimesOut(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "grok"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "grok"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	saved := mcpreg.RegistrationTimeout
 	mcpreg.RegistrationTimeout = 300 * time.Millisecond

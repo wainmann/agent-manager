@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // tmux keeps a channel that was waited on and then signaled for as long as
@@ -56,9 +58,7 @@ func TestArmedCaptureLeavesNoWaitChannelOnTheServer(t *testing.T) {
 	logFile := filepath.Join(started, fmt.Sprintf("tmux-server-%d.log", pid))
 	// SIGUSR2 turns the server's log on and off.
 	server, err := os.FindProcess(pid)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if err := server.Signal(syscall.SIGUSR2); err != nil {
 		t.Fatalf("turn the server log on: %v", err)
 	}

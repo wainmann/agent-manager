@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // SkipPOSIXShell skips a test whose fixture is a POSIX shell script, which
@@ -36,4 +37,27 @@ func IsolateGit() error {
 		os.Unsetenv(key)
 	}
 	return nil
+}
+
+// Must fails the test at the caller's line when err is not nil.
+func Must(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// WaitFor calls done until it reports true or timeout passes, and reports
+// whether it did. done runs on the caller's goroutine, so it may fail the test.
+func WaitFor(timeout time.Duration, done func() bool) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if done() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }

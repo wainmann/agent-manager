@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // LastUserEcho reads the newest prompt the transcript echoes; a pane whose
@@ -584,9 +586,7 @@ func TestGrokEchoesItsPrompt(t *testing.T) {
 	} {
 		t.Run(tc.capture, func(t *testing.T) {
 			data, err := os.ReadFile("testdata/grok/1.0.50/" + tc.capture + ".txt")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			pane := engine.Plain("grok", string(data))
 			if echoed, ok := engine.LastUserEcho("grok", pane); !ok || echoed != tc.prompt {
 				t.Fatalf("echo = %q ok=%v, want %q", echoed, ok, tc.prompt)
@@ -610,9 +610,7 @@ func TestGrokCapturedQueue(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data, err := os.ReadFile("testdata/grok/1.0.46/" + tc.name + ".txt")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			pane := engine.Plain("grok", string(data))
 			if line, _, ok := engine.LastMessage("grok", pane); !ok || line != tc.want {
 				t.Fatalf("quote = %q ok=%v, want %q", line, ok, tc.want)

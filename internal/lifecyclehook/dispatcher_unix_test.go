@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/status"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestDispatcherKillsTheHookTreeAtTheTimeout(t *testing.T) {
@@ -24,9 +26,7 @@ func TestDispatcherKillsTheHookTreeAtTheTimeout(t *testing.T) {
 	d.Emit(sessionEvent("s", status.Waiting))
 	waitUntil(t, func() bool { return fileExists(pidFile) })
 	pid, err := strconv.Atoi(strings.TrimSpace(readFile(t, pidFile)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	deadline := time.Now().Add(5 * time.Second)
 	for processRunning(t, pid) {
 		if time.Now().After(deadline) {

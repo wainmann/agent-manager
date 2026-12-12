@@ -288,9 +288,7 @@ func TestFocusWatchEchoesRepeatedInputBeforeTheFrameBudget(t *testing.T) {
 			if stream {
 				background = `while :; do printf "\033[s\033[1;1H%05d\033[u" "$((++i))"; sleep 0.004; done & `
 			}
-			if err := driver.SendText(id, `bash -c '`+background+heldEchoPane+`'`); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, driver.SendText(id, `bash -c '`+background+heldEchoPane+`'`))
 			previous := waitFocusArrival(t, arrivals, "42ready")
 			var longest []time.Duration
 			for attempt := range 12 {
@@ -398,10 +396,8 @@ func TestFocusWatchIgnoresInputForOtherPanesAndPolledMode(t *testing.T) {
 func TestFocusWatchForwardsInputAndCapturesReplyDuringOutput(t *testing.T) {
 	driver, id, arrivals, watch := startFocusArrivalWatch(t)
 	waitFocusArrival(t, arrivals, "")
-	if err := driver.SendText(id, `stty -echo; (i=1; while [ "$i" -le 20 ]; do printf '%s-stream-%s\n' "$((6*7))" "$i"; i=$((i+1)); sleep 0.1; done) & `+
-		`IFS= read -r key; printf '%s-reply-%s\n' "$((6*7))" "$key"; wait`); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, driver.SendText(id, `stty -echo; (i=1; while [ "$i" -le 20 ]; do printf '%s-stream-%s\n' "$((6*7))" "$i"; i=$((i+1)); sleep 0.1; done) & `+
+		`IFS= read -r key; printf '%s-reply-%s\n' "$((6*7))" "$key"; wait`))
 	waitFocusArrival(t, arrivals, "42-stream-1")
 	if available, err := watch.Forward("send-keys -t " + tmux.PaneTarget(id) + " -- a Enter"); !available || err != nil {
 		t.Fatalf("forwarded key = available %v, err %v", available, err)
@@ -412,9 +408,7 @@ func TestFocusWatchForwardsInputAndCapturesReplyDuringOutput(t *testing.T) {
 
 func TestFocusWatchWaitsForPaneOutputAfterInput(t *testing.T) {
 	driver, id, arrivals, watch := startFocusArrivalWatch(t)
-	if err := driver.SendText(id, `stty -echo; echo $((6*7))ready; exec sleep 10`); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, driver.SendText(id, `stty -echo; echo $((6*7))ready; exec sleep 10`))
 	waitFocusArrival(t, arrivals, "42ready")
 	time.Sleep(2 * frameBudget)
 	for len(arrivals) > 0 {
@@ -1051,9 +1045,7 @@ func TestFocusWatchReadsWithoutNotifyingOtherControlClients(t *testing.T) {
 	session, _, _ := strings.Cut(tmux.PaneTarget(id), ":")
 	observer := tmuxCmd("-C", "attach-session", "-t", session)
 	stdin, err := observer.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	heard := &heardLines{}
 	observer.Stdout = heard
 	if err := observer.Start(); err != nil {

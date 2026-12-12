@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestDefaultToolFallsBackWhenSettingStale(t *testing.T) {
@@ -375,9 +377,7 @@ func TestFormHiddenLastToolFallsBackToFirstEnabled(t *testing.T) {
 	pickFormTool(t, m, "ready-tool")
 	m.form().SeedWorktree(true)
 	submitFormSession(t, m, "first")
-	if err := m.services.store.SetHiddenTools(map[string]bool{"ready-tool": true}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetHiddenTools(map[string]bool{"ready-tool": true}))
 
 	m.applyTestMsg(t, m.openForm()())
 	if got := m.form().Tool(); got != "claude" {
@@ -404,9 +404,7 @@ func TestLastSpawnToolBecomesSettingsDefault(t *testing.T) {
 
 	_, close := m.closeSettings()
 	m.applyCmd(t, close)
-	if err := m.services.store.SetDefaultTool("claude"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetDefaultTool("claude"))
 	m.applyTestMsg(t, m.openForm()())
 	if got := m.form().Tool(); got != "claude" {
 		t.Fatalf("form tool = %q, want the default changed in settings after the spawn", got)
@@ -415,9 +413,7 @@ func TestLastSpawnToolBecomesSettingsDefault(t *testing.T) {
 
 func TestQuickSpawnToolBecomesSettingsDefault(t *testing.T) {
 	m := buildModel(t)
-	if err := m.services.store.CreateGroup("backend", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("backend", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "backend")
 	m.openQuickMode()
@@ -500,9 +496,7 @@ func TestWorktreeCapabilityExpiresSoAFreshRepoIsSeen(t *testing.T) {
 	root := t.TempDir()
 	dir, seed := filepath.Join(root, "repo"), filepath.Join(root, "seed")
 	for _, path := range []string{dir, seed} {
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(path, 0o755))
 	}
 	// git init can outlast worktreeLookupTTL on Windows, so the repo is built
 	// before the answer is cached and only moved into place after.
@@ -513,9 +507,7 @@ func TestWorktreeCapabilityExpiresSoAFreshRepoIsSeen(t *testing.T) {
 	if capable, known := m.cachedWorktreeCapability(dir); !known || capable {
 		t.Fatalf("plain directory cache = capable %t known %t", capable, known)
 	}
-	if err := os.Rename(filepath.Join(seed, ".git"), filepath.Join(dir, ".git")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Rename(filepath.Join(seed, ".git"), filepath.Join(dir, ".git")))
 	if capable, known := m.cachedWorktreeCapability(dir); !known || capable {
 		t.Fatalf("fresh cache changed without a probe: capable %t known %t", capable, known)
 	}
@@ -610,9 +602,7 @@ func TestFormWorktreeStaysOnInRepoDir(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(repo, 0o755))
 	initGitRepo(t, repo)
 	if err := m.services.store.SetSetting(uisettings.WorktreeSetting, "on"); err != nil {
 		t.Fatalf("set setting: %v", err)

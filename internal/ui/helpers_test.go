@@ -31,6 +31,8 @@ import (
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	uiworkspace "github.com/YoanWai/agent-manager/internal/ui/workspace"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // buildModel gives the test a model on a tmux server and store of its own,
@@ -518,12 +520,8 @@ func seedRepo(t *testing.T) string {
 		t.Skip("git not installed")
 	}
 	dir := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "seed.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "seed.txt"), []byte("x"), 0o644))
 	for _, args := range [][]string{
 		{"init", "-b", "main"},
 		{"config", "user.email", "test@test"},

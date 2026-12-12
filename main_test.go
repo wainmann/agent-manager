@@ -28,6 +28,8 @@ import (
 	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
 	uiterminal "github.com/YoanWai/agent-manager/internal/ui/terminal"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestMain(m *testing.M) {
@@ -147,9 +149,7 @@ func TestMainNonInteractiveStartDoesNotNeedMultiplexer(t *testing.T) {
 				"Path", empty,
 			)
 			devNull, err := os.Open(os.DevNull)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			t.Cleanup(func() { devNull.Close() })
 			cmd.Stdin = devNull
 			var stdout, stderr bytes.Buffer
@@ -191,12 +191,8 @@ func TestMainNonInteractiveStartReportsHelpFailures(t *testing.T) {
 	t.Run("state db", func(t *testing.T) {
 		root := t.TempDir()
 		env, configDir := nonInteractiveConfigDir(root)
-		if err := os.MkdirAll(configDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(configDir, "state.db"), []byte("not a database"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(configDir, 0o755))
+		testenv.Must(t, os.WriteFile(filepath.Join(configDir, "state.db"), []byte("not a database"), 0o644))
 		// An empty AGENT_MANAGER_CONFIG_DIR makes the child test binary plant its own config dir.
 		assertNonInteractiveFailure(t, append(env, "AGENT_MANAGER_CONFIG_DIR", configDir), "not a database")
 	})
@@ -232,9 +228,7 @@ func assertNonInteractiveFailure(t *testing.T, env []string, wantErr string) {
 	empty := t.TempDir()
 	cmd.Env = replaceEnv(cmd.Env, append(env, "PATH", empty, "Path", empty)...)
 	devNull, err := os.Open(os.DevNull)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { devNull.Close() })
 	cmd.Stdin = devNull
 	var stdout, stderr bytes.Buffer
@@ -308,9 +302,7 @@ func TestRestartHandsOffArgumentsStreamsAndExitStatus(t *testing.T) {
 	case "start":
 		t.Setenv(stage, "replacement")
 		exe, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		t.Fatalf("restart returned to the old process: %v", restart(exe))
 	case "replacement":
 		if _, err := io.Copy(os.Stdout, os.Stdin); err != nil {
@@ -768,12 +760,8 @@ func TestServeSendsTerminalSequencesToStderr(t *testing.T) {
 	defer release()
 	out, errs := &bytes.Buffer{}, &bytes.Buffer{}
 	start := func([]string, string) (int, error) { t.Fatal("serve started a manager"); return 0, nil }
-	if err := runServe(out, errs, nil, dir, start); err != nil {
-		t.Fatal(err)
-	}
-	if err := termseq.Emit("\a"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runServe(out, errs, nil, dir, start))
+	testenv.Must(t, termseq.Emit("\a"))
 	if strings.Contains(out.String(), "\a") || !strings.Contains(errs.String(), "\a") {
 		t.Fatalf("serve stdout %q, stderr %q: the bell belongs on stderr", out.String(), errs.String())
 	}
@@ -789,7 +777,5 @@ func TestACommandSendsTerminalSequencesToStderr(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 }

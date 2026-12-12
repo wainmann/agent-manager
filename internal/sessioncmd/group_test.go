@@ -10,6 +10,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSessionGroupsListAndCreate(t *testing.T) {
@@ -329,9 +331,7 @@ func TestDeleteGroupWithSessionsTakesTheSubtreeTheWayTheDeleteKeyDoes(t *testing
 	if err != nil {
 		t.Fatalf("Create busy-worker: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(busy.Directory, "work.txt"), []byte("draft"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(busy.Directory, "work.txt"), []byte("draft"), 0o644))
 	worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "nested-worker", Group: &nested})
 	if err != nil {
 		t.Fatalf("Create nested-worker: %v", err)
@@ -382,9 +382,7 @@ func TestDeleteGroupWithSessionsTakesTheSubtreeTheWayTheDeleteKeyDoes(t *testing
 		t.Fatalf("a session in another group went with it: %v", err)
 	}
 	groups, err := h.sessions.Groups("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, group := range groups {
 		if strings.HasPrefix(group.Path, "fleet") {
 			t.Fatalf("group %s survived", group.Path)
@@ -402,16 +400,12 @@ func TestDeleteGroupWithSessionsRefusesSessionsThatChanged(t *testing.T) {
 	}
 	fleet := "fleet"
 	gone, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "gone-worker", Group: &fleet})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if _, err := h.sessions.Delete("", gone.ID); err != nil {
 		t.Fatal(err)
 	}
 	late, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "late-worker", Group: &fleet})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for name, confirmed := range map[string][]string{
 		"added":       nil,
 		"removed":     {late.ID, gone.ID},

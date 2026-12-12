@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // Enter focuses the selected session by mounting the surface, which hands
@@ -395,12 +397,8 @@ func TestFailedChildDeleteRestoresSurvivingParentWatcher(t *testing.T) {
 	seedLifecycleWatcher(t, m, parent.ID)
 	child := store.Session{ID: "cafe", ParentID: parent.ID}
 	path := m.services.hooks.StatusFile(child.ID)
-	if err := os.MkdirAll(path, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path, "block"), []byte("x"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(path, 0755))
+	testenv.Must(t, os.WriteFile(filepath.Join(path, "block"), []byte("x"), 0644))
 	m.openConfirm(confirmTarget{prompt: uidialogs.Confirm{Action: uidialogs.ConfirmDelete}, lifecycle: uilifecycle.Target{Action: uilifecycle.Action(uidialogs.ConfirmDelete), Sessions: []store.Session{parent, child}}})
 	if _, err := m.deleteConfirmed(); err == nil {
 		t.Fatal("expected child cleanup failure")

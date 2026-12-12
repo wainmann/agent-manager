@@ -12,6 +12,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/getsentry/sentry-go"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type memoryTransport struct {
@@ -54,9 +56,7 @@ func TestConsent(t *testing.T) {
 			t.Setenv("AGENT_MANAGER_SENTRY_DSN", "")
 			t.Setenv("AGENT_MANAGER_CRASH_REPORTS", test.env)
 			if test.env == "" {
-				if err := os.Unsetenv("AGENT_MANAGER_CRASH_REPORTS"); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, os.Unsetenv("AGENT_MANAGER_CRASH_REPORTS"))
 			}
 			reads := 0
 			reporter := New("1.2.3", func() (bool, error) { reads++; return test.config, nil })
@@ -128,17 +128,11 @@ func TestDSNOverrideAndRepanic(t *testing.T) {
 func TestScrubAllowlist(t *testing.T) {
 	reporter := New("1.2.3", nil)
 	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	work, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	hostname, err := os.Hostname()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	secret := strings.Join([]string{home, work, hostname, "/Users/alice/private", "/home/alice/private", `C:\Users\alice\private`, "session-private", "socket-private", "%42", "window-private", "--token=secret", "alice@example.invalid", "sk-private-token"}, " ")
 	event := &sentry.Event{
 		Message: secret, ServerName: secret, Release: secret, Environment: secret, Transaction: secret,
@@ -154,9 +148,7 @@ func TestScrubAllowlist(t *testing.T) {
 	}
 	clean := reporter.scrub(event, nil)
 	payload, err := json.Marshal(clean)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, private := range []string{home, work, hostname, "alice", "session-private", "socket-private", "%42", "window-private", "--token", "sk-private-token", "secret"} {
 		if strings.Contains(string(payload), private) {
 			t.Errorf("payload leaks %q", private)
@@ -199,9 +191,7 @@ func TestBuildEnvironment(t *testing.T) {
 
 func TestAgentNamesAreOmitted(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	private := append(cfg.AgentToolNames(), "private-agent-name", "private-session-name")
 	secret := strings.Join(private, " ")
 	reporter := New("1.2.3", nil)
@@ -216,9 +206,7 @@ func TestAgentNamesAreOmitted(t *testing.T) {
 	}
 	clean := reporter.scrub(event, nil)
 	payload, err := json.Marshal(clean)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, name := range private {
 		if strings.Contains(string(payload), name) {
 			t.Errorf("payload leaks agent or session name %q", name)
@@ -280,9 +268,7 @@ func TestScrubKeepsRepoRelativeFilename(t *testing.T) {
 		}
 	}
 	payload, err := json.Marshal(clean)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strings.Contains(string(payload), root) {
 		t.Fatal("build checkout leaked")
 	}

@@ -8,6 +8,8 @@ import (
 	uihelp "github.com/YoanWai/agent-manager/internal/ui/help"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestReviewUsesConfiguredHelpBinding(t *testing.T) {
@@ -44,9 +46,7 @@ func TestReviewUsesConfiguredHelpBinding(t *testing.T) {
 func TestReviewMixedHelpBindingsMatchCatalogAndModalHints(t *testing.T) {
 	m := reviewModel(t)
 	keys, err := keybind.ListTable(map[string]keybind.Binding{keybind.Help: bindingOf(t, "b", "H")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	m.services.listKeys = keys
 	footer := strings.Join(strings.Fields(ansi.Strip(m.viewDiffFooter())), " ")
 	if !strings.Contains(footer, "b branch") || !strings.Contains(footer, "H keys") || strings.Contains(footer, "b/H keys") {

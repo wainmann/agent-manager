@@ -20,6 +20,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/cli"
 	"github.com/YoanWai/agent-manager/internal/update"
 	"github.com/sigstore/sigstore-go/pkg/root"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 const commandNightly = "nightly-1234abcd"
@@ -35,17 +37,11 @@ type commandTarget struct {
 func loadCommandFixtures(t *testing.T) (commandTarget, json.RawMessage) {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/update-command-signatures.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var all map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &all); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(raw, &all))
 	var target commandTarget
-	if err := json.Unmarshal(all[runtime.GOOS+"_"+runtime.GOARCH], &target); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(all[runtime.GOOS+"_"+runtime.GOARCH], &target))
 	return target, all["trusted_root"]
 }
 
@@ -93,20 +89,14 @@ func runUpdateCommand(t *testing.T, executable, base, version, configDir string,
 func copyUpdateCommand(t *testing.T, managed bool) string {
 	t.Helper()
 	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	source, err := os.Open(executable)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer source.Close()
 	dir := t.TempDir()
 	if managed {
 		dir = filepath.Join(dir, "Caskroom", "agent-manager", "0.49.0")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(dir, 0o755))
 	}
 	name := "agent-manager"
 	if runtime.GOOS == "windows" {
@@ -114,9 +104,7 @@ func copyUpdateCommand(t *testing.T, managed bool) string {
 	}
 	target := filepath.Join(dir, name)
 	dest, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY, 0o755)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	_, copyErr := io.Copy(dest, source)
 	closeErr := dest.Close()
 	if copyErr != nil {
@@ -131,9 +119,7 @@ func copyUpdateCommand(t *testing.T, managed bool) string {
 func updateCommandDigest(t *testing.T, executable string) []byte {
 	t.Helper()
 	file, err := os.Open(executable)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer file.Close()
 	digest := sha256.New()
 	if _, err := io.Copy(digest, file); err != nil {

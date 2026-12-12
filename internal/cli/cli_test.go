@@ -17,6 +17,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/YoanWai/agent-manager/internal/update"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // fakeSessions records what a subcommand asked the layer for, so the tests
@@ -652,9 +654,7 @@ func TestHelpCarriesTheCoordinationMode(t *testing.T) {
 
 func TestBoundReviewCommandsRejectClosedBackend(t *testing.T) {
 	backend := sessioncmd.OpenBackend(t.TempDir())
-	if err := backend.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, backend.Close())
 	commands := CommandsWithBackend("test", sampleSpecs, backend)
 	for _, tc := range []struct {
 		name string
@@ -680,18 +680,12 @@ func TestBoundReviewCommandsRejectClosedBackend(t *testing.T) {
 func TestBoundMailboxCommandsIgnoreAlternateProfile(t *testing.T) {
 	dir, alternate := t.TempDir(), t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	backend, err := sessioncmd.BorrowBackend(sessioncmd.Runtime{Store: st, Driver: new(tmux.Driver), Hooks: hooks.NewManager(dir), Snapshot: st.SetSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	const comment = "0123456789abcdef"
-	if err := st.SetReviewState("cafe", "/repo", store.ReviewState{Comments: []store.ReviewComment{{ID: comment, Round: 1, Point: 1, Text: "fix"}}}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetReviewState("cafe", "/repo", store.ReviewState{Comments: []store.ReviewComment{{ID: comment, Round: 1, Point: 1, Text: "fix"}}}))
 	repo := initRepo(t)
 	t.Chdir(repo)
 	commands := CommandsWithBackend("test", sampleSpecs, backend)

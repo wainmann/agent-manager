@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // The startup list-keys brings up a server that holds no session for a
@@ -21,9 +23,7 @@ func TestPanesOnAServerWithNoSessionsIsEmpty(t *testing.T) {
 	requireTmux(t)
 	socket := testSocket + "empty"
 	driver, err := NewWithSocket(socket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	killServer := func() { exec.Command("tmux", "-L", socket, "kill-server").Run() }
 	killServer()
 	t.Cleanup(killServer)
@@ -87,18 +87,14 @@ func TestRunInPaneLeavesTheAgentInFrontAndNoScript(t *testing.T) {
 	var left []string
 	for _, pattern := range []string{"am-relaunch-" + id + "*", "am-env-" + id + "*", "am-launch-" + id + "*"} {
 		matches, err := filepath.Glob(filepath.Join(os.TempDir(), pattern))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		left = append(left, matches...)
 	}
 	if len(left) != 0 {
 		t.Fatalf("launch scripts left behind: %v", left)
 	}
 	screen, err := tmuxCmd("capture-pane", "-p", "-t", "am_"+id+":.0").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strings.Contains(string(screen), "s3cret-value") {
 		t.Fatalf("a relaunch typed an environment value into the pane:\n%s", screen)
 	}
@@ -123,9 +119,7 @@ func TestSocketPathSeparatesServersUnderOneName(t *testing.T) {
 	herePath := here.SocketPath()
 	t.Setenv("TMUX_TMPDIR", t.TempDir())
 	elsewhere, err := NewWithSocket(testSocket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if herePath == elsewhere.SocketPath() {
 		t.Fatalf("both servers resolved to %q", herePath)
 	}
@@ -140,9 +134,7 @@ func TestSocketPathSeparatesServersUnderOneName(t *testing.T) {
 func TestSocketPathFromRelativeTmpdirIsAbsolute(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
-	if err := os.MkdirAll("sockets", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll("sockets", 0o700))
 	t.Setenv("TMUX_TMPDIR", "sockets")
 
 	got := socketPathFromEnv(testSocket)
@@ -150,9 +142,7 @@ func TestSocketPathFromRelativeTmpdirIsAbsolute(t *testing.T) {
 		t.Fatalf("socket path %q is not absolute", got)
 	}
 	resolved, err := filepath.EvalSymlinks(filepath.Join(root, "sockets"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := filepath.Join(resolved, fmt.Sprintf("tmux-%d", os.Getuid()), testSocket)
 	if got != want {
 		t.Fatalf("socket path = %q, want %q", got, want)
@@ -163,9 +153,7 @@ func TestSocketPathFromRelativeTmpdirIsAbsolute(t *testing.T) {
 func TestSocketPathFromMissingTmpdirFallsBackToTmp(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	tmp, err := filepath.EvalSymlinks("/tmp")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := filepath.Join(tmp, fmt.Sprintf("tmux-%d", os.Getuid()), testSocket)
 	if got := socketPathFromEnv(testSocket); got != want {
 		t.Fatalf("socket path = %q, want %q", got, want)
@@ -263,18 +251,12 @@ func TestSessionOfProcessStopsAtClaudesDaemon(t *testing.T) {
 	driver := requireTmux(t)
 	// A space in the path keeps the executable one argument.
 	dir := filepath.Join(t.TempDir(), "Claude Code")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(dir, 0o700))
 	// A shell named claude reads ./daemon as its script, so the process has
 	// the arguments the real daemon has: claude daemon run.
 	claude := filepath.Join(dir, "claude")
-	if err := os.Symlink("/bin/sh", claude); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "daemon"), []byte("echo $$ > daemon.pid\nsleep 60 &\nwait\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Symlink("/bin/sh", claude))
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "daemon"), []byte("echo $$ > daemon.pid\nsleep 60 &\nwait\n"), 0o600))
 	id := "proc" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
 	if err := driver.Create(id, dir, ShellQuote(claude)+" daemon run; sleep 60", nil, 80, 24); err != nil {
 		t.Fatalf("Create: %v", err)
@@ -588,9 +570,7 @@ func waitForForegroundCommand(t *testing.T, id, want string) {
 func TestPaneSendLockHoldsAcrossOpens(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", t.TempDir())
 	unlock, err := lockPaneSend(context.Background(), "amtest", "am_cafe:^.0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	if _, err := lockPaneSend(ctx, "amtest", "am_cafe:^.0"); !errors.Is(err, context.DeadlineExceeded) {

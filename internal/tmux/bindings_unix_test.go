@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // attachedClient attaches a real client to session id from a pane of a
@@ -54,15 +56,11 @@ func waitFor(t *testing.T, what string, done func() bool) {
 func promptHeadStub(t *testing.T) (check, answer, asked string) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "it's #here")
-	if err := os.Mkdir(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(dir, 0o755))
 	answer, asked = filepath.Join(dir, "answer"), filepath.Join(dir, "asked")
 	script := "#!/bin/sh\nprintf '%s' \"$2\" > " + ShellQuote(asked) + "\nexit \"$(cat " + ShellQuote(answer) + ")\"\n"
 	stub := filepath.Join(dir, "check")
-	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(stub, []byte(script), 0o755))
 	return ShellQuote(stub) + " prompt-head", answer, asked
 }
 
@@ -112,9 +110,7 @@ func TestLeftAtThePromptHeadDetachesAnAttachedClient(t *testing.T) {
 	}
 	answerWith := func(status string) {
 		t.Helper()
-		if err := os.WriteFile(answer, []byte(status), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(answer, []byte(status), 0o644))
 	}
 	press, attached := attachedClient(t, driver, id)
 

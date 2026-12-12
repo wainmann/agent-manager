@@ -181,9 +181,7 @@ func TestCreateExportsSessionEnvIntoTheShell(t *testing.T) {
 	fixture := t.TempDir()
 	marker := fixture + "/env"
 	shell := fixture + "/shell"
-	if err := os.WriteFile(shell, []byte("#!/bin/sh\nPS1='am-shell-ready> ' exec /bin/sh -i\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(shell, []byte("#!/bin/sh\nPS1='am-shell-ready> ' exec /bin/sh -i\n"), 0o700))
 	t.Setenv("SHELL", shell)
 	env := map[string]string{
 		"AGENT_MANAGER_SESSION_ID":  "abc123",
@@ -229,19 +227,13 @@ func TestCreateExecutesLaunchScriptAsPaneRoot(t *testing.T) {
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
 	stub := filepath.Join(dir, "tmux")
-	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> "+ShellQuote(calls)+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(stub, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> "+ShellQuote(calls)+"\n"), 0o700))
 	driver := &Driver{bin: stub, socket: testSocket}
 	id := "launch-root"
 	t.Cleanup(func() { _ = os.Remove(launchScriptPath(id)) })
-	if err := driver.Create(id, dir, "cat", nil, 80, 24); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, driver.Create(id, dir, "cat", nil, 80, 24))
 	args, err := os.ReadFile(calls)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, arg := range strings.Split(string(args), "\n") {
 		if strings.Contains(arg, launchScriptPath(id)) {
 			if !strings.HasPrefix(arg, "exec sh ") {

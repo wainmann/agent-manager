@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSavedFindsAConversationOnlyWhereTheToolKeepsIt(t *testing.T) {
@@ -93,9 +95,7 @@ func TestEnvCommandRunsTheExecutableOnTheLaunchPath(t *testing.T) {
 	launchBin, managerBin := t.TempDir(), t.TempDir()
 	for dir, says := range map[string]string{launchBin: "launch", managerBin: "manager"} {
 		writeFile(t, filepath.Join(dir, "opencode"), "#!/bin/sh\necho "+says+"\n", time.Now())
-		if err := os.Chmod(filepath.Join(dir, "opencode"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.Chmod(filepath.Join(dir, "opencode"), 0o755))
 	}
 	t.Setenv("PATH", managerBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out, err := Env{"PATH": launchBin}.command(context.Background(), "opencode").Output()
@@ -159,9 +159,7 @@ func TestSavedOpencodeSessionList(t *testing.T) {
 			quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
 			script := fmt.Sprintf("#!/bin/sh\n[ \"$*\" = 'session list --format json --standalone' ] || exit 99\nprintf '%%s\\n' %s\nprintf '%%s\\n' %s >&2\nexit %d\n", quote(tc.stdout), quote(tc.stderr), tc.exit)
 			path := filepath.Join(bin, "opencode")
-			if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, os.WriteFile(path, []byte(script), 0o755))
 			saved, err := Saved("opencode", "opencode", "ses_saved", Launch{Cwd: cwd, Env: Env{"PATH": bin}})
 			if len(tc.wantError) == 0 {
 				if saved != tc.wantSaved || err != nil {
@@ -240,9 +238,7 @@ func TestSavedKiroSessionList(t *testing.T) {
 			bin := t.TempDir()
 			quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
 			script := fmt.Sprintf("#!/bin/sh\n[ \"$*\" = 'chat --list-sessions -f json' ] || exit 99\nprintf '%%s\\n' %s\nprintf '%%s\\n' %s >&2\nexit %d\n", quote(tc.stdout), quote(tc.stderr), tc.exit)
-			if err := os.WriteFile(filepath.Join(bin, "kiro-cli"), []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, os.WriteFile(filepath.Join(bin, "kiro-cli"), []byte(script), 0o755))
 			saved, err := Saved("kiro", "kiro", "sess_saved", Launch{Cwd: cwd, Env: Env{"PATH": bin}})
 			if len(tc.wantError) == 0 {
 				if saved != tc.wantSaved || err != nil {

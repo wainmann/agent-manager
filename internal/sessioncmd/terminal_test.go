@@ -13,6 +13,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/google/uuid"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type terminalHarness struct {
@@ -186,12 +188,8 @@ func TestCreateTerminalResolvesExplicitGroupAndDirectory(t *testing.T) {
 	h := newTerminalHarness(t)
 	parentDir := t.TempDir()
 	explicitDir := t.TempDir()
-	if err := h.store.CreateGroup("platform", parentDir); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.CreateGroup("platform/api", ""); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateGroup("platform", parentDir))
+	testenv.Must(t, h.store.CreateGroup("platform/api", ""))
 
 	nest := false
 	group := "platform/api"
@@ -211,9 +209,7 @@ func TestCreateTerminalResolvesExplicitGroupAndDirectory(t *testing.T) {
 	if explicit.Group != "" || !sameTerminalPath(explicit.Directory, explicitDir) {
 		t.Fatalf("explicit target = %+v", explicit)
 	}
-	if err := h.store.SetGroupArchived("platform", true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.SetGroupArchived("platform", true))
 	if _, err := h.terminals.Create(h.caller.ID, CreateTerminalOptions{Group: &group, Nest: &nest}); err == nil || !strings.Contains(err.Error(), "archived") {
 		t.Fatalf("archived group error = %v", err)
 	}
@@ -232,17 +228,13 @@ func TestCreateTerminalResolvesExplicitGroupAndDirectory(t *testing.T) {
 func TestCreateTerminalAppliesExplicitName(t *testing.T) {
 	h := newTerminalHarness(t)
 	derived, err := h.terminals.Create(h.caller.ID, CreateTerminalOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if derived.Name == "" || derived.Name == "cu-1234-api" {
 		t.Fatalf("unnamed create = %q, want a derived name", derived.Name)
 	}
 
 	named, err := h.terminals.Create(h.caller.ID, CreateTerminalOptions{Name: "cu-1234-api"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if named.Name != "cu-1234-api" {
 		t.Fatalf("named create = %q, want cu-1234-api", named.Name)
 	}
@@ -252,9 +244,7 @@ func TestCreateTerminalAppliesExplicitName(t *testing.T) {
 	}
 
 	sessions, err := h.store.ListSessions(true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	stored := ""
 	for _, row := range sessions {
 		if row.ID == named.ID {
@@ -266,9 +256,7 @@ func TestCreateTerminalAppliesExplicitName(t *testing.T) {
 	}
 
 	padded, err := h.terminals.Create(h.caller.ID, CreateTerminalOptions{Name: "  spaced name  "})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if padded.Name != "spaced name" {
 		t.Fatalf("padded name = %q, want it trimmed", padded.Name)
 	}
@@ -277,9 +265,7 @@ func TestCreateTerminalAppliesExplicitName(t *testing.T) {
 func TestTerminalCommandsRejectUnsafeTargetsAndInvalidInput(t *testing.T) {
 	h := newTerminalHarness(t)
 	terminal, err := h.terminals.Create(h.caller.ID, CreateTerminalOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, test := range []struct {
 		name    string
 		command string
@@ -296,9 +282,7 @@ func TestTerminalCommandsRejectUnsafeTargetsAndInvalidInput(t *testing.T) {
 	if _, err := h.terminals.Send(h.caller.ID, h.caller.ID, "pwd", nil); err == nil || !strings.Contains(err.Error(), "not a terminal") {
 		t.Fatalf("agent target error = %v", err)
 	}
-	if err := h.driver.Kill(terminal.ID); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.driver.Kill(terminal.ID))
 	if _, err := h.terminals.Send(h.caller.ID, terminal.ID, "pwd", nil); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Fatalf("dead send error = %v", err)
 	}

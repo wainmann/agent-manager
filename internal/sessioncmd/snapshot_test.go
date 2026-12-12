@@ -10,6 +10,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/google/uuid"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSnapshotHoldsWhatTheListsHoldPlusArchivedRows(t *testing.T) {
@@ -45,15 +47,11 @@ func TestSnapshotHoldsWhatTheListsHoldPlusArchivedRows(t *testing.T) {
 		t.Fatalf("snapshot sessions = %+v\nlist = %+v", snapshot.Sessions, listed)
 	}
 	raw, err := json.Marshal(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var wire struct {
 		Sessions []map[string]json.RawMessage
 	}
-	if err := json.Unmarshal(raw, &wire); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(raw, &wire))
 	var workerSeen bool
 	for _, row := range wire.Sessions {
 		if string(row["id"]) == `"`+worker.ID+`"` {
@@ -116,13 +114,9 @@ func TestSnapshotWithNoCallerReportsAnAwakeManager(t *testing.T) {
 		t.Fatalf("sessions with no caller = %+v", snapshot.Sessions)
 	}
 	raw, err := json.Marshal(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &keys); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(raw, &keys))
 	if string(keys["terminals"]) != "[]" {
 		t.Fatalf("no terminals should encode as an empty list, got %s", keys["terminals"])
 	}

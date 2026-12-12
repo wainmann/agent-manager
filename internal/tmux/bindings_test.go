@@ -75,17 +75,11 @@ func TestSetLabelUsesOneTmuxInvocation(t *testing.T) {
 	log := filepath.Join(dir, "calls")
 	stub := filepath.Join(dir, "tmux")
 	script := "#!/bin/sh\nprintf 'call\\n' >> " + ShellQuote(log) + "\n"
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(stub, []byte(script), 0o700))
 	driver := &Driver{bin: stub, socket: testSocket}
-	if err := driver.SetLabel("label", "group · session"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, driver.SetLabel("label", "group · session"))
 	calls, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got := strings.Count(string(calls), "call\n"); got != 1 {
 		t.Fatalf("SetLabel spawned %d tmux processes, want 1", got)
 	}

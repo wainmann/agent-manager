@@ -11,6 +11,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func hostsSnapshot(state HostState) Snapshot {
@@ -243,9 +245,7 @@ func TestConnectionMenusOfferOnlyRemoteActions(t *testing.T) {
 		t.Errorf("remote session menu = %v", session)
 	}
 	remapped, err := keybind.Parse("M")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	// Move remapped to M: the menu names M and M picks it.
 	keys := keybind.DefaultList().With(keybind.Move, keybind.Keys(remapped))
 	far := Selection{Kind: SessionRow, SessionID: "far", Host: "box"}

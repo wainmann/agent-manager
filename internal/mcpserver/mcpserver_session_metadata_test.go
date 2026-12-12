@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestListSessionsExposesAnOptionalCreator(t *testing.T) {
@@ -40,17 +42,13 @@ func TestListSessionsExposesAnOptionalCreator(t *testing.T) {
 	}
 
 	tools, err := session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, tool := range tools.Tools {
 		if tool.Name != "list_sessions" {
 			continue
 		}
 		raw, err := json.Marshal(tool.OutputSchema)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		var schema struct {
 			Properties struct {
 				Sessions struct {
@@ -61,9 +59,7 @@ func TestListSessionsExposesAnOptionalCreator(t *testing.T) {
 				}
 			}
 		}
-		if err := json.Unmarshal(raw, &schema); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, json.Unmarshal(raw, &schema))
 		items := schema.Properties.Sessions.Items
 		if items.Properties["spawned_by"].Type != "string" {
 			t.Fatalf("output schema lacks a string creator: %s", raw)

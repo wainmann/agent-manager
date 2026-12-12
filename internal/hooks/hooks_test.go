@@ -17,6 +17,8 @@ import (
 	"unicode/utf16"
 
 	"github.com/YoanWai/agent-manager/internal/status"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // hookScript is the script a hook command runs: the command itself, or on
@@ -382,19 +384,13 @@ func TestReviewRepoMailbox(t *testing.T) {
 		t.Fatal("no mailbox should exist yet")
 	}
 	path := manager.ReviewRepoFile("abc")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("  /repos/alpha\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	testenv.Must(t, os.WriteFile(path, []byte("  /repos/alpha\n"), 0o644))
 	root, found := manager.ReadReviewRepo("abc")
 	if !found || root != "/repos/alpha" {
 		t.Fatalf("read = %q, %v; want /repos/alpha, true", root, found)
 	}
-	if err := manager.RemoveReviewRepo("abc"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, manager.RemoveReviewRepo("abc"))
 	if _, found := manager.ReadReviewRepo("abc"); found {
 		t.Fatal("mailbox should be gone after removal")
 	}
@@ -406,27 +402,19 @@ func TestReviewBaseMailbox(t *testing.T) {
 		t.Fatal("no mailbox should exist yet")
 	}
 	path := manager.ReviewBaseFile("abc")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("  /repos/alpha\nmain\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	testenv.Must(t, os.WriteFile(path, []byte("  /repos/alpha\nmain\n"), 0o644))
 	root, ref, found := manager.ReadReviewBase("abc")
 	if !found || root != "/repos/alpha" || ref != "main" {
 		t.Fatalf("read = %q, %q, %v; want /repos/alpha, main, true", root, ref, found)
 	}
 	// A clear writes the root with an empty ref line.
-	if err := os.WriteFile(path, []byte("/repos/alpha\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte("/repos/alpha\n"), 0o644))
 	root, ref, found = manager.ReadReviewBase("abc")
 	if !found || root != "/repos/alpha" || ref != "" {
 		t.Fatalf("cleared read = %q, %q, %v; want /repos/alpha, empty, true", root, ref, found)
 	}
-	if err := manager.RemoveReviewBase("abc"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, manager.RemoveReviewBase("abc"))
 	if _, _, found := manager.ReadReviewBase("abc"); found {
 		t.Fatal("mailbox should be gone after removal")
 	}
@@ -438,18 +426,12 @@ func TestReviewScopeMailbox(t *testing.T) {
 		t.Fatal("no mailbox should exist yet")
 	}
 	path := manager.ReviewScopeFile("abc")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("  last_commit\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	testenv.Must(t, os.WriteFile(path, []byte("  last_commit\n"), 0o644))
 	if scope, found := manager.ReadReviewScope("abc"); !found || scope != "last_commit" {
 		t.Fatalf("read = %q, %v; want last_commit, true", scope, found)
 	}
-	if err := manager.RemoveReviewScope("abc"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, manager.RemoveReviewScope("abc"))
 	if _, found := manager.ReadReviewScope("abc"); found {
 		t.Fatal("mailbox should be gone after removal")
 	}
@@ -473,13 +455,9 @@ func TestRemoveIdempotent(t *testing.T) {
 
 func TestRemoveAgentFilesDropsWhatLaunchesRecorded(t *testing.T) {
 	manager := NewManager(filepath.Join(t.TempDir(), "[config]"))
-	if err := os.MkdirAll(manager.Dir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(manager.Dir(), 0o755))
 	for _, path := range []string{manager.AgentFile("x"), manager.TelemetryFile("x", 0), manager.TelemetryFile("x", 42), manager.AgentFile("y"), manager.TelemetryFile("y", 0)} {
-		if err := os.WriteFile(path, []byte("1 0 /dev/ttys001\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(path, []byte("1 0 /dev/ttys001\n"), 0o644))
 	}
 	for range 2 {
 		if err := manager.RemoveAgentFiles("x"); err != nil {

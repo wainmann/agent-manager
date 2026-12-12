@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func groupArchived(t *testing.T, st *Store, path string) bool {
@@ -436,19 +438,11 @@ func TestRestoreSubgroupClearsOnlyItsGroupAncestors(t *testing.T) {
 			st := newTestStore(t)
 			selected := root + "/mid/target"
 			for _, path := range []string{root, root + "/mid", selected, selected + "/deep", selected + "-other", root + "/sibling"} {
-				if err := st.CreateGroup(path, ""); err != nil {
-					t.Fatal(err)
-				}
-				if err := st.CreateSession(sample(path, path)); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, st.CreateGroup(path, ""))
+				testenv.Must(t, st.CreateSession(sample(path, path)))
 			}
-			if err := st.SetGroupArchived(root, true); err != nil {
-				t.Fatal(err)
-			}
-			if err := st.SetGroupArchived(selected, false); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, st.SetGroupArchived(root, true))
+			testenv.Must(t, st.SetGroupArchived(selected, false))
 			for _, path := range []string{root, root + "/mid", selected, selected + "/deep"} {
 				if groupArchived(t, st, path) {
 					t.Errorf("restored group ancestry remains archived: %s", path)
@@ -476,16 +470,10 @@ func TestRestoreSubgroupClearsOnlyItsGroupAncestors(t *testing.T) {
 func TestRestoreSubgroupAncestorFailureRollsBack(t *testing.T) {
 	st := newTestStore(t)
 	for _, path := range []string{"a", "a/b", "a/b/c"} {
-		if err := st.CreateGroup(path, ""); err != nil {
-			t.Fatal(err)
-		}
-		if err := st.CreateSession(sample(path, path)); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, st.CreateGroup(path, ""))
+		testenv.Must(t, st.CreateSession(sample(path, path)))
 	}
-	if err := st.SetGroupArchived("a", true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetGroupArchived("a", true))
 	if _, err := st.db.Exec(`CREATE TRIGGER refuse_ancestor BEFORE UPDATE OF archived ON groups WHEN OLD.name='a' AND NEW.archived=0 BEGIN SELECT RAISE(ABORT,'ancestor refused'); END`); err != nil {
 		t.Fatal(err)
 	}
@@ -500,9 +488,7 @@ func TestRestoreSubgroupAncestorFailureRollsBack(t *testing.T) {
 	if _, err := st.db.Exec(`DROP TRIGGER refuse_ancestor`); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetGroupArchived("a/b", false); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetGroupArchived("a/b", false))
 	if groupArchived(t, st, "a") || sessionArchived(t, st, "a/b") || !sessionArchived(t, st, "a") {
 		t.Fatal("retry did not preserve ancestor session state")
 	}

@@ -1135,9 +1135,7 @@ func TestCaretOnPisBareComposerRow(t *testing.T) {
 // shipped defaults decide this, since that is the config that regressed.
 func TestCaretOnPisComposerRowWhileWorking(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	engine, err := status.NewEngine(cfg)
 	if err != nil {
 		t.Fatalf("engine: %v", err)
@@ -1177,9 +1175,7 @@ func TestCaretOnPisComposerRowWhileWorking(t *testing.T) {
 // the shipped defaults, where that overlap lives.
 func TestCaretOnOpencodesMultiLineDraftWithShippedDefaults(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	engine, err := status.NewEngine(cfg)
 	if err != nil {
 		t.Fatalf("engine: %v", err)

@@ -14,6 +14,8 @@ import (
 	uireviewsource "github.com/YoanWai/agent-manager/internal/ui/review/source"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // gitRepoWithCommitStack builds main with one commit and a feature branch of
@@ -51,9 +53,7 @@ func gitRepoWithCommitStack(t *testing.T) string {
 func gitRev(t *testing.T, dir, rev string) string {
 	t.Helper()
 	out, err := exec.Command("git", "-C", dir, "rev-parse", rev).Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return strings.TrimSpace(string(out))
 }
 
@@ -179,9 +179,7 @@ func TestCommitScopeReopensWhereReviewLeftOff(t *testing.T) {
 	createSession(t, m, "stack", dir, "")
 	m.selectSessionRow(t, "stack")
 	sess, _ := m.selected()
-	if err := m.services.store.SetReviewScope(sess.ID, "commit"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewScope(sess.ID, "commit"))
 	reopen := func() uireview.CommitPin {
 		t.Helper()
 		m.drainCmds(t, m.closeDiff())
@@ -354,9 +352,7 @@ func TestCommitScopeFollowsRebase(t *testing.T) {
 	}
 	m.drainEffects(t)
 	saved, err := m.services.store.ReviewState(state.SessionID, state.RepoSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(saved.Comments) != 1 || saved.Comments[0].Scope != "commit@"+rebased {
 		t.Fatalf("persisted comments = %+v, want one on %s", saved.Comments, rebased)
 	}
@@ -434,9 +430,7 @@ func TestMarkAllReviewed(t *testing.T) {
 	}
 	m.drainEffects(t)
 	saved, err := m.services.store.ReviewState(state.SessionID, state.RepoSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if want := m.review.SavedState().Reviewed; !maps.Equal(saved.Reviewed, want) {
 		t.Fatalf("persisted marks = %v, want %v", saved.Reviewed, want)
 	}

@@ -22,6 +22,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // Ctrl+C quits from the comment editor and the send-confirm prompt, not just
@@ -103,9 +105,7 @@ func TestDiffHelpKeepsLoaderRunningOnReturn(t *testing.T) {
 func reviewModel(t *testing.T) *Model {
 	t.Helper()
 	dir := gitRepoWithLongFile(t, 40)
-	if err := os.WriteFile(filepath.Join(dir, "second.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "second.txt"), []byte("one\ntwo\n"), 0o644))
 	m := buildModel(t)
 	m.layout.width, m.layout.height = 160, 40
 	createSession(t, m, "coder", dir, "")

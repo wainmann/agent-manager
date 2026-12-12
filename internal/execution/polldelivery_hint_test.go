@@ -38,9 +38,7 @@ func TestInboxHoldsTheQueueBehindADraftWithTheCaretAtItsStart(t *testing.T) {
 				t.Fatalf("the draft changed under a held message:\n%s", ansi.Strip(after))
 			}
 
-			if err := m.tmux.SendKeys(sess.ID, "C-u"); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.tmux.SendKeys(sess.ID, "C-u"))
 			pane = paneWithout(t, m, sess.ID, capturedDraft)
 			if _, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); err != nil {
 				t.Fatalf("maybeDeliverInbox: %v", err)
@@ -140,9 +138,7 @@ func TestInboxHoldsTheQueueBehindAPasteLeftUnsentBeforeARestart(t *testing.T) {
 func restartManager(t *testing.T, m *harness) {
 	t.Helper()
 	engine, err := status.NewEngine(m.cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	m.poller.captureWait.Wait()
 	m.poller = New(Dependencies{Store: m.store, TMux: m.tmux, Engine: engine, Hooks: m.hooks, Git: m.gitDrv}, OptionsFromConfig(m.cfg))
 }
@@ -154,9 +150,7 @@ func paneWithout(t *testing.T, m *harness, sessionID, text string) string {
 	deadline := time.Now().Add(60 * time.Second)
 	for {
 		pane, err := m.tmux.CapturePane(sessionID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		if !strings.Contains(ansi.Strip(pane), text) {
 			return settledPane(t, m, sessionID)
 		}

@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // TestHoldRunningHelper is the process TestApplySwapsARunningBinaryAside
@@ -35,31 +37,21 @@ func TestHoldRunningHelper(t *testing.T) {
 // runs while the first binary moved aside is still locked.
 func TestApplySwapsARunningBinaryAside(t *testing.T) {
 	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	oldBinary, err := os.ReadFile(self)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	newBinary := []byte("new build bytes")
 	archive := releaseArchive(t, newBinary)
 	digest := sha256.Sum256(archive)
 	serveRelease(t, "v9.9.9", archive, hex.EncodeToString(digest[:]))
 
 	target := filepath.Join(t.TempDir(), binaryName)
-	if err := os.WriteFile(target, oldBinary, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(target, oldBinary, 0o755))
 	running := exec.Command(target, "-test.run=^TestHoldRunningHelper$")
 	running.Env = append(os.Environ(), "AGENT_MANAGER_HOLD_RUNNING=1")
 	stdin, err := running.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := running.Start(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, running.Start())
 	stopRunning := func() {
 		stdin.Close()
 		running.Wait()
@@ -70,9 +62,7 @@ func TestApplySwapsARunningBinaryAside(t *testing.T) {
 		t.Fatalf("apply over a running binary: %v", err)
 	}
 	swapped, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !bytes.Equal(swapped, newBinary) {
 		t.Fatalf("binary not swapped, got %d bytes", len(swapped))
 	}
@@ -81,9 +71,7 @@ func TestApplySwapsARunningBinaryAside(t *testing.T) {
 		t.Fatalf("binaries moved aside = %v, want one", aside)
 	}
 	held, err := os.ReadFile(aside[0])
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !bytes.Equal(held, oldBinary) {
 		t.Fatal("the running binary should sit beside the target")
 	}
@@ -97,9 +85,7 @@ func TestApplySwapsARunningBinaryAside(t *testing.T) {
 
 	stopRunning()
 	unrelated := target + ".old"
-	if err := os.WriteFile(unrelated, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(unrelated, nil, 0o644))
 	if err := Apply(context.Background(), "v9.9.9", target); err != nil {
 		t.Fatalf("a third update: %v", err)
 	}
@@ -114,9 +100,7 @@ func TestApplySwapsARunningBinaryAside(t *testing.T) {
 func asideBinaries(t *testing.T, target string) []string {
 	t.Helper()
 	matches, err := filepath.Glob(target + ".old-*")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return matches
 }
 
@@ -125,12 +109,8 @@ func swapFixture(t *testing.T) (staged, target string) {
 	dir := t.TempDir()
 	staged = filepath.Join(dir, binaryName+".update")
 	target = filepath.Join(dir, binaryName)
-	if err := os.WriteFile(staged, []byte("new build"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(target, []byte("old build"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(staged, []byte("new build"), 0o755))
+	testenv.Must(t, os.WriteFile(target, []byte("old build"), 0o755))
 	return staged, target
 }
 
@@ -155,9 +135,7 @@ func retryingWithoutWait(rename func(from, to string) error) func(from, to strin
 func assertBinary(t *testing.T, path, want string) {
 	t.Helper()
 	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if string(got) != want {
 		t.Fatalf("%s = %q, want %q", filepath.Base(path), got, want)
 	}

@@ -21,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func shellCount(m *Model) int {
@@ -722,9 +724,7 @@ func TestTerminalRefusesParentArchivedAfterDispatch(t *testing.T) {
 	m.selectSessionRow(t, "parent")
 	parent, _ := m.selected()
 	_, cmd := m.openTerminal()
-	if err := m.services.store.SetArchived(parent.ID, true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetArchived(parent.ID, true))
 	m.applyCmd(t, cmd)
 	if shellCount(m) != 0 {
 		t.Fatal("queued terminal launched beneath an archived parent")

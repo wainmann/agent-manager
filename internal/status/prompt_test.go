@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // tmux reports the cursor in display cells, so a wide rune ahead of it
@@ -34,9 +36,7 @@ func TestRuneAtColumn(t *testing.T) {
 
 func TestHasTextBeforeCaretProtectsDraftAndIgnoresPlaceholder(t *testing.T) {
 	engine, err := NewEngine(config.Config{Tools: map[string]config.Tool{"agent": {InputPrefix: "^❯\\s"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	cases := []struct {
 		name, row string
 		caret     int
@@ -63,9 +63,7 @@ func TestHasTextBeforeCaretProtectsDraftAndIgnoresPlaceholder(t *testing.T) {
 // wraps leaves the caret on a markerless row; delivery must still hold.
 func TestComposerHoldsAWrappedOmpDraft(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	engine, err := NewEngine(cfg)
 	if err != nil {
 		t.Fatalf("engine: %v", err)
@@ -95,13 +93,9 @@ func TestComposerHoldsAWrappedOmpDraft(t *testing.T) {
 // Rows captured from each CLI: a line break leaves the caret on a blank composer row, a parked caret holds no draft.
 func TestComposerHoldsADraftThatEndsInALineBreak(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	engine, err := NewEngine(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	rule := strings.Repeat("─", 80)
 	band, lowerBand := strings.Repeat("▄", 80), strings.Repeat("▀", 80)
 	voice := "── Voice input (alt(option)+v to start) " + strings.Repeat("─", 40)
@@ -171,13 +165,9 @@ func TestComposerHoldsADraftThatEndsInALineBreak(t *testing.T) {
 // caught part way through a redraw leaves it, reads the same.
 func TestComposerTellsADraftFromTheHint(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	engine, err := NewEngine(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	const faint, italic, gray, inverse, reset = "\x1b[2m", "\x1b[3m", "\x1b[90m", "\x1b[7m", "\x1b[0m"
 	rule := strings.Repeat("─", 40)
 	cases := []struct {
@@ -232,13 +222,9 @@ func TestComposerTellsADraftFromTheHint(t *testing.T) {
 // parked on a blank row below its footer.
 func TestComposerReadsTheCapturedPanes(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	engine, err := NewEngine(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	cases := []struct {
 		tool, frame string
 		parked      bool
@@ -261,9 +247,7 @@ func TestComposerReadsTheCapturedPanes(t *testing.T) {
 	for _, test := range cases {
 		t.Run(test.frame, func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(test.frame)))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			rows := strings.Split(strings.TrimRight(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n"), "\n")
 			caretY := len(rows) - 1
 			for ; caretY >= 0; caretY-- {

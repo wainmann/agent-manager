@@ -292,9 +292,7 @@ func TestSampleMemoryMatchesVMStatOnDarwin(t *testing.T) {
 		t.Fatal("mem not ok")
 	}
 	out, err := exec.Command("vm_stat").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want, ok := parseVMStatMemoryUsed(string(out), snap.MemTotal, 0)
 	if !ok {
 		t.Fatal("vm_stat parse failed")

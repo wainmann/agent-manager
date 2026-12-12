@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/pwsh"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // psmuxSession creates a managed session running command and waits for its
@@ -243,9 +245,7 @@ func TestPsmuxRunInPaneDeliversALongCommand(t *testing.T) {
 		t.Fatalf("the pane wrote %d bytes, want the session env and the %d-byte payload; pane:\n%s", len(got), len(payload), pane)
 	}
 	left, err := filepath.Glob(filepath.Join(os.TempDir(), "am-relaunch-"+id+"*"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(left) != 0 {
 		t.Fatalf("relaunch scripts left behind: %v", left)
 	}

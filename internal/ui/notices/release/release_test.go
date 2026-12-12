@@ -14,6 +14,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/notices"
 	"github.com/YoanWai/agent-manager/internal/update"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestDelegatedResult(t *testing.T) {
@@ -53,9 +55,7 @@ func TestDelegatedResult(t *testing.T) {
 func TestUseCachedKeepsNotesWithoutDetectingAvailability(t *testing.T) {
 	configDir := t.TempDir()
 	catalog := `{"checked_at":"2026-11-07T00:00:00Z","parser":2,"releases":[{"version":"v0.48.0","url":"https://github.com/x/releases/tag/v0.48.0"}]}`
-	if err := os.WriteFile(filepath.Join(configDir, "release-catalog.json"), []byte(catalog), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(configDir, "release-catalog.json"), []byte(catalog), 0o644))
 	origDetect := DetectManager
 	t.Cleanup(func() { DetectManager = origDetect })
 	DetectManager = func(string) update.Manager {
@@ -202,14 +202,10 @@ func TestGreetChannelChangesAndDowngrades(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			settings, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			defer settings.Close()
 			for _, write := range [][2]string{{LastSeenSetting, test.seen}, {WhatsNewSetting, test.seen}, {WhatsNewFromSetting, "v0.48.0"}} {
-				if err := settings.SetSetting(write[0], write[1]); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, settings.SetSetting(write[0], write[1]))
 			}
 			state := New(settings, test.current)
 			state.Releases = catalog
@@ -264,9 +260,7 @@ func (applyingRoot) Quit() tea.Cmd                    { return nil }
 func TestUnlistedNightlyWaitsForACompletedCheck(t *testing.T) {
 	configDir := t.TempDir()
 	catalog := `{"checked_at":"2026-11-07T00:00:00Z","parser":5,"releases":[{"version":"nightly-1234abcd","published_at":"2026-11-06T00:00:00Z"}]}`
-	if err := os.WriteFile(filepath.Join(configDir, "release-catalog.json"), []byte(catalog), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(configDir, "release-catalog.json"), []byte(catalog), 0o644))
 	state := State{Version: "nightly-ffffffff"}
 	state.UseCached(configDir)
 	if len(state.Releases) != 1 || state.Sources().Update.Unlisted {

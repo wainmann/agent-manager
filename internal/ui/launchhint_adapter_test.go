@@ -294,9 +294,7 @@ func TestReviveMissingCLIPromptsInstall(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	sess := store.Session{ID: newID(), Name: "agent", Tool: "claude", Cwd: t.TempDir()}
-	if err := m.services.store.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(sess))
 	m.workspace.sessions = []store.Session{sess}
 	m.services.cfg.Tools["claude"] = config.Tool{
 		Command:       "cat",
@@ -344,9 +342,7 @@ fi
 printf "Failed to connect: MCP server 'agent-manager' requires the 'mcp' Python SDK, but it is not installed. Run 'hermes setup' to install MCP support, then retry.\n"
 exit 0
 `
-	if err := os.WriteFile(filepath.Join(bin, "hermes"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "hermes"), []byte(script), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
@@ -360,9 +356,7 @@ func TestRestartHermesWithoutMCPSupportPromptsInstall(t *testing.T) {
 	m.services.cfg.Tools["hermes"] = config.Tool{Command: "cat", DefaultStatus: status.Idle}
 	installSDKlessHermes(t)
 	sess := store.Session{ID: newID(), Name: "agent", Tool: "hermes", Cwd: t.TempDir()}
-	if err := m.services.store.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(sess))
 	m.openConfirm(confirmTarget{prompt: uidialogs.Confirm{Action: uidialogs.ConfirmRestart}, lifecycle: uilifecycle.Target{Action: uilifecycle.Action(uidialogs.ConfirmRestart), Sessions: []store.Session{sess}}})
 
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
@@ -510,13 +504,9 @@ func TestFormSpawnErrorInTheBarKeepsItsImages(t *testing.T) {
 	// The path is built from git's repo root, which has symlinks followed
 	// and Windows short names expanded.
 	root, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	taken := filepath.Join(filepath.Dir(root), filepath.Base(root)+"-worktrees", "agent")
-	if err := os.MkdirAll(taken, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(taken, 0o755))
 	path := tempImage(t, "mock.png")
 	m.formPromptFor().Attachments = []composer.Attachment{{ID: 1, Path: path}}
 	m.formPromptFor().Input.SetValue("match " + composer.Token(1))
@@ -872,9 +862,7 @@ func TestLaunchHintInstallShellKilledDropsThePendingLaunch(t *testing.T) {
 
 	m.applyCmd(t, pressInLaunchHint(t, m, 'i'))
 	shell := terminalSession(t, m)
-	if err := m.services.tmux.Kill(shell.ID); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.tmux.Kill(shell.ID))
 	waitForInstallToSettle(t, m)
 
 	if hasSessionNamed(m, retryName) {
@@ -1031,9 +1019,7 @@ func TestLaunchHintInstallRunsFromAScriptAndCleansUp(t *testing.T) {
 	script := m.ledger.install.Pending.Script
 	statusFile := m.ledger.install.Pending.StatusFile
 	body, err := os.ReadFile(script)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !strings.Contains(string(body), command) {
 		t.Fatalf("script does not carry the command verbatim:\n%s", body)
 	}
@@ -1056,12 +1042,8 @@ func TestInstallFinishesARefusedRestore(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	sess := store.Session{ID: newID(), Name: "agent", Tool: "claude", Cwd: t.TempDir(), Archived: true}
-	if err := m.services.store.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.SetArchived(sess.ID, true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(sess))
+	testenv.Must(t, m.services.store.SetArchived(sess.ID, true))
 	m.services.cfg.Tools["claude"] = config.Tool{Command: "am-missing-cli-xyz", DefaultStatus: status.Idle}
 	m.openConfirm(confirmTarget{prompt: uidialogs.Confirm{Action: uidialogs.ConfirmRestore}, lifecycle: uilifecycle.Target{Action: uilifecycle.Action(uidialogs.ConfirmRestore), Sessions: []store.Session{sess}}})
 
@@ -1082,9 +1064,7 @@ func TestInstallFinishesARefusedRestore(t *testing.T) {
 	m.drainEffects(t)
 
 	restored, err := m.services.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if restored.Archived {
 		t.Fatal("the revived session is still filed as archived")
 	}
@@ -1503,12 +1483,8 @@ func TestInstallSettleDefersStatusAndBinaryChecks(t *testing.T) {
 	dir := t.TempDir()
 	statusFile := filepath.Join(dir, "install.status")
 	script := filepath.Join(dir, "install.sh")
-	if err := os.WriteFile(statusFile, []byte("0"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(statusFile, []byte("0"), 0o600))
+	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\n"), 0o700))
 	image := tempImage(t, "settle.png")
 	m.ledger.install.Pending = &uiinstall.Pending{
 		SessionID:  "installer",
@@ -1576,16 +1552,10 @@ func TestInstallSettleKeepsTrackerOnTransientStatusReadFailure(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()
 	statusDir := filepath.Join(dir, "status-dir")
-	if err := os.Mkdir(statusDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(statusDir, "keep"), []byte("sentinel"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(statusDir, 0o700))
+	testenv.Must(t, os.WriteFile(filepath.Join(statusDir, "keep"), []byte("sentinel"), 0o600))
 	script := filepath.Join(dir, "install.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\n"), 0o700))
 	image := tempImage(t, "transient.png")
 	m.ledger.install.Pending = &uiinstall.Pending{
 		SessionID:  "installer",
@@ -1612,9 +1582,7 @@ func TestInstallSettleKeepsTrackerOnTransientStatusReadFailure(t *testing.T) {
 	}
 
 	statusFile := filepath.Join(dir, "install.status")
-	if err := os.WriteFile(statusFile, []byte("0"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(statusFile, []byte("0"), 0o600))
 	m.ledger.install.Pending.StatusFile = statusFile
 	original := uiinstall.CheckInstalled
 	uiinstall.CheckInstalled = func(string) error { return nil }
@@ -1632,12 +1600,8 @@ func TestInstallSettleRetriesTransientInstalledCheck(t *testing.T) {
 	dir := t.TempDir()
 	statusFile := filepath.Join(dir, "install.status")
 	script := filepath.Join(dir, "install.sh")
-	if err := os.WriteFile(statusFile, []byte("0"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(statusFile, []byte("0"), 0o600))
+	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\n"), 0o700))
 	m.ledger.install.Pending = &uiinstall.Pending{
 		SessionID:  "installer",
 		Name:       "install-am-fake-cli",
@@ -1709,9 +1673,7 @@ func TestInstallSettleKeepsTrackerWhenShellLivenessIsUnknown(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()
 	script := filepath.Join(dir, "install.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\n"), 0o700))
 	image := tempImage(t, "liveness.png")
 	m.ledger.install.Pending = &uiinstall.Pending{
 		SessionID:  "installer",
@@ -1793,21 +1755,15 @@ func TestInstallRepairEscapesArchivedGroupAndKeepsRetry(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()
 	for _, group := range []string{"work", "work/closed"} {
-		if err := m.services.store.CreateGroup(group, dir); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateGroup(group, dir))
 	}
-	if err := m.services.store.SetGroupArchived("work/closed", true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetGroupArchived("work/closed", true))
 	installFixture(t, m, "sleep 30")
 	retry := uilaunch.Request{ID: "original", Group: "work/closed"}
 	request := uiinstall.StartRequest{ID: newID(), Binary: "test-cli", Command: "sleep 30", Group: "work/closed", Retry: retry}
 	request.ToolName, _ = m.shellTool()
 	result, err := uiinstall.RunStart(m.captureServices().install(), request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if result.Session.Group != "work" {
 		t.Fatalf("install repair group=%q, want active ancestor", result.Session.Group)
 	}

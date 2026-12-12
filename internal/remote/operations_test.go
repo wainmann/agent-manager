@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // recorder answers every call with stdout and keeps the words each one ran.
@@ -163,9 +165,7 @@ func TestOperationArgv(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c, calls := recorder(t, `{"version":1,"id":"a1","terminal_id":"a1","session":{"id":"a1"},"terminal":{"id":"a1"}}`)
-			if err := tc.run(context.Background(), c); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, tc.run(context.Background(), c))
 			want := append([]string{"agent-manager"}, tc.want...)
 			if len(*calls) != 1 || !slices.Equal((*calls)[0], want) {
 				t.Fatalf("ran %q, want %q", *calls, want)
@@ -306,17 +306,13 @@ func TestSnapshot(t *testing.T) {
 func TestSnapshotWithCreatorDecodesIntoOldShape(t *testing.T) {
 	snapshot := sessioncmd.Snapshot{Version: sessioncmd.SnapshotVersion, Sessions: []sessioncmd.Session{{ID: "a1", SpawnedBy: "creator"}}}
 	raw, err := json.Marshal(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	c, _ := recorder(t, string(raw))
 	var old struct {
 		Version  int
 		Sessions []struct{ ID string }
 	}
-	if err := c.decode(context.Background(), "gpu", time.Second, &old, "snapshot", "--json"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, c.decode(context.Background(), "gpu", time.Second, &old, "snapshot", "--json"))
 	if old.Version != 1 || len(old.Sessions) != 1 || old.Sessions[0].ID != "a1" {
 		t.Fatalf("old snapshot = %+v", old)
 	}

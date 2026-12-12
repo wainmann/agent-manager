@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/tmux"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestFocusWatchCloseCancelsAndReapsAnUngreetedControl(t *testing.T) {
@@ -33,15 +35,11 @@ case " $* " in
 esac
 exit 0
 `, tmux.ShellQuote(pidPath))
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(stub, []byte(script), 0o700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("TMUX_TMPDIR", dir)
 	driver, err := tmux.NewWithSocket("focus-watch-cancel")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	watch := newTestWatcher(driver, func(any) {})
 	watch.SetFocus("fixture")
 	deadline := time.Now().Add(2 * time.Second)
@@ -62,13 +60,9 @@ exit 0
 		t.Fatalf("focus watch close took %v", elapsed)
 	}
 	rawPID, err := os.ReadFile(pidPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("control process %d still exists after watcher close: %v", pid, err)
 	}
@@ -98,15 +92,11 @@ case " $* " in
 esac
 exit 0
 `, tmux.ShellQuote(pidPath))
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(stub, []byte(script), 0o700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("TMUX_TMPDIR", dir)
 	driver, err := tmux.NewWithSocket("focus-watch-blocked-send")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	callbackStarted := make(chan struct{})
 	releaseCallback := make(chan struct{})
 	var startOnce, releaseOnce sync.Once
@@ -136,13 +126,9 @@ exit 0
 		t.Fatalf("CloseContext error = %v, want callback deadline", err)
 	}
 	rawPID, err := os.ReadFile(pidPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	deadline := time.Now().Add(time.Second)
 	for {
 		err = syscall.Kill(pid, 0)
@@ -168,15 +154,11 @@ case " $* " in
 esac
 exit 0
 `
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(stub, []byte(script), 0o700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("TMUX_TMPDIR", dir)
 	driver, err := tmux.NewWithSocket("focus-watch-look-cancel")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	watch := newTestWatcher(driver, func(any) {})
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(50*time.Millisecond, cancel)
@@ -206,15 +188,11 @@ func TestFocusWatchStoppedLetsItsReaderGoOverTheControlClient(t *testing.T) {
 	t.Cleanup(func() { driver.Kill(id) })
 
 	realTmux, err := exec.LookPath(tmux.Binary)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	dir := t.TempDir()
 	log := filepath.Join(dir, "invocations")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + tmux.ShellQuote(log) + "\nexec " + tmux.ShellQuote(realTmux) + " \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	logged, err := tmux.NewWithSocket(testSocket)
 	if err != nil {
@@ -257,9 +235,7 @@ func TestFocusWatchStoppedLetsItsReaderGoOverTheControlClient(t *testing.T) {
 	}
 
 	invocations, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, invocation := range strings.Split(string(invocations), "\n") {
 		if strings.Contains(invocation, " wait-for -S ") && !strings.Contains(invocation, " capture-pane ") {
 			t.Fatalf("a forked tmux let a reader go, which its control client does with one line: %q", invocation)

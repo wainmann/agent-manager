@@ -99,9 +99,7 @@ func TestInboxHoldsTheQueueBehindAnUnsubmittedPaste(t *testing.T) {
 		t.Fatalf("a message behind an unsent paste reads %q", sessioncmd.FormatMessageState(state))
 	}
 
-	if err := m.tmux.SendKeys(sess.ID, "C-c"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.tmux.SendKeys(sess.ID, "C-c"))
 	pane = settledPane(t, m, sess.ID, "Try ")
 	if _, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); !errors.Is(err, tmux.ErrUnsubmitted) {
 		t.Fatalf("a paste into the cleared composer reported %v", err)
@@ -148,9 +146,7 @@ func TestInboxHoldsTheQueueBehindALaunchInputLeftAtTheDeadline(t *testing.T) {
 		t.Fatalf("spawn: %v", err)
 	}
 	sess, err := m.store.Get(m.sessionRows()[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	pane := settledPane(t, m, sess.ID, "Try ")
 
 	// Long enough for the paste to land, shorter than the three Enters.
@@ -178,9 +174,7 @@ func TestInboxHoldsTheQueueBehindALaunchInputLeftAtTheDeadline(t *testing.T) {
 func senderSession(t *testing.T, m *harness) string {
 	t.Helper()
 	sender := store.Session{ID: uuid.NewString()[:8], Name: "payments-fix", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, CreatedAt: time.Now()}
-	if err := m.store.CreateSession(sender); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.store.CreateSession(sender))
 	return sender.ID
 }
 
@@ -205,13 +199,9 @@ func sendFrom(t *testing.T, m *harness, senderID, targetID, body string) int64 {
 func messageStatus(t *testing.T, m *harness, senderID string, id int64) sessioncmd.MessageState {
 	t.Helper()
 	backend, err := sessioncmd.BorrowBackend(sessioncmd.Runtime{Config: m.cfg, Store: m.store, Driver: m.tmux, Hooks: m.hooks, Snapshot: m.store.SetSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	state, err := sessioncmd.NewSessionsWithBackend(backend, sessioncmd.CLIVocabulary()).MessageStatus(senderID, id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return state
 }
 
@@ -219,9 +209,7 @@ func messageStatus(t *testing.T, m *harness, senderID string, id int64) sessionc
 func composerHoldsPaste(t *testing.T, m *harness, sessionID string) string {
 	t.Helper()
 	pane, err := m.tmux.CapturePane(sessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if clean := ansi.Strip(pane); strings.Contains(clean, "[Pasted text") {
 		return clean
 	}

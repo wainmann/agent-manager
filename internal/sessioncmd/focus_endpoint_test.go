@@ -9,15 +9,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A Unix socket path stops near 104 bytes, past which t.TempDir's names run.
 func focusSocketBase(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "amfocus")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return filepath.Join(dir, "agentmgr.focus")
 }
@@ -26,9 +26,7 @@ func listenFocusForTest(t *testing.T, base string, pid int) <-chan FocusDelivery
 	t.Helper()
 	deliveries := make(chan FocusDelivery, 1)
 	stop, err := listenFocusAs(base, pid, func(delivery FocusDelivery) { deliveries <- delivery })
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(stop)
 	return deliveries
 }
@@ -38,9 +36,7 @@ func listenFocusForTest(t *testing.T, base string, pid int) <-chan FocusDelivery
 func staleFocusSocket(t *testing.T, path string) {
 	t.Helper()
 	listener, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	listener.(*net.UnixListener).SetUnlinkOnClose(false)
 	listener.Close()
 }
@@ -99,9 +95,7 @@ func TestDialManagerReachesTheLiveManagerPastStaleSockets(t *testing.T) {
 		t.Fatalf("dial with nothing there = %v, want no manager", err)
 	}
 	staleFocusSocket(t, base+".7")
-	if err := os.WriteFile(base+".x", nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(base+".x", nil, 0o600))
 	if _, err := dialManager(base); !errors.Is(err, errNoManager) {
 		t.Fatalf("dial with only a stale socket = %v, want no manager", err)
 	}

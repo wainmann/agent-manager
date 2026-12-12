@@ -30,6 +30,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestViewPinsTheFrameToTheTerminalHeight(t *testing.T) {
@@ -82,14 +84,10 @@ func TestZZShot(t *testing.T) {
 	}
 	if phase := os.Getenv("AM_SHOT_PHASE"); phase != "" {
 		n, err := strconv.Atoi(phase)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		m.startup.BannerPhase = n
 	}
-	if err := os.WriteFile(out, []byte(preparedView(m)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(out, []byte(preparedView(m)), 0o644))
 }
 
 // A frame line wider than the terminal wraps, which pushes the whole
@@ -227,9 +225,7 @@ func TestHeaderShowsUpdateBadgeBesideWordmark(t *testing.T) {
 
 func TestViewLegendPaintsWaitingMessagesWarm(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
 	waiting := &Model{
 		services: services{store: st, keys: keybind.DefaultSession(), listKeys: keybind.DefaultList()},
@@ -516,9 +512,7 @@ func committedRepo(t *testing.T) string {
 
 func writeFile(t *testing.T, dir, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 }
 
 func runGit(t *testing.T, dir string, args ...string) {

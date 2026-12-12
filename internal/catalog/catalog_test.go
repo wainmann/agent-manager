@@ -13,15 +13,15 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // fetchFake runs the reader kind against the stand-in CLI named fake.
 func fetchFake(t *testing.T, kind, fake string) (Catalog, error) {
 	t.Helper()
 	testdata, err := filepath.Abs("testdata")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Setenv("CATALOG_TESTDATA", testdata)
 	t.Setenv("CATALOG_FAKE", fake)
 	return Fetch(context.Background(), kind, os.Args[0], t.TempDir())
@@ -160,12 +160,8 @@ func TestAntigravityFoldsLevelsIntoEfforts(t *testing.T) {
 		t.Fatalf("catalog without settings =\n%s\nwant\n%s", dump(got), dump(want))
 	}
 	settings := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
-	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(settings, []byte(`{"colorScheme":"dark","model":"Gemini 3.8 Flash (Medium)"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(settings), 0o755))
+	testenv.Must(t, os.WriteFile(settings, []byte(`{"colorScheme":"dark","model":"Gemini 3.8 Flash (Medium)"}`), 0o644))
 	got, err = fetchFake(t, "antigravity", "antigravity")
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
@@ -218,9 +214,7 @@ func TestAReaderThatFailsSaysWhy(t *testing.T) {
 // the user's default, so the refusal comes before the RPC starts.
 func TestRefreshRefusesACLIOlderThanItsMinimum(t *testing.T) {
 	testdata, err := filepath.Abs("testdata")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Setenv("CATALOG_TESTDATA", testdata)
 	t.Setenv("CATALOG_FAKE", "pi-0.84.2")
 	tool := config.Tool{Command: os.Args[0], Catalog: "pi", CatalogCommand: os.Args[0], MinimumVersion: "0.84.3"}
@@ -236,16 +230,12 @@ func TestRefreshRefusesACLIOlderThanItsMinimum(t *testing.T) {
 // the list asks about as the user's default.
 func TestLoadRefusesAnOlderCLIBeforeTheKeptAnswer(t *testing.T) {
 	testdata, err := filepath.Abs("testdata")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Setenv("CATALOG_TESTDATA", testdata)
 	t.Setenv("CATALOG_FAKE", "pi-0.84.2")
 	dir := t.TempDir()
 	tool := config.Tool{Command: os.Args[0], Catalog: "pi", CatalogCommand: os.Args[0], MinimumVersion: "0.84.3"}
-	if err := Keep(dir, "pi", tool, Catalog{Models: []Model{{ID: "kept"}}}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, Keep(dir, "pi", tool, Catalog{Models: []Model{{ID: "kept"}}}))
 
 	_, err = Load(context.Background(), dir, "pi", tool)
 	var outdated config.OutdatedToolError
@@ -340,9 +330,7 @@ func waitPid(t *testing.T, path string) int {
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if raw, err := os.ReadFile(path); err == nil {
 			pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			return pid
 		}
 		if time.Now().After(deadline) {
@@ -355,9 +343,7 @@ func waitPid(t *testing.T, path string) int {
 // outdated, it is asked again.
 func TestCachedAnswersAgeAndFollowTheBinary(t *testing.T) {
 	testdata, err := filepath.Abs("testdata")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Setenv("CATALOG_TESTDATA", testdata)
 	t.Setenv("CATALOG_FAKE", "acp-gemini")
 	configDir := t.TempDir()
@@ -375,21 +361,13 @@ func TestCachedAnswersAgeAndFollowTheBinary(t *testing.T) {
 	path := filepath.Join(configDir, "catalogs", "gemini.json")
 	rewrite := func(edit func(*cached)) {
 		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		var entry cached
-		if err := json.Unmarshal(raw, &entry); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, json.Unmarshal(raw, &entry))
 		edit(&entry)
 		raw, err = json.Marshal(entry)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, raw, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
+		testenv.Must(t, os.WriteFile(path, raw, 0o644))
 	}
 	rewrite(func(entry *cached) { entry.ReadAt = time.Now().Add(-freshFor - time.Minute) })
 	if _, fresh, ok := Cached(configDir, "gemini", tool); !ok || fresh {

@@ -11,14 +11,14 @@ import (
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func inIsraelTime(t *testing.T) {
 	t.Helper()
 	zone, err := time.LoadLocation("Asia/Jerusalem")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	previous := displayZone
 	displayZone = zone
 	t.Cleanup(func() { displayZone = previous })
@@ -27,9 +27,7 @@ func inIsraelTime(t *testing.T) {
 func published(t *testing.T, stamp string) time.Time {
 	t.Helper()
 	at, err := time.Parse(time.RFC3339, stamp)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return at
 }
 

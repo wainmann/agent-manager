@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func connectionNames(t *testing.T, st *Store) []string {
@@ -146,21 +148,13 @@ func TestConnectionsSurviveReopen(t *testing.T) {
 
 func TestConnectionRenameKeepsAndRemovalDropsTerminalOpeners(t *testing.T) {
 	st := newTestStore(t)
-	if err := st.AddConnection(Connection{Name: "box", Destination: "me@box"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetRemoteTerminalOpener("box", "t1", "cafe"); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.UpdateConnection("box", Connection{Name: "lab", Destination: "me@box"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.AddConnection(Connection{Name: "box", Destination: "me@box"}))
+	testenv.Must(t, st.SetRemoteTerminalOpener("box", "t1", "cafe"))
+	testenv.Must(t, st.UpdateConnection("box", Connection{Name: "lab", Destination: "me@box"}))
 	if opener, err := st.RemoteTerminalOpener("lab", "t1"); err != nil || opener != "cafe" {
 		t.Fatalf("opener after rename = %q, %v", opener, err)
 	}
-	if err := st.DeleteConnection("lab"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.DeleteConnection("lab"))
 	if opener, err := st.RemoteTerminalOpener("lab", "t1"); err != nil || opener != "" {
 		t.Fatalf("opener after removal = %q, %v", opener, err)
 	}

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // Every pane is read by one tmux process, each capture is the one a single
@@ -18,15 +20,11 @@ import (
 func TestCapturePanesReadsEveryPaneInOneInvocation(t *testing.T) {
 	requireTmux(t)
 	real, err := exec.LookPath(Binary)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	calls := filepath.Join(t.TempDir(), "calls")
 	counting := filepath.Join(t.TempDir(), "counting-tmux")
 	script := "#!/bin/sh\necho call >> " + ShellQuote(calls) + "\nexec " + ShellQuote(real) + " \"$@\"\n"
-	if err := os.WriteFile(counting, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(counting, []byte(script), 0o700))
 	driver := &Driver{bin: counting, socket: testSocket}
 
 	stamp := strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
@@ -47,14 +45,10 @@ func TestCapturePanesReadsEveryPaneInOneInvocation(t *testing.T) {
 		}
 	}
 
-	if err := os.Remove(calls); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Remove(calls))
 	got := driver.CapturePanes(ids)
 	logged, err := os.ReadFile(calls)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if spawned := strings.Count(string(logged), "call"); spawned != 1 {
 		t.Fatalf("CapturePanes spawned tmux %d times for %d panes, want 1", spawned, len(ids))
 	}
@@ -91,9 +85,7 @@ func TestCapturePanesReadsEveryPaneInOneInvocation(t *testing.T) {
 // holding a quote pass or a reply copy until the tmux child gives up.
 func TestCapturePaneHistoryContextStopsWithItsContext(t *testing.T) {
 	blocked := filepath.Join(t.TempDir(), "blocked-tmux")
-	if err := os.WriteFile(blocked, []byte("#!/bin/sh\nwhile :; do sleep 1; done\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(blocked, []byte("#!/bin/sh\nwhile :; do sleep 1; done\n"), 0o700))
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(50*time.Millisecond, cancel)
 	defer cancel()

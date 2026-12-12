@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // hostile carries what a compromised host would put in a string to drive
@@ -65,9 +67,7 @@ func TestSnapshotIsCleaned(t *testing.T) {
 		{"id":"t4\n"}],
 	"groups":[{"path":"`+hostile+`","directory":"`+hostile+`","worktree":"`+hostile+`","base":"`+hostile+`"}]}`)
 	got, err := c.Snapshot(context.Background(), "gpu")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	const clean = "xy"
 	want := sessioncmd.Snapshot{
 		Version: 1,

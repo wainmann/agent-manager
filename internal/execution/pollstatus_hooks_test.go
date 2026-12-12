@@ -8,6 +8,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A hooks review dialog blocks on the user. The selected row is the
@@ -289,8 +291,6 @@ func TestHookSubmittedLeavesTheVerdictToThePane(t *testing.T) {
 func claudeFrame(t *testing.T, name string) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "claude", "2.1.335", name+".txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return string(raw)
 }

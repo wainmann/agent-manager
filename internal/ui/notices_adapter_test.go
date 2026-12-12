@@ -27,6 +27,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func noticeStore(t *testing.T) *store.Store {
@@ -190,9 +192,7 @@ func TestUpdateNoticeSummarizesEverySkippedRelease(t *testing.T) {
 
 func TestPostUpdateNoticeUsesPersistedStartingVersion(t *testing.T) {
 	st := noticeStore(t)
-	if err := st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"))
 	m := noticeModel(st, "v0.5.0")
 	m.layout.width, m.layout.height = 100, 34
 	m.release.Checked = true
@@ -226,9 +226,7 @@ func TestPostUpdateNoticeUsesPersistedStartingVersion(t *testing.T) {
 
 func TestVersionDowngradeDoesNotClaimAnUpdate(t *testing.T) {
 	st := noticeStore(t)
-	if err := st.SetSetting(uirelease.LastSeenSetting, "v0.5.0"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(uirelease.LastSeenSetting, "v0.5.0"))
 	m := noticeModel(st, "v0.4.0")
 	if got := m.startupGreeting(); got != "" {
 		t.Fatalf("downgrade should not open what's new, got %q", got)
@@ -265,9 +263,7 @@ func TestStartupNoticeFirstLaunch(t *testing.T) {
 
 func TestStartupNoticeVersionChange(t *testing.T) {
 	st := noticeStore(t)
-	if err := st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"))
 	m := noticeModel(st, "v0.2.0")
 	got := m.startupGreeting()
 	if got != "whatsnew-v0.2.0" {
@@ -283,9 +279,7 @@ func TestStartupNoticeVersionChange(t *testing.T) {
 
 func TestWhatsNewSurvivesRestartUntilDismissed(t *testing.T) {
 	st := noticeStore(t)
-	if err := st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"))
 	m := noticeModel(st, "v0.2.0")
 	if m.startupGreeting() == "" {
 		t.Fatal("want an auto-opened notice")
@@ -609,9 +603,7 @@ func TestNoticesEscCloses(t *testing.T) {
 func TestDevBuildNeverGreets(t *testing.T) {
 	for _, version := range []string{"dev", "v0.2.0-10-g1656b508-dirty"} {
 		st := noticeStore(t)
-		if err := st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"))
 		m := noticeModel(st, version)
 		m.openStartupGreeting()
 		if !m.listClear() {
@@ -923,9 +915,7 @@ func TestNewerReleaseOpensNoticesModal(t *testing.T) {
 func TestFeedArrivingDuringSetupWaitsForTheList(t *testing.T) {
 	m := footModel(t)
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	m.services.cfg = cfg
 	m.layout.width, m.layout.height = 100, 34
 	m.openStartupGreeting()

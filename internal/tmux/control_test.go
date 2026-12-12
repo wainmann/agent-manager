@@ -810,9 +810,7 @@ func TestCreateStartsAServer(t *testing.T) {
 	requireTmux(t)
 	socket := testSocket + "start"
 	driver, err := NewWithSocket(socket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	killServer := func() {
 		cmd := exec.Command(Binary, "-L", socket, "kill-server")
 		cmd.Env = commandEnv()

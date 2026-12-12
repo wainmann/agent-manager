@@ -19,6 +19,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSessionLayoutDefaultsToSplit(t *testing.T) {
@@ -27,9 +29,7 @@ func TestSessionLayoutDefaultsToSplit(t *testing.T) {
 	if m.prefs.fullLayout {
 		t.Fatal("split should be the default sessions layout")
 	}
-	if err := m.services.store.SetSetting(uisettings.SessionLayoutSetting, "full"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(uisettings.SessionLayoutSetting, "full"))
 	if !storedFlag(t, m, uisettings.SessionLayoutSetting) {
 		t.Fatal("stored full choice should turn the full layout on")
 	}

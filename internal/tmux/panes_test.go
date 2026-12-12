@@ -30,13 +30,9 @@ func TestPanesFollowsTheAgentIntoANewDirectory(t *testing.T) {
 	driver := requireTmux(t)
 	id := "cwd" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
 	moved := filepath.Join(t.TempDir(), "moved dir")
-	if err := os.Mkdir(moved, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(moved, 0o755))
 	moved, err := filepath.EvalSymlinks(moved)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if err := driver.Create(id, "/tmp", "sh -c "+ShellQuote("cd "+ShellQuote(moved)+" && exec sleep 30"), nil, 0, 0); err != nil {
 		t.Fatalf("Create: %v", err)
 	}

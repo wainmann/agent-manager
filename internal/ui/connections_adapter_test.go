@@ -26,6 +26,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // runRemoteCmd runs what an action returned and every effect it queued.
@@ -79,9 +81,7 @@ func TestRemoteActionsBuildTheirRemoteCall(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeSSH{}
 			m := connectedModel(t, fake)
-			if err := m.services.store.SetRemoteTerminalOpener("box", "t1", "cafe"); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.services.store.SetRemoteTerminalOpener("box", "t1", "cafe"))
 			m.rail.Focus(tc.target)
 			_, cmd := m.runRailIntent(uirail.Intent{Kind: tc.kind, Target: tc.target})
 			m.runRemoteCmd(t, m.answerRemote(t, fake, cmd, "y"))
@@ -589,9 +589,7 @@ func TestRemoteSpawnLeavesThisMachinesChoiceAlone(t *testing.T) {
 func TestRemoteSpawnLeavesThisMachinesDefaultToolAlone(t *testing.T) {
 	fake := &fakeSSH{}
 	m := connectedModel(t, fake)
-	if err := m.services.store.SetDefaultTool("ready-tool"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetDefaultTool("ready-tool"))
 	m.settings.Cache.ApplyValues([]uisettings.Value{{Key: uisettings.DefaultToolSetting, Value: "ready-tool"}})
 	m.rail.Focus(boxGroup)
 	m.openQuickMode()
@@ -851,9 +849,7 @@ func TestNewConnectionKeyOpensTheDialogAndSavesToTheStore(t *testing.T) {
 func TestAFailedConnectionSaveTakesEnterAgain(t *testing.T) {
 	m := buildModel(t)
 	m.ssh = uilink.New(testRemoteClient(t), nil)
-	if err := m.services.store.AddConnection(store.Connection{Name: "box", Destination: "me@elsewhere"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.AddConnection(store.Connection{Name: "box", Destination: "me@elsewhere"}))
 	m.applyTestMsg(t, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("C")})
 	typeConnection(m, "box", "me@box")
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})

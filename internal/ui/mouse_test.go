@@ -40,6 +40,8 @@ import (
 	uisurface "github.com/YoanWai/agent-manager/internal/ui/surface"
 	uiterminal "github.com/YoanWai/agent-manager/internal/ui/terminal"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A bare Model must default to mouse reporting on: mouseDisabled is named
@@ -2215,9 +2217,7 @@ func surfaceName(s uisurface.Surface) string {
 func declaredSurfaces(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	dirs := []string{"."}
 	for _, entry := range entries {
 		if entry.IsDir() && entry.Name() != "testdata" {
@@ -2921,9 +2921,7 @@ func TestPreviewPressFocusesOnlyALiveSession(t *testing.T) {
 		{"full screen", func(m *Model) { m.prefs.fullLayout = true }},
 	} {
 		m := buildModel(t)
-		if err := m.services.store.CreateGroup("work", ""); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateGroup("work", ""))
 		m.applyCmd(t, m.refreshCmd())
 		createSession(t, m, "alpha", t.TempDir(), "work")
 		m.selectSessionRow(t, "alpha")

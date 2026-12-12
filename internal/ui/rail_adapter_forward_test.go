@@ -8,6 +8,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // focusRequestModel lays out a root session and one filed two groups deep,
@@ -15,9 +17,7 @@ import (
 func focusRequestModel(t *testing.T) (*Model, store.Session) {
 	t.Helper()
 	m := buildModel(t)
-	if err := m.services.store.CreateGroup("backend/api", ""); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("backend/api", ""))
 	m.applyCmd(t, m.refreshCmd())
 	createSession(t, m, "top", t.TempDir(), "")
 	createSession(t, m, "deep", t.TempDir(), "backend/api")

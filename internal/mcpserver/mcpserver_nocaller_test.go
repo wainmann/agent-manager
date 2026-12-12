@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A CLI registers this server at user scope, so with no caller it is that
@@ -69,9 +71,7 @@ func TestServerWithNoCallerKeepsTheWorkspaceClosed(t *testing.T) {
 		}
 	}
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, tool := range listed.Tools {
 		if !checked[tool.Name] {
 			t.Errorf("%s is not checked with no caller", tool.Name)

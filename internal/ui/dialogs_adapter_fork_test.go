@@ -23,6 +23,8 @@ import (
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestExpandForkCommandQuotesPlaceholders(t *testing.T) {
@@ -54,16 +56,12 @@ func TestForkSelectedSessionCreatesNamedSibling(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	dir := t.TempDir()
-	if err := m.services.store.CreateGroup("work", dir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", dir))
 	m.applyCmd(t, m.refreshCmd())
 	createSession(t, m, "source", dir, "work")
 	m.selectSessionRow(t, "source")
 	source := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(source.ID, "source-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "source-conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "source-conversation"
@@ -107,9 +105,7 @@ func TestForkSelectedSessionCreatesNamedSibling(t *testing.T) {
 		t.Fatal("forked session not found")
 	}
 	stored, err := m.services.store.Get(forkedID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 
 	deadline := time.Now().Add(2 * time.Second)
 	var raw []byte
@@ -120,9 +116,7 @@ func TestForkSelectedSessionCreatesNamedSibling(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	got := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	want := []string{"source-conversation", stored.AgentSessionID, "child fork"}
 	if len(got) != len(want) {
@@ -142,9 +136,7 @@ func TestForkBranchesFromTheConversationTheSourceReported(t *testing.T) {
 	m := buildModel(t)
 	createSession(t, m, "source", t.TempDir(), "")
 	source := m.sessionRows()[0]
-	if err := m.services.store.SetAgentSessionID(source.ID, "launch-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "launch-conversation"))
 	m.applyCmd(t, m.refreshCmd())
 	if result, err := m.services.store.ReportAgentSessionID(source.ID, source.Tool, "switched", 0); err != nil || result != store.ReportAdopted {
 		t.Fatalf("report: %v %v", result, err)
@@ -190,9 +182,7 @@ func TestForkCarriesTheSourceChoice(t *testing.T) {
 		t.Fatalf("spawn: %v", err)
 	}
 	source := m.sessionRows()[0]
-	if err := m.services.store.SetAgentSessionID(source.ID, "source-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "source-conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "source-conversation"
@@ -216,9 +206,7 @@ func TestForkCarriesTheSourceChoice(t *testing.T) {
 			continue
 		}
 		stored, err := m.services.store.Get(sess.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		if stored.Choice != choice {
 			t.Fatalf("fork choice = %+v, want %+v", stored.Choice, choice)
 		}
@@ -241,9 +229,7 @@ func TestForkCopiesManagedWorktreeReference(t *testing.T) {
 		WorktreeRepo:   filepath.Dir(dir),
 		WorktreeBranch: "am/source",
 	}
-	if err := m.services.store.CreateSession(source); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(source))
 	loadStoredRows(t, m)
 	m.selectSessionRow(t, "source")
 	tool := m.services.cfg.Tools[source.Tool]
@@ -275,26 +261,20 @@ func TestForkLaunchFailureKeepsSharedWorktree(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	repo := seedRepo(t)
-	if err := m.spawnSession("claude", "source", repo, "", "", false, true, config.Choice{}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.spawnSession("claude", "source", repo, "", "", false, true, config.Choice{}))
 	sessions, err := m.services.store.ListSessions(true)
 	if err != nil || len(sessions) != 1 {
 		t.Fatalf("sessions = %v, err %v", sessions, err)
 	}
 	source := sessions[0]
 	badConfig := t.TempDir()
-	if err := os.WriteFile(filepath.Join(badConfig, "hooks"), []byte("not a directory"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(badConfig, "hooks"), []byte("not a directory"), 0o644))
 	m.services.hooks = hooks.NewManager(badConfig)
 	m.services.lifecycle, err = sessioncmd.NewLifecycle(sessioncmd.Runtime{
 		Config: m.services.cfg, Store: m.services.store, Driver: m.services.tmux,
 		Hooks: m.services.hooks, Git: m.services.gitDrv, Snapshot: m.services.setSnapshot,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 
 	forked := source
 	forked.ID = "failed-fork"
@@ -341,9 +321,7 @@ func TestOpenForkRequiresConfiguredCommandAndConversationID(t *testing.T) {
 // a placeholder can never outrun the session store that resolves it.
 func TestShippedForkCommandsValidate(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(cfg.Tools) < 6 {
 		t.Fatalf("built-in tools = %d, expected every shipped CLI", len(cfg.Tools))
 	}
@@ -376,9 +354,7 @@ func TestOpenForkRejectsSessionFileWithoutAFileBackedStore(t *testing.T) {
 		Status:         status.Idle,
 		AgentSessionID: "claude-conversation",
 	}
-	if err := m.services.store.CreateSession(source); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(source))
 	loadStoredRows(t, m)
 	m.selectSessionRow(t, "source")
 
@@ -410,9 +386,7 @@ func TestOpenForkRejectsSessionFileWithoutAFileBackedStore(t *testing.T) {
 func TestOpenForkRejectsGroup(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if err := m.services.store.CreateGroup("work", ""); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", ""))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openFork()
@@ -448,9 +422,7 @@ func TestForkAgentSessionIDFollowsNewIDPlaceholder(t *testing.T) {
 				Status:         status.Idle,
 				AgentSessionID: "source-conversation",
 			}
-			if err := m.services.store.CreateSession(source); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.services.store.CreateSession(source))
 			loadStoredRows(t, m)
 			m.selectSessionRow(t, "source")
 
@@ -500,16 +472,12 @@ func TestForkOpencodeOpensTheCopyItsStoreMade(t *testing.T) {
 	}
 	bin := t.TempDir()
 	script := "#!/bin/sh\ntest \"$1\" = api || exit 2\necho '{\"data\":{\"id\":\"ses_copy\"}}'\n"
-	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "opencode"), []byte(script), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	m := buildModel(t)
 	dir := t.TempDir()
 	source := store.Session{ID: "oc-source", Name: "source", Tool: "opencode", Cwd: dir, Status: status.Idle, AgentSessionID: "ses_source"}
-	if err := m.services.store.CreateSession(source); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(source))
 	loadStoredRows(t, m)
 	m.selectSessionRow(t, "source")
 	argsFile := filepath.Join(t.TempDir(), "fork-args")
@@ -544,9 +512,7 @@ func TestForkCaptureWaitsForArguments(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "fork-args")
 		file, err := os.Create(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		defer file.Close()
 		const want = "/store/gemini/session-source.jsonl\n"
 		written := make(chan struct{})
@@ -579,9 +545,7 @@ func TestForkGeminiResolvesSessionFile(t *testing.T) {
 		Status:         status.Idle,
 		AgentSessionID: "gemini-conversation",
 	}
-	if err := m.services.store.CreateSession(source); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(source))
 	loadStoredRows(t, m)
 	m.selectSessionRow(t, "source")
 
@@ -649,9 +613,7 @@ func TestForkGeminiResolverFailureReportsError(t *testing.T) {
 		Status:         status.Idle,
 		AgentSessionID: "gemini-conversation",
 	}
-	if err := m.services.store.CreateSession(source); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(source))
 	loadStoredRows(t, m)
 	m.selectSessionRow(t, "source")
 
@@ -709,14 +671,10 @@ func forkInSourceModel(t *testing.T) (*Model, store.Session, string) {
 	t.Helper()
 	dataHome := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", dataHome)
-	if err := os.MkdirAll(filepath.Join(dataHome, "muse", "sessions"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Join(dataHome, "muse", "sessions"), 0o755))
 	m := buildModel(t)
 	source := spawnedSession(t, m, "ready-tool")
-	if err := m.services.store.SetAgentSessionID(source.ID, "source-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "source-conversation"))
 	for deadline := time.Now().Add(5 * time.Second); !(source.Status == status.Finished || source.Status == status.Idle || source.Status == status.Errored); {
 		if time.Now().After(deadline) {
 			t.Fatalf("source never came to rest: %q", source.Status)
@@ -769,9 +727,7 @@ func recordForkWhenTyped(t *testing.T, m *Model, source store.Session, forkID st
 // made may open.
 func TestForkInSourceOpensTheForkTheSourceMade(t *testing.T) {
 	m, source, argsFile := forkInSourceModel(t)
-	if err := writeMuseFork("earlier-fork", source.AgentSessionID); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, writeMuseFork("earlier-fork", source.AgentSessionID))
 	recordForkWhenTyped(t, m, source, "fork-conversation")
 
 	m.openFork()
@@ -812,9 +768,7 @@ func TestForkInSourceOpensTheForkTheSourceMade(t *testing.T) {
 // Typing into a source mid-turn would land the keys in its reply stream.
 func TestForkInSourceRefusesABusySource(t *testing.T) {
 	m, source, _ := forkInSourceModel(t)
-	if err := m.services.store.UpdateStatus(source.ID, status.Working); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.UpdateStatus(source.ID, status.Working))
 	m.openFork()
 	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = updated.(*Model)
@@ -832,9 +786,7 @@ func TestForkInSourceRefusesABusySource(t *testing.T) {
 // new one, so the keys are never typed.
 func TestForkInSourceRefusesAnUnreadableStore(t *testing.T) {
 	m, source, _ := forkInSourceModel(t)
-	if err := os.RemoveAll(filepath.Join(os.Getenv("XDG_DATA_HOME"), "muse")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.RemoveAll(filepath.Join(os.Getenv("XDG_DATA_HOME"), "muse")))
 	m.openFork()
 	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = updated.(*Model)
@@ -871,9 +823,7 @@ func openForkFor(t *testing.T) *Model {
 	forkFileTool(t, m, "claude")
 	m.selectSessionRow(t, "alpha")
 	alpha := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(alpha.ID, "alpha-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(alpha.ID, "alpha-conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == alpha.ID {
 			m.workspace.sessions[i].AgentSessionID = "alpha-conversation"
@@ -957,9 +907,7 @@ func TestForkSubmitDefersWorkOffTheUpdatePath(t *testing.T) {
 	argsFile := forkFileTool(t, m, "claude")
 	m.selectSessionRow(t, "source")
 	source := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(source.ID, "source-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "source-conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "source-conversation"
@@ -1005,9 +953,7 @@ func TestForkCompletionDoesNotStealNewerDialog(t *testing.T) {
 	for _, name := range []string{"alpha", "beta"} {
 		m.selectSessionRow(t, name)
 		sess := railSelectedSession(m)
-		if err := m.services.store.SetAgentSessionID(sess.ID, sess.Name+"-conversation"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.SetAgentSessionID(sess.ID, sess.Name+"-conversation"))
 		for i := range m.workspace.sessions {
 			if m.workspace.sessions[i].ID == sess.ID {
 				m.workspace.sessions[i].AgentSessionID = sess.Name + "-conversation"
@@ -1052,9 +998,7 @@ func TestForkUpdateReturnsWhileWorkerIsBlocked(t *testing.T) {
 	createSession(t, m, "source", t.TempDir(), "")
 	m.selectSessionRow(t, "source")
 	source := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(source.ID, "conv-1"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "conv-1"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "conv-1"
@@ -1129,9 +1073,7 @@ func TestForkQuitDrainsAcceptedJobAndRefusesLate(t *testing.T) {
 	forkFileTool(t, m, "claude")
 	m.selectSessionRow(t, "source")
 	source := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(source.ID, "source-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "source-conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "source-conversation"
@@ -1158,9 +1100,7 @@ func TestForkQuitDrainsAcceptedJobAndRefusesLate(t *testing.T) {
 	forkFileTool(t, m2, "claude")
 	m2.selectSessionRow(t, "late")
 	late := railSelectedSession(m2)
-	if err := m2.services.store.SetAgentSessionID(late.ID, "late-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m2.services.store.SetAgentSessionID(late.ID, "late-conversation"))
 	for i := range m2.workspace.sessions {
 		if m2.workspace.sessions[i].ID == late.ID {
 			m2.workspace.sessions[i].AgentSessionID = "late-conversation"
@@ -1190,9 +1130,7 @@ func TestForkDuplicateCompletionIsIdempotent(t *testing.T) {
 	forkFileTool(t, m, "claude")
 	m.selectSessionRow(t, "source")
 	source := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(source.ID, "source-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "source-conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "source-conversation"
@@ -1228,9 +1166,7 @@ func TestForkLaunchFailureRetainsCapturedRequest(t *testing.T) {
 	createSession(t, m, "source", t.TempDir(), "")
 	m.selectSessionRow(t, "source")
 	source := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(source.ID, "source-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "source-conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "source-conversation"
@@ -1272,9 +1208,7 @@ func TestForkRefusesASourceDirectoryThatDied(t *testing.T) {
 	forkFileTool(t, m, "claude")
 	m.selectSessionRow(t, "source")
 	source := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(source.ID, "source-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "source-conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "source-conversation"
@@ -1284,9 +1218,7 @@ func TestForkRefusesASourceDirectoryThatDied(t *testing.T) {
 	m.selectSessionRow(t, "source")
 
 	m, cmd := submitForkDialog(t, m, "gone fork")
-	if err := os.RemoveAll(dir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.RemoveAll(dir))
 	m.applyCmd(t, cmd)
 	if !strings.Contains(m.errBar.text, "working directory no longer exists") {
 		t.Fatalf("err = %q, want the stale directory refusal", m.errBar.text)
@@ -1306,9 +1238,7 @@ func TestForkRefusesASourceThatRestartedWhileQueued(t *testing.T) {
 	forkFileTool(t, m, "claude")
 	m.selectSessionRow(t, "source")
 	source := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(source.ID, "source-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "source-conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "source-conversation"
@@ -1318,12 +1248,8 @@ func TestForkRefusesASourceThatRestartedWhileQueued(t *testing.T) {
 	m.selectSessionRow(t, "source")
 
 	m, cmd := submitForkDialog(t, m, "restarted fork")
-	if err := m.services.store.SetAgentSessionID(source.ID, "replacement-conversation"); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.SetAgentLaunchedAt(source.ID, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "replacement-conversation"))
+	testenv.Must(t, m.services.store.SetAgentLaunchedAt(source.ID, time.Now()))
 	m.applyCmd(t, cmd)
 	if !strings.Contains(m.errBar.text, "changed while the fork was in the queue") {
 		t.Fatalf("err = %q, want the captured-identity refusal", m.errBar.text)
@@ -1346,9 +1272,7 @@ func TestForkCompletionAfterSameSourceReopenKeepsNewerDialog(t *testing.T) {
 	forkFileTool(t, m, "claude")
 	m.selectSessionRow(t, "source")
 	source := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(source.ID, "source-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "source-conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "source-conversation"
@@ -1472,9 +1396,7 @@ func TestForkCompletionClearsStatusFilter(t *testing.T) {
 	forkFileTool(t, m, "claude")
 	m.selectSessionRow(t, "source")
 	source := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(source.ID, "source-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "source-conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "source-conversation"
@@ -1511,9 +1433,7 @@ func TestForkRefusesSourceArchivedAfterDispatch(t *testing.T) {
 	forkFileTool(t, m, "claude")
 	m.selectSessionRow(t, "source")
 	source := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(source.ID, "conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "conversation"
@@ -1521,9 +1441,7 @@ func TestForkRefusesSourceArchivedAfterDispatch(t *testing.T) {
 	}
 	m.rebuildRows()
 	m, cmd := submitForkDialog(t, m, "child")
-	if err := m.services.store.SetArchived(source.ID, true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetArchived(source.ID, true))
 	m.applyCmd(t, cmd)
 	if _, found := forkRow(m, "child"); found {
 		t.Fatal("queued fork launched from an archived source")
@@ -1537,9 +1455,7 @@ func TestForkRefusesSourceMovedIntoArchivedGroupAfterDispatch(t *testing.T) {
 	forkFileTool(t, m, "claude")
 	m.selectSessionRow(t, "source")
 	source := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(source.ID, "conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "conversation"
@@ -1547,15 +1463,9 @@ func TestForkRefusesSourceMovedIntoArchivedGroupAfterDispatch(t *testing.T) {
 	}
 	m.rebuildRows()
 	m, cmd := submitForkDialog(t, m, "child")
-	if err := m.services.store.CreateGroup("closed", source.Cwd); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.SetGroupArchived("closed", true); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.MoveSession(source.ID, "closed"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("closed", source.Cwd))
+	testenv.Must(t, m.services.store.SetGroupArchived("closed", true))
+	testenv.Must(t, m.services.store.MoveSession(source.ID, "closed"))
 	m.applyCmd(t, cmd)
 	if _, found := forkRow(m, "child"); found {
 		t.Fatal("queued fork launched from an archived source")
