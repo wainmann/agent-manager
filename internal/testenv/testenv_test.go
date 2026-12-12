@@ -3,16 +3,13 @@ package testenv
 import (
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestIsolateGit(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	RequireGit(t)
 	bound := map[string]string{
 		"GIT_DIR":        "/elsewhere/.git",
 		"GIT_WORK_TREE":  "/elsewhere",

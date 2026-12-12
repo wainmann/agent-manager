@@ -219,19 +219,15 @@ func TestReviveCommandKeepsACapturedIDOutOfTheShell(t *testing.T) {
 	t.Cleanup(func() { _ = driver.Kill(sessID) })
 
 	echoed := "resume " + id
-	deadline := time.Now().Add(10 * time.Second)
 	var pane string
-	for time.Now().Before(deadline) {
+	testenv.WaitFor(10*time.Second, func() bool {
 		if _, err := os.Stat(marker); err == nil {
 			pane, _ = driver.CapturePane(sessID)
 			t.Fatalf("the id ran as a shell command: %s was created; pane:\n%s", marker, strings.TrimSpace(pane))
 		}
 		pane, _ = driver.CapturePane(sessID)
-		if strings.Contains(pane, echoed) {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+		return strings.Contains(pane, echoed)
+	})
 	// Echoing the whole id as one argument is what proves the command ran
 	// and the shell read the id as text, rather than nothing having run.
 	if !strings.Contains(pane, echoed) {

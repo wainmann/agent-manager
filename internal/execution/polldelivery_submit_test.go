@@ -282,42 +282,38 @@ func restingHookedSession(t *testing.T, m *harness, tool string) store.Session {
 func pollMessage(t *testing.T, m *harness, sessionID, senderID string, id int64, want string) []string {
 	t.Helper()
 	var seen []string
-	deadline := time.Now().Add(60 * time.Second)
-	for {
+	if !testenv.WaitFor(60*time.Second, func() bool {
 		state := messageStatus(t, m, senderID, id).State
 		if len(seen) == 0 || seen[len(seen)-1] != state {
 			seen = append(seen, state)
 		}
 		if state == want {
-			return seen
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("message %d never read %s, states seen %v\n%s", id, want, seen, inboxStall(t, m, sessionID))
+			return true
 		}
 		m.poller.SetInput(false, "")
 		if err := m.poller.Step().Err; err != nil && !strings.Contains(err.Error(), "without reporting a turn") && !strings.Contains(err.Error(), "unsent in its prompt") {
 			t.Fatalf("poll: %v", err)
 		}
-		time.Sleep(20 * time.Millisecond)
+		return false
+	}) {
+		t.Fatalf("message %d never read %s, states seen %v\n%s", id, want, seen, inboxStall(t, m, sessionID))
 	}
+	return seen
 }
 
 // pollSession drives the poll loop until the stored status, the one the
 // list shows, reads want.
 func pollSession(t *testing.T, m *harness, id, want string) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
+	var got store.Session
+	if !testenv.WaitFor(30*time.Second, func() bool {
 		m.applyCmd(t, m.refreshCmd())
-		got, err := m.store.Get(id)
+		var err error
+		got, err = m.store.Get(id)
 		testenv.Must(t, err)
-		if got.Status == want {
-			return
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("session reads %s, want %s", got.Status, want)
-		}
-		time.Sleep(20 * time.Millisecond)
+		return got.Status == want
+	}) {
+		t.Fatalf("session reads %s, want %s", got.Status, want)
 	}
 }
 
@@ -325,17 +321,14 @@ func pollSession(t *testing.T, m *harness, id, want string) {
 // land on.
 func assertSessionAtRest(t *testing.T, m *harness, id string) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
+	var got store.Session
+	if !testenv.WaitFor(30*time.Second, func() bool {
 		m.applyCmd(t, m.refreshCmd())
-		got, err := m.store.Get(id)
+		var err error
+		got, err = m.store.Get(id)
 		testenv.Must(t, err)
-		if inboxDeliverable(got.Status) {
-			return
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("session stayed %s after a blocked prompt", got.Status)
-		}
-		time.Sleep(20 * time.Millisecond)
+		return inboxDeliverable(got.Status)
+	}) {
+		t.Fatalf("session stayed %s after a blocked prompt", got.Status)
 	}
 }

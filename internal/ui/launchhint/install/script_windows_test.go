@@ -61,19 +61,16 @@ func TestInstallScriptRecordsExitAndCommandNotFound(t *testing.T) {
 			if out, err := command.CombinedOutput(); err != nil {
 				t.Logf("install shell: %v: %s", err, out)
 			}
-			deadline := time.Now().Add(10 * time.Second)
-			for {
-				status, readErr := os.ReadFile(statusFile)
-				if readErr == nil {
-					if got := strings.TrimSpace(string(status)); got != tc.want {
-						t.Fatalf("status = %q, want %q", got, tc.want)
-					}
-					return
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("the install script never wrote its status")
-				}
-				time.Sleep(50 * time.Millisecond)
+			var status []byte
+			if !testenv.WaitFor(10*time.Second, func() bool {
+				var readErr error
+				status, readErr = os.ReadFile(statusFile)
+				return readErr == nil
+			}) {
+				t.Fatal("the install script never wrote its status")
+			}
+			if got := strings.TrimSpace(string(status)); got != tc.want {
+				t.Fatalf("status = %q, want %q", got, tc.want)
 			}
 		})
 	}

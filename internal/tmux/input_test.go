@@ -25,20 +25,15 @@ func TestSendText(t *testing.T) {
 		t.Fatalf("SendText: %v", err)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
 	var pane string
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(2*time.Second, func() bool {
 		var err error
 		pane, err = driver.CapturePane(id)
 		if err != nil {
 			t.Fatalf("CapturePane: %v", err)
 		}
-		if strings.Contains(pane, "hello world") {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !strings.Contains(pane, "hello world") {
+		return strings.Contains(pane, "hello world")
+	}) {
 		t.Fatalf("cat should echo the sent line, pane: %q", pane)
 	}
 }
@@ -118,13 +113,11 @@ func TestSendTextKeepsEnterOutsideBracketedPaste(t *testing.T) {
 		t.Fatalf("SendText: %v", err)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	if testenv.WaitFor(2*time.Second, func() bool {
 		got, err := os.ReadFile(marker)
-		if err == nil && string(got) == want {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+		return err == nil && string(got) == want
+	}) {
+		return
 	}
 	got, _ := os.ReadFile(marker)
 	t.Fatalf("pane input = %q, want bracketed paste followed by Enter %q", got, want)
@@ -158,12 +151,11 @@ func TestSendTextSubmitsIntoAPaneThatReadsLate(t *testing.T) {
 	}
 
 	want := "\x1b[201~|\r"
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if got, err := os.ReadFile(reads); err == nil && strings.Contains(string(got), want) {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+	if testenv.WaitFor(3*time.Second, func() bool {
+		got, err := os.ReadFile(reads)
+		return err == nil && strings.Contains(string(got), want)
+	}) {
+		return
 	}
 	got, _ := os.ReadFile(reads)
 	t.Fatalf("pane reads = %q, want the paste to end a read (%q) before the Enter", got, want)
@@ -275,14 +267,10 @@ func TestPasteDeliversWithoutSubmitting(t *testing.T) {
 		t.Fatalf("Paste: %v", err)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	testenv.WaitFor(2*time.Second, func() bool {
 		got, err := os.ReadFile(marker)
-		if err == nil && string(got) == want {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+		return err == nil && string(got) == want
+	})
 	if got, _ := os.ReadFile(marker); string(got) != want {
 		t.Fatalf("pane input = %q, want bracketed paste %q", got, want)
 	}
@@ -348,13 +336,11 @@ func TestSendTextHoldsASecondSendToThePaneUntilTheFirstSubmits(t *testing.T) {
 		_, err := automatic.SendTextContext(context.Background(), "x1", "automatic delivery")
 		automaticDone <- err
 	}()
-	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(held); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the automatic paste never started")
-		}
+	if !testenv.WaitFor(2*time.Second, func() bool {
+		_, err := os.Stat(held)
+		return err == nil
+	}) {
+		t.Fatal("the automatic paste never started")
 	}
 	humanDone := make(chan error, 1)
 	go func() {

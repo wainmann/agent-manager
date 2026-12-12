@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/YoanWai/agent-manager/internal/ui/composer"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
@@ -141,7 +142,7 @@ func TestOpenQuickModeDefersSettingsReadAndGuardsDefaults(t *testing.T) {
 func TestQuickPromptDeadSessionSetsError(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	testenv.Must(t, m.services.store.SetKeys(m.services.listKeys.With(keybind.Revive, bindingOf(t, "U")).With(keybind.Restart, bindingOf(t))))
+	testenv.Must(t, m.services.store.SetKeys(m.services.listKeys.With(keybind.Revive, keybindtest.Binding(t, "U")).With(keybind.Restart, keybindtest.Binding(t))))
 	createSession(t, m, "gone", t.TempDir(), "")
 
 	sess := m.sessionRows()[0]
@@ -1209,7 +1210,7 @@ func TestQuickPromptModeLeadsTheFooterAndNamesTheOpenBar(t *testing.T) {
 	if !strings.Contains(footer, uitheme.KeyCapLead("space", "quick prompt mode")) {
 		t.Fatalf("footer should carry the filled quick prompt mode binding:\n%q", footer)
 	}
-	m.services.listKeys = m.services.listKeys.With(keybind.Prompt, bindingOf(t))
+	m.services.listKeys = m.services.listKeys.With(keybind.Prompt, keybindtest.Binding(t))
 	if strings.Contains(m.listFooter(), "quick prompt mode") {
 		t.Fatalf("an unbound prompt key should leave the lead out:\n%s", ansi.Strip(m.listFooter()))
 	}

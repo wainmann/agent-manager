@@ -218,18 +218,13 @@ func TestInboxRetirementDuringInFlightSendPreservesTerminalState(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	p := pair(t, true)
 	sess := p.spawnReady(t)
-	deadline := time.Now().Add(5 * time.Second)
 	var pane string
-	for {
-		var err error
-		pane, err = p.driver.CapturePane(sess.ID)
-		if err == nil && strings.Contains(pane, "❯") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("fixture prompt not ready: %q, %v", pane, err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	var paneErr error
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		pane, paneErr = p.driver.CapturePane(sess.ID)
+		return paneErr == nil && strings.Contains(pane, "❯")
+	}) {
+		t.Fatalf("fixture prompt not ready: %q, %v", pane, paneErr)
 	}
 	body := "inflight-retirement-probe"
 	id, err := p.store.Enqueue(store.InboxMessage{
@@ -276,15 +271,11 @@ func TestInboxRetirementDuringInFlightSendPreservesTerminalState(t *testing.T) {
 			}
 		}
 	})
-	deadline = time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(blocked); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("delivery did not reach the post-claim paste boundary")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		_, err := os.Stat(blocked)
+		return err == nil
+	}) {
+		t.Fatal("delivery did not reach the post-claim paste boundary")
 	}
 	claim, err := peer.Message(id, "sender01")
 	if err != nil || claim.ClaimedAt.IsZero() {

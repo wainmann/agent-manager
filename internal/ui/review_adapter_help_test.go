@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	uihelp "github.com/YoanWai/agent-manager/internal/ui/help"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -14,7 +15,7 @@ import (
 
 func TestReviewUsesConfiguredHelpBinding(t *testing.T) {
 	m := reviewModel(t)
-	m.services.listKeys = m.services.listKeys.With(keybind.Help, bindingOf(t, "H"))
+	m.services.listKeys = m.services.listKeys.With(keybind.Help, keybindtest.Binding(t, "H"))
 	m.handleDiffKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
 	if m.helpOpen() || m.base != baseReview {
 		t.Fatal("old Help alias still opens Help")
@@ -45,7 +46,7 @@ func TestReviewUsesConfiguredHelpBinding(t *testing.T) {
 
 func TestReviewMixedHelpBindingsMatchCatalogAndModalHints(t *testing.T) {
 	m := reviewModel(t)
-	keys, err := keybind.ListTable(map[string]keybind.Binding{keybind.Help: bindingOf(t, "b", "H")})
+	keys, err := keybind.ListTable(map[string]keybind.Binding{keybind.Help: keybindtest.Binding(t, "b", "H")})
 	testenv.Must(t, err)
 	m.services.listKeys = keys
 	footer := strings.Join(strings.Fields(ansi.Strip(m.viewDiffFooter())), " ")
@@ -76,7 +77,7 @@ func TestReviewMixedHelpBindingsMatchCatalogAndModalHints(t *testing.T) {
 			t.Fatalf("advertised %s did not close Help", closeKey)
 		}
 	}
-	m.services.listKeys = keys.With(keybind.Help, bindingOf(t, "c", "H"))
+	m.services.listKeys = keys.With(keybind.Help, keybindtest.Binding(t, "c", "H"))
 	m = clickLabel(t, m, "c comment")
 	if !m.review.Snapshot().Annotating || m.helpOpen() {
 		t.Fatal("comment footer opened Help")

@@ -94,17 +94,15 @@ func waitForTerminalOutput(t *testing.T, terminals *Terminals, callerID, termina
 
 func waitForTerminalScreen(t *testing.T, terminals *Terminals, callerID, terminalID, want string, ready func(string) bool) TerminalScreen {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		screen, err := terminals.Read(callerID, terminalID)
-		if err == nil && ready(screen.Output) {
-			return screen
-		}
-		time.Sleep(25 * time.Millisecond)
+	var screen TerminalScreen
+	var err error
+	if !testenv.WaitFor(15*time.Second, func() bool {
+		screen, err = terminals.Read(callerID, terminalID)
+		return err == nil && ready(screen.Output)
+	}) {
+		t.Fatalf("terminal never showed %q: output=%q err=%v", want, screen.Output, err)
 	}
-	screen, err := terminals.Read(callerID, terminalID)
-	t.Fatalf("terminal never showed %q: output=%q err=%v", want, screen.Output, err)
-	return TerminalScreen{}
+	return screen
 }
 
 func sameTerminalPath(left, right string) bool {

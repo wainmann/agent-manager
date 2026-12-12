@@ -333,19 +333,14 @@ func TestASenderSeesAMessageHeldBehindTextInThePrompt(t *testing.T) {
 	if err := h.driver.SendKeys(worker.ID, "C-u"); err != nil {
 		t.Fatalf("SendKeys: %v", err)
 	}
-	deadline := time.Now().Add(30 * time.Second)
-	for {
+	if !testenv.WaitFor(30*time.Second, func() bool {
 		state, err = h.sessions.MessageStatus(h.caller.ID, sent.MessageID)
 		if err != nil {
 			t.Fatalf("MessageStatus: %v", err)
 		}
-		if state.State == "queued" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("a message to a prompt that was cleared reads as %+v", state)
-		}
-		time.Sleep(20 * time.Millisecond)
+		return state.State == "queued"
+	}) {
+		t.Fatalf("a message to a prompt that was cleared reads as %+v", state)
 	}
 }
 

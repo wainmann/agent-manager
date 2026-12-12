@@ -736,24 +736,21 @@ func TestInboxWaitsAPollAfterALaunchInputIsTyped(t *testing.T) {
 
 	// The launch input goes out once the tool has drawn its prompt, which
 	// takes as long as the runner needs.
-	deadline := time.Now().Add(60 * time.Second)
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(60*time.Second, func() bool {
 		m.applyCmd(t, m.refreshCmd())
 		current, err := m.store.Get(sess.ID)
 		testenv.Must(t, err)
-		if len(current.PendingInputs) > 0 {
-			continue
-		}
-		// The launch input has gone out. On that same poll the message must
-		// still be queued; it may only leave on a later one.
-		queued, err := m.store.QueuedCount(sess.ID)
-		testenv.Must(t, err)
-		if queued == 0 {
-			t.Fatal("message was delivered on the same poll that typed the launch input")
-		}
-		return
+		return len(current.PendingInputs) == 0
+	}) {
+		t.Fatal("the launch input was never delivered")
 	}
-	t.Fatal("the launch input was never delivered")
+	// The launch input has gone out. On that same poll the message must
+	// still be queued; it may only leave on a later one.
+	queued, err := m.store.QueuedCount(sess.ID)
+	testenv.Must(t, err)
+	if queued == 0 {
+		t.Fatal("message was delivered on the same poll that typed the launch input")
+	}
 }
 
 // inboxStall reports what the delivery gate was looking at, since a queue
@@ -899,17 +896,17 @@ func spawnedSession(t *testing.T, m *harness, tool string) store.Session {
 // typed, which takes as long as the runner needs.
 func pollUntilQueued(t *testing.T, m *harness, sessionID string, want int) {
 	t.Helper()
-	deadline := time.Now().Add(60 * time.Second)
-	for {
-		queued, err := m.store.QueuedCount(sessionID)
+	var queued int
+	if !testenv.WaitFor(60*time.Second, func() bool {
+		var err error
+		queued, err = m.store.QueuedCount(sessionID)
 		testenv.Must(t, err)
 		if queued == want {
-			return
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("queue held %d messages, want %d\n%s", queued, want, inboxStall(t, m, sessionID))
+			return true
 		}
 		m.applyCmd(t, m.refreshCmd())
-		time.Sleep(20 * time.Millisecond)
+		return false
+	}) {
+		t.Fatalf("queue held %d messages, want %d\n%s", queued, want, inboxStall(t, m, sessionID))
 	}
 }

@@ -35,13 +35,13 @@ func TestCapturePanesReadsEveryPaneInOneInvocation(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		t.Cleanup(func() { driver.Kill(id) })
-		for deadline := time.Now().Add(5 * time.Second); !strings.Contains(want[id], "pane of "+id); time.Sleep(20 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("pane %s never drew its line:\n%s", id, want[id])
-			}
+		if !testenv.WaitFor(5*time.Second, func() bool {
 			if want[id], err = driver.CapturePane(id); err != nil {
 				t.Fatalf("CapturePane: %v", err)
 			}
+			return strings.Contains(want[id], "pane of "+id)
+		}) {
+			t.Fatalf("pane %s never drew its line:\n%s", id, want[id])
 		}
 	}
 

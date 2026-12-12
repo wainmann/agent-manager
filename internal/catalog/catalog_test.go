@@ -254,16 +254,15 @@ func TestStopAllEndsACLIMidAnswer(t *testing.T) {
 		done <- err
 	}()
 	var pid int
-	for deadline := time.Now().Add(10 * time.Second); pid == 0; {
-		if time.Now().After(deadline) {
-			t.Fatal("the CLI never started")
-		}
+	if !testenv.WaitFor(10*time.Second, func() bool {
 		running.Lock()
+		defer running.Unlock()
 		for proc := range running.procs {
 			pid = proc.cmd.Process.Pid
 		}
-		running.Unlock()
-		time.Sleep(10 * time.Millisecond)
+		return pid != 0
+	}) {
+		t.Fatal("the CLI never started")
 	}
 	StopAll()
 	select {
@@ -294,11 +293,8 @@ func TestStopAllKillsAChildThatIgnoresTheStop(t *testing.T) {
 	child := waitPid(t, pidFile)
 	StopAll()
 	<-done
-	for deadline := time.Now().Add(2 * time.Second); processAlive(child); {
-		if time.Now().After(deadline) {
-			t.Fatalf("child %d outlived StopAll", child)
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testenv.WaitFor(2*time.Second, func() bool { return !processAlive(child) }) {
+		t.Fatalf("child %d outlived StopAll", child)
 	}
 }
 
@@ -316,27 +312,27 @@ func TestStopAllKillsAChildItsServerLeftBehind(t *testing.T) {
 	child := waitPid(t, pidFile)
 	StopAll()
 	<-done
-	for deadline := time.Now().Add(2 * time.Second); processAlive(child); {
-		if time.Now().After(deadline) {
-			t.Fatalf("child %d outlived StopAll", child)
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testenv.WaitFor(2*time.Second, func() bool { return !processAlive(child) }) {
+		t.Fatalf("child %d outlived StopAll", child)
 	}
 }
 
 // waitPid reads the pid a fake publishes at path once it is there.
 func waitPid(t *testing.T, path string) int {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if raw, err := os.ReadFile(path); err == nil {
-			pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-			testenv.Must(t, err)
-			return pid
+	var pid int
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return false
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no pid at %s", path)
-		}
+		pid, err = strconv.Atoi(strings.TrimSpace(string(raw)))
+		testenv.Must(t, err)
+		return true
+	}) {
+		t.Fatalf("no pid at %s", path)
 	}
+	return pid
 }
 
 // An answer stands for a while and for the binary it came from; either

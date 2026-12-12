@@ -27,13 +27,9 @@ func TestDispatcherKillsTheHookTreeAtTheTimeout(t *testing.T) {
 	waitUntil(t, func() bool { return fileExists(pidFile) })
 	pid, err := strconv.Atoi(strings.TrimSpace(readFile(t, pidFile)))
 	testenv.Must(t, err)
-	deadline := time.Now().Add(5 * time.Second)
-	for processRunning(t, pid) {
-		if time.Now().After(deadline) {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-			t.Fatalf("child %d outlived the hook timeout", pid)
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return !processRunning(t, pid) }) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Fatalf("child %d outlived the hook timeout", pid)
 	}
 	waitUntil(t, func() bool {
 		failures, err := st.HookFailures()

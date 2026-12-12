@@ -107,15 +107,11 @@ func TestForkSelectedSessionCreatesNamedSibling(t *testing.T) {
 	stored, err := m.services.store.Get(forkedID)
 	testenv.Must(t, err)
 
-	deadline := time.Now().Add(2 * time.Second)
 	var raw []byte
-	for time.Now().Before(deadline) {
+	testenv.WaitFor(2*time.Second, func() bool {
 		raw, err = os.ReadFile(argsFile)
-		if err == nil {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return err == nil
+	})
 	testenv.Must(t, err)
 	got := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	want := []string{"source-conversation", stored.AgentSessionID, "child fork"}
@@ -675,16 +671,15 @@ func forkInSourceModel(t *testing.T) (*Model, store.Session, string) {
 	m := buildModel(t)
 	source := spawnedSession(t, m, "ready-tool")
 	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "source-conversation"))
-	for deadline := time.Now().Add(5 * time.Second); !(source.Status == status.Finished || source.Status == status.Idle || source.Status == status.Errored); {
-		if time.Now().After(deadline) {
-			t.Fatalf("source never came to rest: %q", source.Status)
-		}
-		time.Sleep(50 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		m.applyCmd(t, m.refreshCmd())
 		var err error
 		if source, err = m.services.store.Get(source.ID); err != nil {
 			t.Fatal(err)
 		}
+		return source.Status == status.Finished || source.Status == status.Idle || source.Status == status.Errored
+	}) {
+		t.Fatalf("source never came to rest: %q", source.Status)
 	}
 	m.selectSessionRow(t, source.Name)
 
@@ -712,13 +707,11 @@ func writeMuseFork(forkID, sourceID string) error {
 func recordForkWhenTyped(t *testing.T, m *Model, source store.Session, forkID string) {
 	t.Helper()
 	go func() {
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if testenv.WaitFor(5*time.Second, func() bool {
 			pane, err := m.services.tmux.CapturePane(source.ID)
-			if err != nil || !strings.Contains(pane, "/fork") {
-				continue
-			}
+			return err == nil && strings.Contains(pane, "/fork")
+		}) {
 			_ = writeMuseFork(forkID, source.AgentSessionID)
-			return
 		}
 	}()
 }
@@ -754,12 +747,12 @@ func TestForkInSourceOpensTheForkTheSourceMade(t *testing.T) {
 	if forked.ID == "" || forked.AgentSessionID != "fork-conversation" {
 		t.Fatalf("forked session = %+v, want it bound to fork-conversation", forked)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	raw, err := os.ReadFile(argsFile)
-	for err != nil && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
+	var raw []byte
+	var err error
+	testenv.WaitFor(2*time.Second, func() bool {
 		raw, err = os.ReadFile(argsFile)
-	}
+		return err == nil
+	})
 	if err != nil || strings.TrimSpace(string(raw)) != "fork-conversation" {
 		t.Fatalf("fork command args = %q, err = %v; want fork-conversation", raw, err)
 	}

@@ -44,13 +44,8 @@ func TestRunSSHDeadlineEndsTheProcessGroup(t *testing.T) {
 		t.Fatal("a call killed at its deadline succeeded")
 	}
 	pid := helperPID(t, stdout)
-	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("helper %d survived the deadline", pid)
-		}
+	if !testenv.WaitFor(2*time.Second, func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }) {
+		t.Fatalf("helper %d survived the deadline", pid)
 	}
 }
 

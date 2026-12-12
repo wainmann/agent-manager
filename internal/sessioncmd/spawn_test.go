@@ -3,13 +3,14 @@ package sessioncmd
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/YoanWai/agent-manager/internal/testenv"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/launch"
@@ -120,9 +121,7 @@ func TestSessionsCreateRejectsShellsUnknownToolsAndFlagPrompts(t *testing.T) {
 
 func newGitRepo(t *testing.T) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := t.TempDir()
 	for _, args := range [][]string{
 		{"init", "-b", "main"},
@@ -427,9 +426,7 @@ func TestSessionsCreateChecksTheChoiceAgainstTheCLI(t *testing.T) {
 
 func TestSessionsCreateBranchesFromTheGroupBase(t *testing.T) {
 	h := newSessionHarness(t)
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := t.TempDir()
 	runGit := func(args ...string) string {
 		t.Helper()
@@ -475,9 +472,7 @@ func TestSessionsCreateBranchesFromTheGroupBase(t *testing.T) {
 
 func TestSessionsCreateFetchesTheBaseUnlessTurnedOff(t *testing.T) {
 	h := newSessionHarness(t)
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	runGit := func(dir string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", args...)

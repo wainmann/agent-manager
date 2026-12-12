@@ -144,12 +144,13 @@ func TestDetachRequestRoundTrip(t *testing.T) {
 
 func waitForFile(t *testing.T, driver *Driver, id, path string) string {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
-			return string(data)
-		}
-		time.Sleep(50 * time.Millisecond)
+	var data []byte
+	if testenv.WaitFor(3*time.Second, func() bool {
+		var err error
+		data, err = os.ReadFile(path)
+		return err == nil && len(data) > 0
+	}) {
+		return string(data)
 	}
 	pane, _ := driver.CapturePane(id)
 	t.Fatalf("pane never wrote %s; pane:\n%s", path, pane)
@@ -176,19 +177,14 @@ func TestLifecycle(t *testing.T) {
 		t.Fatalf("PanePID: pid=%d err=%v", pid, err)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
 	var pane string
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(2*time.Second, func() bool {
 		pane, err = driver.CapturePane(id)
 		if err != nil {
 			t.Fatalf("CapturePane: %v", err)
 		}
-		if strings.Contains(pane, "hello-pane-marker") {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !strings.Contains(pane, "hello-pane-marker") {
+		return strings.Contains(pane, "hello-pane-marker")
+	}) {
 		t.Fatalf("captured pane missing marker: %q", pane)
 	}
 
@@ -285,16 +281,13 @@ func sessionOption(t *testing.T, name, option string) string {
 
 func waitForPane(t *testing.T, driver *Driver, id, want string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
 	var pane string
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		pane, _ = driver.CapturePane(id)
-		if strings.Contains(pane, want) {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+		return strings.Contains(pane, want)
+	}) {
+		t.Fatalf("pane never showed %q; pane:\n%s", want, pane)
 	}
-	t.Fatalf("pane never showed %q; pane:\n%s", want, pane)
 }
 
 func serverPid(t *testing.T) string {

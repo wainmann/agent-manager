@@ -339,9 +339,7 @@ func TestLifecycleEndAfterTurnKillsAndKeepsTheRow(t *testing.T) {
 
 func TestLifecycleSpawnHandsBackTheWorktreeWhenLaunchFails(t *testing.T) {
 	h := newSessionHarness(t)
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := newTestGitRepo(t, t.TempDir())
 	runtime := harnessRuntime(t, h)
 	driver, err := git.New()

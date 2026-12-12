@@ -373,9 +373,7 @@ func TestEscapeControlsKeepsTextWhoseBytesLookLikeC1(t *testing.T) {
 func TestSessionNameCannotDriveTheTerminal(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "named", gitRepoWithTwoChangedFiles(t))
 	m.layout.width, m.layout.height = 120, 40
 	for i := range m.workspace.sessions {
@@ -426,9 +424,7 @@ func TestMultiLineGitErrorKeepsItsLines(t *testing.T) {
 func TestReviewedFileCannotDriveTheTerminal(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	// An OSC window-title set and a clear-screen, sequences our renderer
 	// never emits, so finding them in the frame is unambiguous.
 	payload := "const banner = \"\x1b]0;PWNED\x07\x1b[2J\x1b[31mgotcha\"\n"
@@ -453,9 +449,7 @@ func TestReviewedFileCannotDriveTheTerminal(t *testing.T) {
 func TestCleanReviewFrameCarriesOnlySGR(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "clean", gitRepoWithTwoChangedFiles(t))
 	m.layout.width, m.layout.height = 120, 40
 	if stray := strayControl(m.viewDiffFull()); stray != "" {
@@ -468,9 +462,7 @@ func TestCleanReviewFrameCarriesOnlySGR(t *testing.T) {
 func TestReviewedPathCannotDriveTheTerminal(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := committedRepo(t)
 	name := "w\x1b]0;P\x07.go"
 	if err := os.WriteFile(filepath.Join(dir, name), []byte("package a\n"), 0o644); err != nil {

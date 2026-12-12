@@ -178,16 +178,12 @@ while :; do sleep 1; done
 		control, err := driver.OpenControlContext(ctx, "x1")
 		done <- response{control: control, err: err}
 	}()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if _, statErr := os.Stat(pidPath); statErr == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			cancel()
-			t.Fatal("control process never started")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(2*time.Second, func() bool {
+		_, statErr := os.Stat(pidPath)
+		return statErr == nil
+	}) {
+		cancel()
+		t.Fatal("control process never started")
 	}
 	cancel()
 	var opened response

@@ -53,8 +53,7 @@ func TestInjectPickerKeysStopsOnInvalidInputAndPaneDisappearance(t *testing.T) {
 	InjectPickerKeys(h.driver, goneID, config.Tool{InputPrefix: "NEVER-APPEARS", ResumePickerKeys: "/sessions"})
 	time.Sleep(50 * time.Millisecond)
 	testenv.Must(t, h.driver.Kill(goneID))
-	time.Sleep(350 * time.Millisecond)
-	if h.driver.Exists(goneID) {
+	if !testenv.WaitFor(5*time.Second, func() bool { return !h.driver.Exists(goneID) }) {
 		t.Fatal("picker injection kept a disappeared pane alive")
 	}
 }
@@ -72,18 +71,16 @@ func startPickerPane(t *testing.T, h *sessionHarness, script string) string {
 
 func waitForPaneText(t *testing.T, driver *tmux.Driver, id, text string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
 	var pane string
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		captured, err := driver.CapturePane(id)
 		testenv.Must(t, err)
-		if pane = ansi.Strip(captured); strings.Contains(pane, text) {
-			return pane
-		}
-		time.Sleep(100 * time.Millisecond)
+		pane = ansi.Strip(captured)
+		return strings.Contains(pane, text)
+	}) {
+		t.Fatalf("pane never showed %q:\n%s", text, pane)
 	}
-	t.Fatalf("pane never showed %q:\n%s", text, pane)
-	return ""
+	return pane
 }
 
 func TestInjectPickerKeysWaitsForTheCaretAndStopsOnceThePickerOpens(t *testing.T) {
@@ -144,22 +141,18 @@ sleep 30
 // exit leaves a process visible for a moment after the agent is done.
 func waitForAgentGone(t *testing.T, driver *tmux.Driver, sessID string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
 	quiet := 0
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(10*time.Second, func() bool {
 		running, err := AgentRunning(driver, sessID)
 		if err == nil && !running {
 			quiet++
-			if quiet == 2 {
-				return
-			}
-			time.Sleep(25 * time.Millisecond)
-			continue
+		} else {
+			quiet = 0
 		}
-		quiet = 0
-		time.Sleep(25 * time.Millisecond)
+		return quiet == 2
+	}) {
+		t.Fatalf("session %s never came back to its shell", sessID)
 	}
-	t.Fatalf("session %s never came back to its shell", sessID)
 }
 
 // The caller's copy of the row can predate a switch the agent reported

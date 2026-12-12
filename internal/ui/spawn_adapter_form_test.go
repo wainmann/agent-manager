@@ -764,14 +764,15 @@ func TestDeferredDirectiveSentWhenPaneReady(t *testing.T) {
 	// already deliver the deferred directive. Either still-pending or
 	// already present in the pane is success; a missing mark before any
 	// send is not possible after spawnSession.
-	deadline := time.Now().Add(5 * time.Second)
-	for sessionHasPendingInput(t, m, sess.ID, launch.DeferredRenameDirective) {
-		if time.Now().After(deadline) {
-			pane, _ := m.services.tmux.CapturePane(sess.ID)
-			t.Fatalf("directive never sent; pane:\n%s", pane)
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		if !sessionHasPendingInput(t, m, sess.ID, launch.DeferredRenameDirective) {
+			return true
 		}
-		time.Sleep(100 * time.Millisecond)
 		m.applyCmd(t, m.refreshCmd())
+		return false
+	}) {
+		pane, _ := m.services.tmux.CapturePane(sess.ID)
+		t.Fatalf("directive never sent; pane:\n%s", pane)
 	}
 	pane, err := m.services.tmux.CapturePane(sess.ID)
 	if err != nil {
@@ -796,13 +797,14 @@ func TestSendModePromptSurvivesPollerRestart(t *testing.T) {
 	m.poller = newPoller(m.services.store, m.services.tmux, m.services.engine, m.services.hooks, m.services.gitDrv,
 		old.options.StatusSources, old.options.SessionStores, old.options.MCPStyles, old.options.ReportStyles, old.options.ShellTools, old.options.Binaries, old.options.Interval)
 	m.applyCmd(t, m.refreshCmd())
-	deadline := time.Now().Add(5 * time.Second)
-	for len(sessionPendingInputs(t, m, sess.ID)) > 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("startup prompt stayed queued after a poller restart and the input box appeared")
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		if len(sessionPendingInputs(t, m, sess.ID)) == 0 {
+			return true
 		}
-		time.Sleep(100 * time.Millisecond)
 		m.applyCmd(t, m.refreshCmd())
+		return false
+	}) {
+		t.Fatal("startup prompt stayed queued after a poller restart and the input box appeared")
 	}
 	pane, err := m.services.tmux.CapturePane(sess.ID)
 	testenv.Must(t, err)

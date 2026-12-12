@@ -431,16 +431,13 @@ func TestArchivedSessionKeepsPaneSnapshot(t *testing.T) {
 	if err := m.services.tmux.SendText(sess.ID, "snapshot-marker"); err != nil {
 		t.Fatalf("send text: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sess.ID)
-		if err == nil && strings.Contains(pane, "snapshot-marker") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane never showed the marker, last capture: %q", pane)
-		}
-		time.Sleep(100 * time.Millisecond)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		pane, err = m.services.tmux.CapturePane(sess.ID)
+		return err == nil && strings.Contains(pane, "snapshot-marker")
+	}) {
+		t.Fatalf("pane never showed the marker, last capture: %q", pane)
 	}
 
 	m.archiveSelected()
@@ -2080,16 +2077,12 @@ func TestReviveStartsTheAgentAgainInALivePane(t *testing.T) {
 		t.Fatalf("read the shell environment: %v", err)
 	}
 	want := sess.ID + " " + m.services.hooks.StatusFile(sess.ID)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if data, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(data)) == want {
-			break
-		}
-		if time.Now().After(deadline) {
-			pane, _ := m.services.tmux.CapturePane(sess.ID)
-			t.Fatalf("the shell lost the session environment after the relaunched agent exited; pane:\n%s", pane)
-		}
-		time.Sleep(50 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		data, err := os.ReadFile(marker)
+		return err == nil && strings.TrimSpace(string(data)) == want
+	}) {
+		pane, _ := m.services.tmux.CapturePane(sess.ID)
+		t.Fatalf("the shell lost the session environment after the relaunched agent exited; pane:\n%s", pane)
 	}
 }
 

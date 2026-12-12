@@ -765,13 +765,14 @@ func fakeInstallCommand(t *testing.T) string {
 
 func waitForInstallToSettle(t *testing.T, m *Model) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for m.ledger.install.Pending != nil {
-		if time.Now().After(deadline) {
-			t.Fatalf("install never settled, status = %q", m.errBar.text)
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		if m.ledger.install.Pending == nil {
+			return true
 		}
-		time.Sleep(100 * time.Millisecond)
 		m.applyCmd(t, m.refreshCmd())
+		return false
+	}) {
+		t.Fatalf("install never settled, status = %q", m.errBar.text)
 	}
 }
 

@@ -25,10 +25,8 @@ func TestAManagerThatDiesTakesItsCatalogServersWithIt(t *testing.T) {
 	server, child := waitPid(t, serverFile), waitPid(t, childFile)
 	testenv.Must(t, host.Process.Kill())
 	_ = host.Wait()
-	for deadline := time.Now().Add(2 * time.Second); processAlive(server) || processAlive(child); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("server %d alive %v, child %d alive %v after the manager died", server, processAlive(server), child, processAlive(child))
-		}
+	if !testenv.WaitFor(2*time.Second, func() bool { return !processAlive(server) && !processAlive(child) }) {
+		t.Fatalf("server %d alive %v, child %d alive %v after the manager died", server, processAlive(server), child, processAlive(child))
 	}
 }
 

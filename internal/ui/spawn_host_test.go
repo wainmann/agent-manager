@@ -3,13 +3,6 @@ package ui
 import (
 	"errors"
 
-	"github.com/YoanWai/agent-manager/internal/config"
-	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
-	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
-	"github.com/YoanWai/agent-manager/internal/ui/spawn"
-	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +10,14 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/config"
+	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
+	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
+	"github.com/YoanWai/agent-manager/internal/ui/spawn"
+	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
@@ -133,7 +134,7 @@ func TestSpawnWorktreeBranchesFromTheGroupBase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if got, want := gitOutput(t, sessions[0].Cwd, "rev-parse", "HEAD"), gitOutput(t, repo, "rev-parse", "develop"); got != want {
+	if got, want := testenv.GitOutput(t, sessions[0].Cwd, "rev-parse", "HEAD"), testenv.GitOutput(t, repo, "rev-parse", "develop"); got != want {
 		t.Fatalf("worktree starts at %s, want the inherited base develop at %s", got, want)
 	}
 }
@@ -163,7 +164,7 @@ func TestFormShowsAndFetchesTheWorktreeBase(t *testing.T) {
 		t.Fatalf("form should name the base while it fetches, got %q", view)
 	}
 	m.recordBaseFetch(next().(uilaunch.BaseFetchedMsg))
-	if got, want := gitOutput(t, clone, "rev-parse", "origin/main"), gitOutput(t, remote, "rev-parse", "HEAD"); got != want {
+	if got, want := testenv.GitOutput(t, clone, "rev-parse", "origin/main"), testenv.GitOutput(t, remote, "rev-parse", "HEAD"); got != want {
 		t.Fatalf("origin/main = %s after the fetch, want %s", got, want)
 	}
 	// The repo answer lasts worktreeLookupTTL, which a slow fetch can
@@ -183,7 +184,7 @@ func TestSettingsFetchOnSpawnTurnsTheFetchOff(t *testing.T) {
 	clone := filepath.Join(t.TempDir(), "clone")
 	runGit(t, remote, "clone", "-q", remote, clone)
 	runGit(t, remote, "commit", "-q", "--allow-empty", "-m", "after the clone")
-	cached := gitOutput(t, clone, "rev-parse", "origin/main")
+	cached := testenv.GitOutput(t, clone, "rev-parse", "origin/main")
 
 	m.openSettings()
 	for m.settingsCard().State().Field != uisettings.FieldBaseFetch {
@@ -213,7 +214,7 @@ func TestSettingsFetchOnSpawnTurnsTheFetchOff(t *testing.T) {
 	if view := m.viewForm(); !strings.Contains(view, "origin/main (auto)") || strings.Contains(view, "fetch") {
 		t.Fatalf("the base row should name the base alone, got %q", view)
 	}
-	if got := gitOutput(t, clone, "rev-parse", "origin/main"); got != cached {
+	if got := testenv.GitOutput(t, clone, "rev-parse", "origin/main"); got != cached {
 		t.Fatalf("origin/main moved to %s with the fetch off, want %s", got, cached)
 	}
 }

@@ -31,16 +31,12 @@ func piPane(t *testing.T, driver *tmux.Driver, st *store.Store, id, draft string
 	if err := st.CreateSession(store.Session{ID: id, Name: id, Tool: "pi", Cwd: "/tmp", Status: "idle", CreatedAt: time.Now(), LastStatusAt: time.Now()}); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		out, _ := driver.CapturePane(id)
-		if strings.Count(out, rule) == 2 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane never painted the composer: %q", out)
-		}
-		time.Sleep(20 * time.Millisecond)
+	var out string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		out, _ = driver.CapturePane(id)
+		return strings.Count(out, rule) == 2
+	}) {
+		t.Fatalf("pane never painted the composer: %q", out)
 	}
 }
 

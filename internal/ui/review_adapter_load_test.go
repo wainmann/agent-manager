@@ -3,6 +3,12 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
 	"github.com/YoanWai/agent-manager/internal/diff"
 	"github.com/YoanWai/agent-manager/internal/git"
 	uireview "github.com/YoanWai/agent-manager/internal/ui/review"
@@ -10,11 +16,6 @@ import (
 	uistartup "github.com/YoanWai/agent-manager/internal/ui/startup"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
-	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
@@ -49,9 +50,7 @@ func TestDiffReviewShowsWholeFile(t *testing.T) {
 func TestReviewLoadsFilesOnDemand(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "lazy", gitRepoWithTwoChangedFiles(t))
 	if len(m.review.Snapshot().Set.Files) != 2 {
 		t.Fatalf("want 2 files, got %d", len(m.review.Snapshot().Set.Files))
@@ -82,9 +81,7 @@ func TestReviewLoadsFilesOnDemand(t *testing.T) {
 func TestRefreshFileLoadsRunSerially(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "serial", gitRepoWithTwoChangedFiles(t))
 	set := m.review.SetCopy()
 	requests := make([]uireview.FileRequest, 8)
@@ -106,9 +103,7 @@ func TestRefreshFileLoadsRunSerially(t *testing.T) {
 func TestInFlightLoadDroppedWhileAnnotating(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "inflight", gitRepoWithTwoChangedFiles(t))
 	linesBefore := len(m.currentFileDiff().Lines)
 	m.openAnnotate()
@@ -128,9 +123,7 @@ func TestInFlightLoadDroppedWhileAnnotating(t *testing.T) {
 func TestBinaryFileShowsBinaryNotZeroCounts(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithTwoChangedFiles(t)
 	testenv.Must(t, os.WriteFile(filepath.Join(dir, "logo.png"), []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x00binary"), 0o644))
 	openReviewOn(t, m, "binary", dir)
@@ -164,9 +157,7 @@ func TestBinaryFileShowsBinaryNotZeroCounts(t *testing.T) {
 func TestTrackedBinaryPastEagerCapShowsBinary(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := t.TempDir()
 	run := func(args ...string) {
 		cmd := exec.Command(args[0], args[1:]...)
@@ -234,9 +225,7 @@ func TestTrackedBinaryPastEagerCapShowsBinary(t *testing.T) {
 func TestProbeAndLoadAgreeOnFingerprint(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithBranchedRepo(t)
 	openReviewOn(t, m, "probe", umbrella)
 	sess, ok := m.diffSession()
@@ -329,9 +318,7 @@ func TestReviewUntrackedFileShowsCountWithoutOpening(t *testing.T) {
 func TestReviewUntrackedImageShowsBinaryWithoutOpening(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitTestRepo(t)
 	testenv.Must(t, os.WriteFile(filepath.Join(dir, "shot.png"), []byte("\x89PNG\r\n\x1a\n\x00\x00binary"), 0o644))
 	openReviewOn(t, m, "shots", dir)
@@ -432,9 +419,7 @@ func TestFailedDiffLoadKeepsRepoPicker(t *testing.T) {
 func TestReviewTargetsTheGroupBaseUnlessOnePicked(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := gitRepoWithSecondBranch(t)
 	if err := m.services.store.CreateGroup("grp", repo); err != nil {
 		t.Fatalf("group: %v", err)
@@ -470,9 +455,7 @@ func TestReviewTargetsTheGroupBaseUnlessOnePicked(t *testing.T) {
 
 func gitTestRepo(t *testing.T) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := t.TempDir()
 	run := func(args ...string) {
 		cmd := exec.Command("git", args...)
@@ -496,9 +479,7 @@ func gitTestRepo(t *testing.T) string {
 // terminal, so the review viewport has to scroll to reach the end.
 func gitRepoWithLongFile(t *testing.T, lines int) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := t.TempDir()
 	run := func(args ...string) {
 		t.Helper()
@@ -527,9 +508,7 @@ func gitRepoWithLongFile(t *testing.T, lines int) string {
 // pane, so every line soft-wraps onto several painted rows.
 func gitRepoWithWideFile(t *testing.T, lines, lineWidth int) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := t.TempDir()
 	run := func(args ...string) {
 		t.Helper()
@@ -686,9 +665,7 @@ func openReviewOn(t *testing.T, m *Model, name, dir string) {
 func TestNoReloadWhileAnnotating(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "ann", gitRepoWithTwoChangedFiles(t))
 	linesBefore := len(m.currentFileDiff().Lines)
 
@@ -738,9 +715,7 @@ func (m *Model) refreshDiff(t *testing.T) {
 func TestScopeCycleDoesNotReanchor(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "scoped", gitRepoWithTwoChangedFiles(t))
 	m.pressDiffKey(t, 'n')
 	m.openAnnotate()
@@ -930,9 +905,7 @@ func umbrellaWithBranchedRepo(t *testing.T) (umbrella, repoRoot string) {
 func TestCLIReviewBaseReachesLoadAcrossSymlinkBoundary(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	_, repoRoot := umbrellaWithBranchedRepo(t)
 	umbrella := filepath.Dir(repoRoot)
 	openReviewOn(t, m, "cliboundary", umbrella)

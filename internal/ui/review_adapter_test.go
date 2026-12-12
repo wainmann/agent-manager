@@ -30,9 +30,7 @@ import (
 func TestReviewPicksRepoUnderUmbrella(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, dirtyName := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "umbrella", umbrella)
 
@@ -62,9 +60,7 @@ func TestReviewPicksRepoUnderUmbrella(t *testing.T) {
 func TestRepoPickerFiltersAndSelects(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, dirtyName := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "picker", umbrella)
 	if filepath.Base(m.review.Snapshot().RepoSelected) != dirtyName {
@@ -95,9 +91,7 @@ func TestRepoPickerFiltersAndSelects(t *testing.T) {
 func TestRepoPickerEscapeKeepsRepo(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, dirtyName := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "escpick", umbrella)
 	before := m.review.Snapshot().RepoSelected
@@ -116,9 +110,7 @@ func TestRepoPickerEscapeKeepsRepo(t *testing.T) {
 func TestBranchPickerListsWorktreesAndSwitches(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	alpha := filepath.Join(umbrella, "alpha")
 	outside := filepath.Join(t.TempDir(), "wt-feature")
@@ -157,9 +149,7 @@ func TestBranchPickerListsWorktreesAndSwitches(t *testing.T) {
 func TestBranchPickerSeedsCursorForSymlinkedWorktree(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	alpha := filepath.Join(umbrella, "alpha")
 
@@ -219,9 +209,7 @@ func TestBranchPickerSeedsCursorForSymlinkedWorktree(t *testing.T) {
 func TestReviewOpensOnDeclaredRepo(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, dirtyName := umbrellaWithTwoRepos(t)
 	createSession(t, m, "declared", umbrella, "")
 	m.selectSessionRow(t, "declared")
@@ -241,9 +229,7 @@ func TestReviewOpensOnDeclaredRepo(t *testing.T) {
 func TestHandPickedRepoOutlivesReopen(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	createSession(t, m, "picked", umbrella, "")
 	m.selectSessionRow(t, "picked")
@@ -279,9 +265,7 @@ func TestHandPickedRepoOutlivesReopen(t *testing.T) {
 func TestVanishedHandPickedRepoIsReportedAndForgotten(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	addDirtyRepo(t, umbrella, "charlie")
 	createSession(t, m, "vanish", umbrella, "")
@@ -327,9 +311,7 @@ func TestVanishedHandPickedRepoIsReportedAndForgotten(t *testing.T) {
 func TestDeclaredWorktreeOutsideCwdIsAccepted(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	outside := filepath.Join(t.TempDir(), "wt-out")
 	runGit := func(dir string, args ...string) {
@@ -370,9 +352,7 @@ func TestDeclaredWorktreeOutsideCwdIsAccepted(t *testing.T) {
 func TestDeclaredRepoOutsideCwdIsReported(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	createSession(t, m, "elsewhere", umbrella, "")
 	m.selectSessionRow(t, "elsewhere")
@@ -399,9 +379,7 @@ func TestDeclaredRepoOutsideCwdIsReported(t *testing.T) {
 func TestRepoPickerReportsMissingSession(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "gone", umbrella)
 	before := m.review.Snapshot().RepoSelected
@@ -449,9 +427,7 @@ func TestRepoPickerReportsMissingSession(t *testing.T) {
 func TestRepoPickerSurvivesShrinkingRootList(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "shrink", umbrella)
 
@@ -537,9 +513,7 @@ func TestRepoPickerFitsTerminalHeight(t *testing.T) {
 func TestBasePickerPersistsSwitchesScopeAndClears(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithSecondBranch(t)
 	openReviewOn(t, m, "base", dir)
 	sess, ok := m.diffSession()
@@ -608,9 +582,7 @@ func TestBasePickerPersistsSwitchesScopeAndClears(t *testing.T) {
 func TestInvalidStoredBaseStillOpensPickerAndRecovers(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithSecondBranch(t)
 	openReviewOn(t, m, "invalidbase", dir)
 	sess, ok := m.diffSession()
@@ -939,9 +911,7 @@ func TestReviewBaseSaveFailureSurfacesAfterNavigation(t *testing.T) {
 func TestReviewBaseSaveCompletesBehindReviewHelp(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := gitRepoWithSecondBranch(t)
 	openReviewOn(t, m, "base-help", repo)
 	session, ok := m.diffSession()
@@ -987,9 +957,7 @@ func TestReviewBaseSaveCompletesBehindReviewHelp(t *testing.T) {
 func TestReviewBaseSaveCompletesBehindBranchPicker(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := gitRepoWithSecondBranch(t)
 	openReviewOn(t, m, "base-branch-picker", repo)
 	m.drainCmds(t, m.openBasePick())
@@ -1258,9 +1226,7 @@ func bigEditedFile(t *testing.T) diff.FileDiff {
 func TestReviewHeaderShowsRepoBranchAndBase(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithTwoChangedFiles(t)
 	openReviewOn(t, m, "hdr", dir)
 
@@ -1289,9 +1255,7 @@ func TestReviewHeaderShowsRepoBranchAndBase(t *testing.T) {
 func TestReviewHeaderTargetLabelCleanAndKeyed(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithSecondBranch(t)
 	openReviewOn(t, m, "hdr", dir)
 	sess, ok := m.diffSession()
@@ -1335,9 +1299,7 @@ func TestReviewHeaderTargetLabelCleanAndKeyed(t *testing.T) {
 func TestReviewHeaderShowsCodeOnlyFilter(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "hdr", gitRepoWithLockFileBetweenTextFiles(t))
 
 	header := ansi.Strip(m.viewDiffHeader("hdr"))
@@ -1445,9 +1407,7 @@ func TestHeaderMarksUncountedFile(t *testing.T) {
 		t.Skip("root reads any file regardless of mode")
 	}
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithTwoChangedFiles(t)
 	openReviewOn(t, m, "counted", dir)
 	if strings.Contains(m.viewDiffHeader("counted"), "?") {

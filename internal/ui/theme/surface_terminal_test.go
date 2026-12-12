@@ -84,17 +84,14 @@ func TestFillBackdropRedrawsNarrowKeycap(t *testing.T) {
 		return strings.SplitN(string(output), "\n", 2)[0]
 	}
 	waitFor := func(want string) string {
-		deadline := time.Now().Add(12 * time.Second)
 		var line string
-		for time.Now().Before(deadline) {
+		if !testenv.WaitFor(12*time.Second, func() bool {
 			line = capture()
-			if strings.Contains(line, want) {
-				return line
-			}
-			time.Sleep(50 * time.Millisecond)
+			return strings.Contains(line, want)
+		}) {
+			t.Fatalf("screen did not show %q; last row %q", want, line)
 		}
-		t.Fatalf("screen did not show %q; last row %q", want, line)
-		return ""
+		return line
 	}
 	waitFor("AAAAAAAAAA")
 	line := waitFor("BBBBBBBB")

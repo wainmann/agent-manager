@@ -1,7 +1,6 @@
 package notices
 
 import (
-	"github.com/YoanWai/agent-manager/internal/keybind"
 	"strings"
 	"testing"
 
@@ -9,8 +8,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
-
-	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func useTrueColor(t *testing.T) {
@@ -84,11 +81,4 @@ func footerLegend(row string, mode presentation.GlyphMode) string {
 		left, right = "+", "+"
 	}
 	return strings.TrimRight(strings.TrimSuffix(strings.TrimPrefix(row, left+"─"), right), "─")
-}
-
-func bindingOf(t *testing.T, text string) keybind.Binding {
-	t.Helper()
-	key, err := keybind.Parse(text)
-	testenv.Must(t, err)
-	return keybind.Keys(key)
 }

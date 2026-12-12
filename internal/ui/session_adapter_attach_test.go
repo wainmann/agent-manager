@@ -26,9 +26,7 @@ import (
 func TestAttachDoneOpensReviewWhenMarkerSet(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	createSession(t, m, "reviewme", t.TempDir(), "")
 	m.selectSessionRow(t, "reviewme")
 	sess := m.sessionRows()[0]

@@ -147,16 +147,14 @@ func restartManager(t *testing.T, m *harness) {
 // settle.
 func paneWithout(t *testing.T, m *harness, sessionID, text string) string {
 	t.Helper()
-	deadline := time.Now().Add(60 * time.Second)
-	for {
-		pane, err := m.tmux.CapturePane(sessionID)
+	var pane string
+	if !testenv.WaitFor(60*time.Second, func() bool {
+		var err error
+		pane, err = m.tmux.CapturePane(sessionID)
 		testenv.Must(t, err)
-		if !strings.Contains(ansi.Strip(pane), text) {
-			return settledPane(t, m, sessionID)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane still shows %q:\n%s", text, ansi.Strip(pane))
-		}
-		time.Sleep(20 * time.Millisecond)
+		return !strings.Contains(ansi.Strip(pane), text)
+	}) {
+		t.Fatalf("pane still shows %q:\n%s", text, ansi.Strip(pane))
 	}
+	return settledPane(t, m, sessionID)
 }

@@ -530,14 +530,9 @@ func quote(path string) string {
 
 func waitUntil(t *testing.T, done func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		if done() {
-			return
-		}
-		time.Sleep(15 * time.Millisecond)
+	if !testenv.WaitFor(8*time.Second, done) {
+		t.Fatal("timed out")
 	}
-	t.Fatal("timed out")
 }
 
 func countLines(path string) int {

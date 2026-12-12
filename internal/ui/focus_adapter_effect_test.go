@@ -234,9 +234,7 @@ func TestAttachWorkerKeepsWorking(t *testing.T) {
 func TestDetachProbeReadsAndClearsInOneStep(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	createSession(t, m, "reviewme", t.TempDir(), "")
 	m.selectSessionRow(t, "reviewme")
 	sess := m.sessionRows()[0]
@@ -378,9 +376,7 @@ func detachWithReviewRequest(t *testing.T, m *Model) {
 func TestDetachRequestSurvivesListNavigation(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	detachWithReviewRequest(t, m)
 	m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
 	if sess, _ := m.selected(); sess.Name != "beta" {
@@ -504,12 +500,8 @@ func TestInputKeysUseServingControlWithoutDriverFallback(t *testing.T) {
 	watch := newFocusWatch(driver, func(tea.Msg) {})
 	t.Cleanup(watch.Close)
 	watch.SetFocus(sess.ID)
-	deadline := time.Now().Add(5 * time.Second)
-	for !watch.Serving(sess.ID) {
-		if time.Now().After(deadline) {
-			t.Fatal("control client never served the session")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return watch.Serving(sess.ID) }) {
+		t.Fatal("control client never served the session")
 	}
 	testenv.Must(t, os.WriteFile(log, nil, 0o600))
 
@@ -528,17 +520,13 @@ func TestInputKeysUseServingControlWithoutDriverFallback(t *testing.T) {
 			t.Fatalf("serving control key also forked tmux: %q", invocations)
 		}
 	}
-	deadline = time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sess.ID)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		pane, err = m.services.tmux.CapturePane(sess.ID)
 		testenv.Must(t, err)
-		if strings.Contains(pane, "control-only") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("forwarded key never reached pane: %q", pane)
-		}
-		time.Sleep(10 * time.Millisecond)
+		return strings.Contains(pane, "control-only")
+	}) {
+		t.Fatalf("forwarded key never reached pane: %q", pane)
 	}
 }
 
@@ -585,12 +573,8 @@ exit 0
 	watch := newFocusWatch(driver, func(tea.Msg) {})
 	t.Cleanup(watch.Close)
 	watch.SetFocus(sess.ID)
-	deadline := time.Now().Add(5 * time.Second)
-	for !watch.Serving(sess.ID) {
-		if time.Now().After(deadline) {
-			t.Fatal("control client never served the session")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return watch.Serving(sess.ID) }) {
+		t.Fatal("control client never served the session")
 	}
 
 	key, ok := focusKeyCommand(tmux.PaneTarget(sess.ID), tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("before-paste")})
@@ -618,15 +602,11 @@ exit 0
 
 	// The stub marks the key write before withholding its reply. The following
 	// paste must remain unstarted until that reply is released.
-	deadline = time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(marker); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("control client never wrote the key command")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		_, err := os.Stat(marker)
+		return err == nil
+	}) {
+		t.Fatal("control client never wrote the key command")
 	}
 	select {
 	case <-pasteStarted:

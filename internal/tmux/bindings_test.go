@@ -1,7 +1,6 @@
 package tmux
 
 import (
-	"github.com/YoanWai/agent-manager/internal/testenv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 )
@@ -132,7 +134,7 @@ func TestSetLabelReportsMissingSession(t *testing.T) {
 func TestEnsureBindingsMovesTheEditorKeyToF3(t *testing.T) {
 	driver := requireTmux(t)
 	server := bindingServer(t, driver)
-	oldKey := bindingOf(t, "ctrl+o").Keys()[0]
+	oldKey := keybindtest.Binding(t, "ctrl+o").Keys()[0]
 	stale := append([][]string{rootBinding(oldKey, "set-option -g "+requestOption+" "+RequestEditor+" ; detach-client")},
 		recordRootBindings([]string{oldKey.Tmux()})...)
 	for _, command := range stale {
@@ -368,8 +370,8 @@ func TestTmuxPrefixFreesTheServersPrefixForASessionKey(t *testing.T) {
 			t.Errorf("restore prefix: %v: %s", err, out)
 		}
 	})
-	detachOnCtrlS := keybind.DefaultSession().With(keybind.Detach, bindingOf(t, "ctrl+s"))
-	driver.SetSessionKeys(detachOnCtrlS.With(keybind.TmuxPrefix, bindingOf(t, "ctrl+b")))
+	detachOnCtrlS := keybind.DefaultSession().With(keybind.Detach, keybindtest.Binding(t, "ctrl+s"))
+	driver.SetSessionKeys(detachOnCtrlS.With(keybind.TmuxPrefix, keybindtest.Binding(t, "ctrl+b")))
 	id := "tmuxprefix" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
 	if err := driver.Create(id, paneDir(), "", nil, 0, 0); err != nil {
 		t.Fatalf("Create: %v", err)
@@ -477,27 +479,6 @@ func TestEnsureBindingsPinsPaneNumbering(t *testing.T) {
 	}
 }
 
-func sessionOf(t *testing.T, detach, review, editor []string) keybind.Table {
-	t.Helper()
-	return keybind.DefaultSession().
-		With(keybind.Detach, bindingOf(t, detach...)).
-		With(keybind.Review, bindingOf(t, review...)).
-		With(keybind.Editor, bindingOf(t, editor...))
-}
-
-func bindingOf(t *testing.T, specs ...string) keybind.Binding {
-	t.Helper()
-	keys := make([]keybind.Key, 0, len(specs))
-	for _, spec := range specs {
-		key, err := keybind.Parse(spec)
-		if err != nil {
-			t.Fatalf("Parse(%q): %v", spec, err)
-		}
-		keys = append(keys, key)
-	}
-	return keybind.Keys(keys...)
-}
-
 // ownedRootLines reads the root-table bindings the manager owns, keyed by
 // the key name as unbind-key takes it.
 func ownedRootLines(t *testing.T, server func(args ...string) *exec.Cmd) map[string]string {
@@ -548,7 +529,7 @@ func TestEnsureBindingsFollowsTheKeyTable(t *testing.T) {
 	driver := requireTmux(t)
 	server := bindingServer(t, driver)
 	restoreDefaultKeys(t, driver)
-	custom := sessionOf(t, []string{"f9", "alt+q"}, []string{"ctrl+g"}, nil)
+	custom := keybindtest.Session(t, []string{"f9", "alt+q"}, []string{"ctrl+g"}, nil)
 	driver.SetSessionKeys(custom)
 	if err := driver.EnsureBindings(); err != nil {
 		t.Fatalf("EnsureBindings: %v", err)
@@ -624,7 +605,7 @@ func TestEnsureBindingsLeavesTheUsersOwnBindingsAlone(t *testing.T) {
 }
 
 func TestAttachStatusRightNamesTheKeyTable(t *testing.T) {
-	custom := sessionOf(t, []string{"f9", "alt+q"}, []string{"ctrl+g"}, nil)
+	custom := keybindtest.Session(t, []string{"f9", "alt+q"}, []string{"ctrl+g"}, nil)
 	for _, tc := range []struct {
 		name, primary, secondary string
 		keys                     keybind.Table
@@ -645,7 +626,7 @@ func TestAttachStatusRightNamesTheKeyTable(t *testing.T) {
 func TestSessionFooterNamesTheConfiguredKeys(t *testing.T) {
 	driver := requireTmux(t)
 	restoreDefaultKeys(t, driver)
-	driver.SetSessionKeys(sessionOf(t, []string{"f9"}, []string{"ctrl+g"}, nil))
+	driver.SetSessionKeys(keybindtest.Session(t, []string{"f9"}, []string{"ctrl+g"}, nil))
 	id := "footerkeys"
 	if err := driver.Create(id, paneDir(), "", nil, 0, 0); err != nil {
 		t.Fatalf("Create: %v", err)

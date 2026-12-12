@@ -158,7 +158,7 @@ func TestPendingRenameStartsFromTheBranchAsStoredNow(t *testing.T) {
 	if err != nil || stored.Name != "third" || stored.WorktreeBranch != "am/third" || sess.WorktreeBranch != "am/third" {
 		t.Fatalf("stored %+v, pass copy branch %q (%v); want both on am/third", stored, sess.WorktreeBranch, err)
 	}
-	if head := gitOutput(t, spawned.Cwd, "rev-parse", "--abbrev-ref", "HEAD"); head != "am/third" {
+	if head := testenv.GitOutput(t, spawned.Cwd, "rev-parse", "--abbrev-ref", "HEAD"); head != "am/third" {
 		t.Fatalf("HEAD = %q, want am/third", head)
 	}
 }
@@ -249,15 +249,11 @@ pwd >> "$2"`, "agent", goFile, outFile)
 	go func() { waited <- cmd.Wait() }()
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
 
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if _, err := os.Stat(logFile); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("agent loop never started")
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testenv.WaitFor(2*time.Second, func() bool {
+		_, err := os.Stat(logFile)
+		return err == nil
+	}) {
+		t.Fatal("agent loop never started")
 	}
 
 	writeName(t, m, spawned.ID, "audit the poller")
@@ -352,7 +348,7 @@ func TestPendingRenameOnAWorktreeOffItsBranchTakesTheName(t *testing.T) {
 			repo := seedRepo(t)
 			spawned := createWorktreeSession(t, m, "pr-11442-rebase", repo)
 			runGit(t, spawned.Cwd, testCase.leave...)
-			before := gitOutput(t, spawned.Cwd, "rev-parse", "HEAD")
+			before := testenv.GitOutput(t, spawned.Cwd, "rev-parse", "HEAD")
 			request := writeName(t, m, spawned.ID, "SCT-11-cpu-perf")
 
 			sess := spawned
@@ -369,10 +365,10 @@ func TestPendingRenameOnAWorktreeOffItsBranchTakesTheName(t *testing.T) {
 			if stored.WorktreeBranch != spawned.WorktreeBranch || stored.Cwd != spawned.Cwd {
 				t.Fatalf("a worktree off its branch must be left alone: %+v", stored)
 			}
-			if head := gitOutput(t, spawned.Cwd, "rev-parse", "--abbrev-ref", "HEAD"); head != testCase.wantHead {
+			if head := testenv.GitOutput(t, spawned.Cwd, "rev-parse", "--abbrev-ref", "HEAD"); head != testCase.wantHead {
 				t.Fatalf("checkout = %q, want %q", head, testCase.wantHead)
 			}
-			if after := gitOutput(t, spawned.Cwd, "rev-parse", "HEAD"); after != before {
+			if after := testenv.GitOutput(t, spawned.Cwd, "rev-parse", "HEAD"); after != before {
 				t.Fatalf("the worktree moved from %q to %q", before, after)
 			}
 			verdict, found, err := m.hooks.ReadNameResult(spawned.ID, request)
@@ -381,17 +377,6 @@ func TestPendingRenameOnAWorktreeOffItsBranchTakesTheName(t *testing.T) {
 			}
 		})
 	}
-}
-
-func gitOutput(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("git %v: %v", args, err)
-	}
-	return strings.TrimSpace(string(out))
 }
 
 // A verdict the manager cannot write keeps the rename claimed, so the

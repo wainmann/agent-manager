@@ -13,6 +13,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/execution"
 	"github.com/YoanWai/agent-manager/internal/feed"
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/sysstat"
@@ -1720,7 +1721,7 @@ func TestOpenPanelSaysTheFeedCheckHasNotLanded(t *testing.T) {
 func TestNoticesCloseFollowsSavedBinding(t *testing.T) {
 	m := noticeModel(noticeStore(t), "v0.2.0")
 	m.openNotices("")
-	m.services.listKeys = m.services.listKeys.With(keybind.Messages, bindingOf(t, "N", "f2"))
+	m.services.listKeys = m.services.listKeys.With(keybind.Messages, keybindtest.Binding(t, "N", "f2"))
 	m.handleKey(key("M"))
 	if !m.noticesOpen() {
 		t.Fatal("old messages binding closed dialog")
@@ -1730,7 +1731,7 @@ func TestNoticesCloseFollowsSavedBinding(t *testing.T) {
 		t.Fatal("saved messages binding did not close dialog")
 	}
 	m.openNotices("")
-	m.services.listKeys = m.services.listKeys.With(keybind.Messages, bindingOf(t))
+	m.services.listKeys = m.services.listKeys.With(keybind.Messages, keybindtest.Binding(t))
 	m.handleKey(key("M"))
 	if !m.noticesOpen() {
 		t.Fatal("disabled messages binding retained old alias")
@@ -1744,7 +1745,7 @@ func TestNoticesCloseFollowsSavedBinding(t *testing.T) {
 func TestNoticesToggleDoesNotOverrideRefresh(t *testing.T) {
 	m := noticeModel(noticeStore(t), "v0.2.0")
 	m.openNotices("")
-	m.services.listKeys = m.services.listKeys.With(keybind.Messages, bindingOf(t, "r"))
+	m.services.listKeys = m.services.listKeys.With(keybind.Messages, keybindtest.Binding(t, "r"))
 	_, cmd := m.handleKey(key("r"))
 	if !m.noticesOpen() || cmd == nil || !m.release.Refreshing {
 		t.Fatal("toggle stole local refresh action")

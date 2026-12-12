@@ -21,6 +21,27 @@ func SkipPOSIXShell(t testing.TB) {
 	}
 }
 
+// RequireGit skips a test when git is not installed.
+func RequireGit(t testing.TB) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+}
+
+// GitOutput runs git in dir and returns its trimmed output, failing the test
+// when git fails.
+func GitOutput(t testing.TB, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // IsolateGit unsets the variables that bind git to one repository, as a
 // hook or `git rebase --exec` exports them. Inherited, they point every git
 // command a test runs in a temp dir at the developer's own repo instead.

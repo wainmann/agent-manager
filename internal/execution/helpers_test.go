@@ -367,9 +367,7 @@ func createWorktreeSession(t *testing.T, h *harness, name, repo string) store.Se
 }
 func seedRepo(t *testing.T) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := filepath.Join(t.TempDir(), "repo")
 	testenv.Must(t, os.MkdirAll(dir, 0o755))
 	testenv.Must(t, os.WriteFile(filepath.Join(dir, "seed.txt"), []byte("x"), 0o644))
@@ -394,20 +392,20 @@ func seedRepo(t *testing.T) string {
 // forks, before the child has exec'd the program it was asked for.
 func waitForPaneChild(t *testing.T, m *harness, sessID, name string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
 	var children []string
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(10*time.Second, func() bool {
 		if pid, err := m.tmux.PanePID(sessID); err == nil {
 			children = sysstat.Trees([]int{pid})[pid].Children
 			for _, child := range children {
 				if filepath.Base(child) == name {
-					return
+					return true
 				}
 			}
 		}
-		time.Sleep(50 * time.Millisecond)
+		return false
+	}) {
+		t.Fatalf("pane never ran %s; children = %v", name, children)
 	}
-	t.Fatalf("pane never ran %s; children = %v", name, children)
 }
 
 func assertPaneStayedOnSpawnPath(t *testing.T, m *harness, id, want string) {
@@ -479,16 +477,13 @@ func waitForPane(t *testing.T, m *harness, id, marker string) {
 	if err := m.tmux.SendText(id, marker); err != nil {
 		t.Fatalf("send text: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.tmux.CapturePane(id)
-		if err == nil && strings.Contains(pane, marker) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane never showed %q, last capture: %q", marker, pane)
-		}
-		time.Sleep(100 * time.Millisecond)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		pane, err = m.tmux.CapturePane(id)
+		return err == nil && strings.Contains(pane, marker)
+	}) {
+		t.Fatalf("pane never showed %q, last capture: %q", marker, pane)
 	}
 }
 
@@ -501,19 +496,14 @@ func settledPane(t *testing.T, m *harness, sessionID string, markers ...string) 
 	// requiring the markers and the quiet in the same capture can burn
 	// the whole deadline on a loaded runner: first wait for every marker
 	// to have rendered, then for the pane to stop changing.
-	deadline := time.Now().Add(60 * time.Second)
 	var previous string
-	for {
+	if !testenv.WaitFor(60*time.Second, func() bool {
 		pane, err := m.tmux.CapturePane(sessionID)
 		testenv.Must(t, err)
 		previous = pane
-		if containsAll(pane, markers) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane never showed %v:\n%s", markers, previous)
-		}
-		time.Sleep(20 * time.Millisecond)
+		return containsAll(pane, markers)
+	}) {
+		t.Fatalf("pane never showed %v:\n%s", markers, previous)
 	}
 	// The quiet run gets its own budget: markers rendering can eat most
 	// of the first deadline on a loaded runner, and the few captures the

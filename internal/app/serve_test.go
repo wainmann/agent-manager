@@ -127,19 +127,14 @@ func TestServeStopsWhenItsContextEndsAfterPolling(t *testing.T) {
 		defer close(done)
 		local.Serve(ctx, errs)
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	if !testenv.WaitFor(10*time.Second, func() bool {
 		awake, err := local.Runtime.Store.ManagerAwake(time.Now())
 		if err != nil {
 			t.Fatalf("ManagerAwake: %v", err)
 		}
-		if awake {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("serve never ran a poll step")
-		}
-		time.Sleep(20 * time.Millisecond)
+		return awake
+	}) {
+		t.Fatal("serve never ran a poll step")
 	}
 	cancel()
 	select {

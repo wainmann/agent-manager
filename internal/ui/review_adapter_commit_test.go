@@ -22,9 +22,7 @@ import (
 // three: one starts a.go, two extends it and adds b.go, three adds c.go.
 func gitRepoWithCommitStack(t *testing.T) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := t.TempDir()
 	runGit(t, dir, "init", "-b", "main")
 	runGit(t, dir, "config", "user.email", "t@t")
@@ -445,9 +443,7 @@ func TestMarkAllReviewed(t *testing.T) {
 // still loadable afterwards rather than stuck as loading.
 func TestMarkAllClearLeavesUnloadedFilesLoadable(t *testing.T) {
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "two", gitRepoWithTwoChangedFiles(t))
 	m.pressDiffKey(t, 'A')
 	// A load that is no refresh brings back only the file under the cursor.

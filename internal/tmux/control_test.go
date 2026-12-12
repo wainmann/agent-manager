@@ -441,19 +441,16 @@ func TestControlLiveCaptureAndEvents(t *testing.T) {
 	}
 
 	// The event-then-capture loop sees the new content.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		text, err := control.Command("capture-pane -p -t " + "am_" + id)
+	var text string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		text, err = control.Command("capture-pane -p -t " + "am_" + id)
 		if err != nil {
 			t.Fatalf("capture: %v", err)
 		}
-		if strings.Contains(text, "control-mode-ping") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("capture never showed pane text: %q", text)
-		}
-		time.Sleep(20 * time.Millisecond)
+		return strings.Contains(text, "control-mode-ping")
+	}) {
+		t.Fatalf("capture never showed pane text: %q", text)
 	}
 }
 
@@ -1058,12 +1055,8 @@ func readCalls(t *testing.T, path string) []string {
 
 func waitForCall(t *testing.T, path, call string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !slices.Contains(readCalls(t, path), call) {
-		if time.Now().After(deadline) {
-			t.Fatalf("stub tmux never logged %q, calls: %q", call, readCalls(t, path))
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return slices.Contains(readCalls(t, path), call) }) {
+		t.Fatalf("stub tmux never logged %q, calls: %q", call, readCalls(t, path))
 	}
 }
 

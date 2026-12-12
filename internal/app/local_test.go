@@ -46,15 +46,13 @@ func TestStopHooksKillsARunningHookAndKeepsTheStoreOpen(t *testing.T) {
 	}
 	local.Runtime.Events.Emit(lifecyclehook.Event{Name: lifecyclehook.EventSessionStart, Session: store.Session{ID: "s1", Tool: "claude"}})
 	var pid int
-	deadline := time.Now().Add(10 * time.Second)
-	for pid == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the hook never started")
-		}
+	if !testenv.WaitFor(10*time.Second, func() bool {
 		if raw, err := os.ReadFile(pidFile); err == nil {
 			pid, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
 		}
-		time.Sleep(20 * time.Millisecond)
+		return pid != 0
+	}) {
+		t.Fatal("the hook never started")
 	}
 	started := time.Now()
 	local.StopHooks()

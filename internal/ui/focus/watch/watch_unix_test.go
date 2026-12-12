@@ -42,16 +42,12 @@ exit 0
 	testenv.Must(t, err)
 	watch := newTestWatcher(driver, func(any) {})
 	watch.SetFocus("fixture")
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if _, statErr := os.Stat(pidPath); statErr == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			watch.Close()
-			t.Fatal("control attach never started")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(2*time.Second, func() bool {
+		_, statErr := os.Stat(pidPath)
+		return statErr == nil
+	}) {
+		watch.Close()
+		t.Fatal("control attach never started")
 	}
 
 	started := time.Now()
@@ -129,16 +125,11 @@ exit 0
 	testenv.Must(t, err)
 	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
 	testenv.Must(t, err)
-	deadline := time.Now().Add(time.Second)
-	for {
+	if !testenv.WaitFor(time.Second, func() bool {
 		err = syscall.Kill(pid, 0)
-		if errors.Is(err, syscall.ESRCH) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("control process %d survived canceled watcher with blocked callback: %v", pid, err)
-		}
-		time.Sleep(10 * time.Millisecond)
+		return errors.Is(err, syscall.ESRCH)
+	}) {
+		t.Fatalf("control process %d survived canceled watcher with blocked callback: %v", pid, err)
 	}
 	release()
 }
@@ -224,12 +215,8 @@ func TestFocusWatchStoppedLetsItsReaderGoOverTheControlClient(t *testing.T) {
 		}
 		// The first read started one client, and the one for the next read
 		// follows it: that is the client the close has to let go.
-		deadline := time.Now().Add(5 * time.Second)
-		for readers() < started+2 {
-			if time.Now().After(deadline) {
-				t.Fatalf("round %d: no client was started for the next read", round)
-			}
-			time.Sleep(5 * time.Millisecond)
+		if !testenv.WaitFor(5*time.Second, func() bool { return readers() >= started+2 }) {
+			t.Fatalf("round %d: no client was started for the next read", round)
 		}
 		watch.Close()
 	}

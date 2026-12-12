@@ -11,6 +11,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -156,7 +157,7 @@ func TestArchivedDeadHintUsesRestoreBinding(t *testing.T) {
 	createSession(t, m, "archived", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 	testenv.Must(t, m.services.store.SetArchived(sess.ID, true))
-	keys := m.services.listKeys.With(keybind.Restore, bindingOf(t, "U"))
+	keys := m.services.listKeys.With(keybind.Restore, keybindtest.Binding(t, "U"))
 	testenv.Must(t, m.services.store.SetKeys(keys))
 	if err := uilifecycle.DeadSessionError(m.services.store, sess.ID); err == nil || err.Error() != "session is archived - press U to restore" {
 		t.Fatalf("hint = %v", err)
@@ -279,7 +280,7 @@ func TestDeadRecoveryHintFollowsSavedBindings(t *testing.T) {
 			m := buildModel(t)
 			createSession(t, m, "dead", t.TempDir(), "")
 			sess := m.workspace.sessions[0]
-			keys := m.services.listKeys.With(keybind.Revive, bindingOf(t, test.revive...)).With(keybind.Restart, bindingOf(t, test.restart...))
+			keys := m.services.listKeys.With(keybind.Revive, keybindtest.Binding(t, test.revive...)).With(keybind.Restart, keybindtest.Binding(t, test.restart...))
 			testenv.Must(t, m.services.store.SetKeys(keys))
 			if err := uilifecycle.DeadSessionError(m.services.store, sess.ID); err == nil || err.Error() != test.want {
 				t.Fatalf("hint=%v want %q", err, test.want)

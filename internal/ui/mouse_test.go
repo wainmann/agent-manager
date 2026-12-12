@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"github.com/YoanWai/agent-manager/internal/feed"
 	"go/ast"
 	"os"
 	"os/exec"
@@ -15,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/feed"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
@@ -1667,7 +1669,7 @@ func TestMessagesLegendOpensNoticesByMouseAndKey(t *testing.T) {
 				m := buildModel(t)
 				m.layout.width, m.layout.height, m.prefs.fullLayout = width, 34, full
 				m.prefs.hideStats = true
-				m.services.listKeys = m.services.listKeys.With(keybind.Messages, bindingOf(t, binding))
+				m.services.listKeys = m.services.listKeys.With(keybind.Messages, keybindtest.Binding(t, binding))
 				x, y := messagesCell(t, m)
 				if _, ok := m.layout.keyHits.At(x, y); !ok {
 					t.Fatalf("full=%v width=%d binding=%s: painted messages entry misses its hit box %+v", full, width, binding, m.layout.keyHits)
@@ -1736,7 +1738,9 @@ func TestMessagesLegendClickOnlyOpensFromTheList(t *testing.T) {
 		{"search", func(m *Model) { m.rail.SetSearch(m.rail.Search(), true) }, func(m *Model) bool { return m.rail.Searching() }},
 		{"quick prompt", func(m *Model) { m.openQuickMode() }, func(m *Model) bool { return (m.quick() != nil) }},
 		{"resize", func(m *Model) { m.enterResizeMode() }, func(m *Model) bool { return m.layout.split.ResizeMode }},
-		{"messages key off", func(m *Model) { m.services.listKeys = m.services.listKeys.With(keybind.Messages, bindingOf(t)) }, func(*Model) bool { return true }},
+		{"messages key off", func(m *Model) {
+			m.services.listKeys = m.services.listKeys.With(keybind.Messages, keybindtest.Binding(t))
+		}, func(*Model) bool { return true }},
 		{"settings", func(m *Model) { m.openSettings() }, func(m *Model) bool { return m.settingsOpen() }},
 		{"short terminal", func(m *Model) { m.layout.height = 2 }, func(*Model) bool { return true }},
 	} {
@@ -2443,8 +2447,7 @@ func stopMouseTracking(t *testing.T, driver *tmux.Driver, sessID string) {
 
 func waitForMouseFlag(t *testing.T, driver *tmux.Driver, sessID, want string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		cmd := exec.Command(tmux.Binary, "-L", driver.SocketName(),
 			"display-message", "-p", "-t", tmux.PaneTarget(sessID), "#{mouse_any_flag}")
 		if runtime.GOOS == "windows" {
@@ -2453,24 +2456,18 @@ func waitForMouseFlag(t *testing.T, driver *tmux.Driver, sessID, want string) {
 			cmd.Env = append(os.Environ(), "PSMUX_NO_WARM=1")
 		}
 		out, err := cmd.Output()
-		if err == nil && strings.TrimSpace(string(out)) == want {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+		return err == nil && strings.TrimSpace(string(out)) == want
+	}) {
+		t.Fatalf("mouse_any_flag never reached %q", want)
 	}
-	t.Fatalf("mouse_any_flag never reached %q", want)
 }
 
 func paneGains(t *testing.T, driver *tmux.Driver, sessID, want string) bool {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if pane, err := driver.CapturePane(sessID); err == nil && strings.Contains(pane, want) {
-			return true
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	return false
+	return testenv.WaitFor(2*time.Second, func() bool {
+		pane, err := driver.CapturePane(sessID)
+		return err == nil && strings.Contains(pane, want)
+	})
 }
 
 func TestClickOnListFooterGroupKeyOpensTheCard(t *testing.T) {

@@ -26,15 +26,12 @@ func TestStartDetachedLogsToAPrivateFileInANewSession(t *testing.T) {
 		t.Fatalf("pid = %d", pid)
 	}
 	var log string
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	testenv.WaitFor(5*time.Second, func() bool {
 		raw, err := os.ReadFile(logPath)
 		testenv.Must(t, err)
-		if log = string(raw); strings.Contains(log, "oops") {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		log = string(raw)
+		return strings.Contains(log, "oops")
+	})
 	if !strings.HasPrefix(log, "earlier run\n") {
 		t.Fatalf("the log was not appended to: %q", log)
 	}

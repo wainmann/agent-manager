@@ -65,19 +65,16 @@ func readArmed(t *testing.T, reader *armedReader) string {
 // waiting is the reader's client for the next read, once it has one.
 func waiting(t *testing.T, reader *armedReader) *armedClient {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	var client *armedClient
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		reader.mu.Lock()
-		client := reader.next
+		client = reader.next
 		reader.mu.Unlock()
-		if client != nil {
-			return client
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no client was started for the next read")
-		}
-		time.Sleep(5 * time.Millisecond)
+		return client != nil
+	}) {
+		t.Fatal("no client was started for the next read")
 	}
+	return client
 }
 
 func ended(client *armedClient, within time.Duration) bool {

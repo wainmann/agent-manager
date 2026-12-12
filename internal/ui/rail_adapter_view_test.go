@@ -10,6 +10,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/clipboard"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	uigeometry "github.com/YoanWai/agent-manager/internal/ui/geometry"
@@ -341,9 +342,9 @@ func TestFilterBadgesNameTheBoundKeys(t *testing.T) {
 	m := shotModel()
 	m.layout.width, m.layout.height = 120, 40
 	m.services.listKeys = m.services.listKeys.
-		With(keybind.Archived, bindingOf(t, "T")).
-		With(keybind.Filter, bindingOf(t, "W")).
-		With(keybind.EmptyGroups, bindingOf(t, "E"))
+		With(keybind.Archived, keybindtest.Binding(t, "T")).
+		With(keybind.Filter, keybindtest.Binding(t, "W")).
+		With(keybind.EmptyGroups, keybindtest.Binding(t, "E"))
 	m.rail.SetArchived(true)
 	m.rail.SetFilteringAttention(true)
 	rail := ansi.Strip(railLinesText(m.railLines(36, m.listBodyHeight())))
@@ -364,7 +365,7 @@ func TestFilterBadgesNameTheBoundKeys(t *testing.T) {
 func TestFilterBadgeWithAnUnboundKeyKeepsTheLabel(t *testing.T) {
 	m := shotModel()
 	m.layout.width, m.layout.height = 120, 40
-	m.services.listKeys = m.services.listKeys.With(keybind.Archived, bindingOf(t))
+	m.services.listKeys = m.services.listKeys.With(keybind.Archived, keybindtest.Binding(t))
 	m.rail.SetArchived(true)
 	rail := ansi.Strip(railLinesText(m.railLines(36, m.listBodyHeight())))
 	if !strings.Contains(rail, "ARCHIVED") {

@@ -261,17 +261,15 @@ func newSessionHarness(t *testing.T) *sessionHarness {
 
 func waitForSessionOutput(t *testing.T, sessions *Sessions, callerID, targetID, marker string) SessionScreen {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		screen, err := sessions.Read(callerID, targetID)
-		if err == nil && strings.Contains(screen.Output, marker) {
-			return screen
-		}
-		time.Sleep(25 * time.Millisecond)
+	var screen SessionScreen
+	var err error
+	if !testenv.WaitFor(3*time.Second, func() bool {
+		screen, err = sessions.Read(callerID, targetID)
+		return err == nil && strings.Contains(screen.Output, marker)
+	}) {
+		t.Fatalf("session never showed %q: output=%q err=%v", marker, screen.Output, err)
 	}
-	screen, err := sessions.Read(callerID, targetID)
-	t.Fatalf("session never showed %q: output=%q err=%v", marker, screen.Output, err)
-	return SessionScreen{}
+	return screen
 }
 
 func TestSessionsListCoversAgentsOnlyAndMarksTheCaller(t *testing.T) {

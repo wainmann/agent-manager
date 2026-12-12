@@ -87,11 +87,10 @@ func TestCallerSessionTrustsThePaneThatStartedTheProcess(t *testing.T) {
 	t.Cleanup(func() { driver.Kill(id) })
 
 	var got []byte
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if got, err = os.ReadFile(out); err == nil {
-			break
-		}
-	}
+	testenv.WaitFor(10*time.Second, func() bool {
+		got, err = os.ReadFile(out)
+		return err == nil
+	})
 	if err != nil {
 		t.Fatalf("the process in the pane reported no caller: %v", err)
 	}

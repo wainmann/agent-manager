@@ -41,12 +41,8 @@ func attachedClient(t *testing.T, driver *Driver, id string) (press func(key str
 
 func waitFor(t *testing.T, what string, done func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !done() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, done) {
+		t.Fatalf("timed out waiting for %s", what)
 	}
 }
 

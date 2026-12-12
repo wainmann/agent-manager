@@ -14,6 +14,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/store"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
@@ -2513,8 +2514,8 @@ func TestKeyPickerAddsASecondKey(t *testing.T) {
 // esc during capture cancels it; the key that would have been bound is not.
 func TestKeyPickerResetsEveryActionToItsDefaultAfterAsking(t *testing.T) {
 	m := keyPickerModel(t)
-	custom := sessionOf(t, []string{"ctrl+q", "f9"}, nil, []string{"f5"})
-	customList := keybind.DefaultList().With(keybind.NewSession, bindingOf(t, "N"))
+	custom := keybindtest.Session(t, []string{"ctrl+q", "f9"}, nil, []string{"f5"})
+	customList := keybind.DefaultList().With(keybind.NewSession, keybindtest.Binding(t, "N"))
 	m.services.keys, m.services.listKeys = custom, customList
 	m.services.tmux.SetSessionKeys(custom)
 	m.settingsCard().State().Tables[0], m.settingsCard().State().Tables[1] = custom, customList
@@ -2626,15 +2627,15 @@ func TestSettingsRowCountsTheMovedKeys(t *testing.T) {
 	if !strings.Contains(view, "keybindings") || !strings.Contains(view, "defaults") {
 		t.Fatalf("settings should carry the row on its defaults:\n%s", view)
 	}
-	m.services.keys = m.services.keys.With(keybind.Editor, bindingOf(t))
+	m.services.keys = m.services.keys.With(keybind.Editor, keybindtest.Binding(t))
 	if view := ansi.Strip(m.viewSettings()); !strings.Contains(view, "editor off") {
 		t.Fatalf("one moved key should be named:\n%s", view)
 	}
-	m.services.listKeys = m.services.listKeys.With(keybind.NewSession, bindingOf(t, "N"))
+	m.services.listKeys = m.services.listKeys.With(keybind.NewSession, keybindtest.Binding(t, "N"))
 	if view := ansi.Strip(m.viewSettings()); !strings.Contains(view, "editor off · new_session N") {
 		t.Fatalf("two moved keys should both be named:\n%s", view)
 	}
-	m.services.listKeys = m.services.listKeys.With(keybind.Quit, bindingOf(t, "Q"))
+	m.services.listKeys = m.services.listKeys.With(keybind.Quit, keybindtest.Binding(t, "Q"))
 	if view := ansi.Strip(m.viewSettings()); !strings.Contains(view, "3 moved") {
 		t.Fatalf("past two the row counts:\n%s", view)
 	}
@@ -2789,7 +2790,7 @@ func TestKeyPickerSetsTheTmuxPrefix(t *testing.T) {
 // Reset puts tmux_prefix back to off, and the question says so in words.
 func TestKeyPickerResetNamesTheTmuxPrefixGoingOff(t *testing.T) {
 	m := keyPickerModel(t)
-	m.settingsCard().State().Tables[0] = m.settingsCard().State().Tables[0].With(keybind.TmuxPrefix, bindingOf(t, "ctrl+b"))
+	m.settingsCard().State().Tables[0] = m.settingsCard().State().Tables[0].With(keybind.TmuxPrefix, keybindtest.Binding(t, "ctrl+b"))
 	m.pressInPicker(t, runeKey("r"))
 	if ask := ansi.Strip(m.viewSettings()); !strings.Contains(ask, "tmux_prefix: ctrl+b back to off") {
 		t.Fatalf("the question should name tmux_prefix going off:\n%s", ask)
@@ -2971,7 +2972,7 @@ func TestKeySaveCapturesTheInstanceWriter(t *testing.T) {
 func TestKeySaveCanRestoreOriginalBindingBehindPendingSave(t *testing.T) {
 	m := keyPickerModel(t)
 	original := m.services.keys
-	m.settingsCard().State().Tables[0] = original.With(keybind.Detach, bindingOf(t, "f9"))
+	m.settingsCard().State().Tables[0] = original.With(keybind.Detach, keybindtest.Binding(t, "f9"))
 	m.saveSettingsKeys(m.settingsCard().State())
 	m.settingsCard().State().Tables[0] = original
 	m.saveSettingsKeys(m.settingsCard().State())

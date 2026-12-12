@@ -26,17 +26,14 @@ import (
 // the refresh path, so assertions have to give it a moment.
 func waitForCalls(t *testing.T, rec *notifyRecorder, n int) []notify.Event {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		calls := rec.all()
-		if len(calls) >= n {
-			return calls
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("want %d notifications, got %v", n, calls)
-		}
-		time.Sleep(10 * time.Millisecond)
+	var calls []notify.Event
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		calls = rec.all()
+		return len(calls) >= n
+	}) {
+		t.Fatalf("want %d notifications, got %v", n, calls)
 	}
+	return calls
 }
 
 func newNotifyTestPoller(t *testing.T) (*Runner, store.Session, *notifyRecorder) {
@@ -86,14 +83,12 @@ func TestNotificationHooksFollowTheBannerTriggerWhateverTheBannerSetting(t *test
 	waitForPane(t, m, sess.ID, "Enter to confirm")
 	// waitForPane can return on the tty echo; cat's copy must land before the
 	// reset below, or it redraws the dialog over the working step
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		pane, _ := m.tmux.CapturePane(sess.ID)
-		if strings.Count(pane, "Enter to confirm") >= 2 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("cat never printed its copy of the dialog line: %q", pane)
-		}
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		pane, _ = m.tmux.CapturePane(sess.ID)
+		return strings.Count(pane, "Enter to confirm") >= 2
+	}) {
+		t.Fatalf("cat never printed its copy of the dialog line: %q", pane)
 	}
 
 	configDir := t.TempDir()
@@ -131,18 +126,16 @@ func TestNotificationHooksFollowTheBannerTriggerWhateverTheBannerSetting(t *test
 	}
 	lines := func(path string, n int) []string {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			data, _ := os.ReadFile(path)
-			got := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-			if len(data) > 0 && len(got) >= n {
-				return got
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: want %d lines, got %q", filepath.Base(path), n, data)
-			}
-			time.Sleep(10 * time.Millisecond)
+		var data []byte
+		var got []string
+		if !testenv.WaitFor(5*time.Second, func() bool {
+			data, _ = os.ReadFile(path)
+			got = strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+			return len(data) > 0 && len(got) >= n
+		}) {
+			t.Fatalf("%s: want %d lines, got %q", filepath.Base(path), n, data)
 		}
+		return got
 	}
 
 	testenv.Must(t, m.store.SetSetting(notificationsSetting, "off"))

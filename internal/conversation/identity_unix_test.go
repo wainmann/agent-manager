@@ -73,12 +73,14 @@ func TestASpawnedAgentRunsInTheLaunchedGroupWithinTwoLevels(t *testing.T) {
 
 func readPIDFile(t *testing.T, path string) int {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	var pid int
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		data, _ := os.ReadFile(path)
-		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
-			return pid
-		}
+		var err error
+		pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
+		return err == nil
+	}) {
+		t.Fatalf("no pid in %s", path)
 	}
-	t.Fatalf("no pid in %s", path)
-	return 0
+	return pid
 }

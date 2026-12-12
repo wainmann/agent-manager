@@ -1795,15 +1795,11 @@ func TestRenameWorktreeBranchLetsAgentKeepWorking(t *testing.T) {
 	go func() { waited <- cmd.Wait() }()
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
 
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if _, err := os.Stat(logFile); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("agent loop never started")
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testenv.WaitFor(2*time.Second, func() bool {
+		_, err := os.Stat(logFile)
+		return err == nil
+	}) {
+		t.Fatal("agent loop never started")
 	}
 
 	newBranch, err := driver.RenameWorktreeBranch(dir, path, branch, "issue 418 feed")

@@ -73,16 +73,13 @@ func TestRunInPaneLeavesTheAgentInFrontAndNoScript(t *testing.T) {
 	if err := driver.RunInPane(id, map[string]string{"AM_SECRET": "s3cret-value", "PATH": "/nonexistent-am"}, "/bin/sleep 30"); err != nil {
 		t.Fatalf("RunInPane: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		out, err := tmuxCmd("display-message", "-p", "-t", "am_"+id+":.0", "#{pane_current_command}").Output()
-		if err == nil && strings.TrimSpace(string(out)) == "sleep" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane command = %q, want the relaunched agent", strings.TrimSpace(string(out)))
-		}
-		time.Sleep(50 * time.Millisecond)
+	var out []byte
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		out, err = tmuxCmd("display-message", "-p", "-t", "am_"+id+":.0", "#{pane_current_command}").Output()
+		return err == nil && strings.TrimSpace(string(out)) == "sleep"
+	}) {
+		t.Fatalf("pane command = %q, want the relaunched agent", strings.TrimSpace(string(out)))
 	}
 	var left []string
 	for _, pattern := range []string{"am-relaunch-" + id + "*", "am-env-" + id + "*", "am-launch-" + id + "*"} {
@@ -210,12 +207,11 @@ func TestSessionOfProcessWalksUpToAManagedPane(t *testing.T) {
 	}
 	panePID := strings.TrimSpace(string(out))
 	var child int
-	for deadline := time.Now().Add(5 * time.Second); child == 0 && time.Now().Before(deadline); {
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		out, _ := exec.Command("pgrep", "-P", panePID, "sleep").Output()
 		child, _ = strconv.Atoi(strings.TrimSpace(string(out)))
-		time.Sleep(50 * time.Millisecond)
-	}
-	if child == 0 {
+		return child != 0
+	}) {
 		t.Fatalf("no sleep process under pane pid %s", panePID)
 	}
 
@@ -264,14 +260,14 @@ func TestSessionOfProcessStopsAtClaudesDaemon(t *testing.T) {
 	t.Cleanup(func() { driver.Kill(id) })
 
 	var daemon, child int
-	for deadline := time.Now().Add(5 * time.Second); child == 0 && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		out, _ := os.ReadFile(filepath.Join(dir, "daemon.pid"))
 		if daemon, _ = strconv.Atoi(strings.TrimSpace(string(out))); daemon != 0 {
 			out, _ := exec.Command("pgrep", "-P", strconv.Itoa(daemon), "sleep").Output()
 			child, _ = strconv.Atoi(strings.TrimSpace(string(out)))
 		}
-	}
-	if child == 0 {
+		return child != 0
+	}) {
 		t.Fatalf("no sleep under the daemon (pid %d)", daemon)
 	}
 	if got, seen, err := driver.SessionOfProcess(child, daemon); err != nil || !seen || got != "" {
@@ -314,10 +310,10 @@ func TestCreateRunsTheLaunchScriptAsThePaneProcess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PanePID: %v", err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if exec.Command("pgrep", "-P", strconv.Itoa(panePID), "sleep").Run() == nil {
-			return
-		}
+	if testenv.WaitFor(5*time.Second, func() bool {
+		return exec.Command("pgrep", "-P", strconv.Itoa(panePID), "sleep").Run() == nil
+	}) {
+		return
 	}
 	tree, _ := exec.Command("ps", "-A", "-o", "pid=,ppid=,args=").Output()
 	t.Fatalf("no sleep directly under pane pid %d:\n%s", panePID, tree)
@@ -552,17 +548,14 @@ func TestLaunchScriptNamesTheWayBackWhenCtrlCKillsTheAgent(t *testing.T) {
 
 func waitForForegroundCommand(t *testing.T, id, want string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
 	var got string
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		out, _ := tmuxCmd("display-message", "-p", "-t", "am_"+id, "#{pane_current_command}").Output()
 		got = strings.TrimSpace(string(out))
-		if got == want {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+		return got == want
+	}) {
+		t.Fatalf("pane foreground command = %q, want %q", got, want)
 	}
-	t.Fatalf("pane foreground command = %q, want %q", got, want)
 }
 
 // The pane send lock is a file lock, so a second open of it waits the way

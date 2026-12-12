@@ -37,18 +37,14 @@ func TestInstallScriptReportsAnInterrupt(t *testing.T) {
 	testenv.Must(t, syscall.Kill(-command.Process.Pid, syscall.SIGINT))
 	_ = command.Wait()
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		status, err := os.ReadFile(statusFile)
-		if err == nil {
-			if string(status) != "130" {
-				t.Fatalf("status = %q, want the interrupt reported as 130", status)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("an interrupted install never wrote its status")
-		}
-		time.Sleep(50 * time.Millisecond)
+	var status []byte
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		status, err = os.ReadFile(statusFile)
+		return err == nil
+	}) {
+		t.Fatal("an interrupted install never wrote its status")
+	}
+	if string(status) != "130" {
+		t.Fatalf("status = %q, want the interrupt reported as 130", status)
 	}
 }

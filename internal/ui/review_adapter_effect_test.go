@@ -3,6 +3,15 @@ package ui
 import (
 	"database/sql"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+	"unicode"
+
 	"github.com/YoanWai/agent-manager/internal/diff"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -14,14 +23,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
-	"strings"
-	"testing"
-	"time"
-	"unicode"
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
@@ -31,9 +32,7 @@ import (
 func TestReviewMarksIsolatedPerRepo(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, dirtyName := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "umbrella", umbrella)
 	if got := filepath.Base(m.review.Snapshot().RepoSelected); got != dirtyName {
@@ -66,9 +65,7 @@ func TestReviewMarksIsolatedPerRepo(t *testing.T) {
 func TestRepoSelectionSurvivesReload(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "umbrella", umbrella)
 
@@ -114,9 +111,7 @@ func TestSavedReviewRoundsGainStableIDsAndPointNumbers(t *testing.T) {
 func TestReviewProgressAndDraftsRestoreFromStore(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "restore", gitRepoWithTwoChangedFiles(t))
 	m.pressDiffKey(t, 'n')
 	m.openAnnotate()
@@ -152,9 +147,7 @@ func TestReviewProgressAndDraftsRestoreFromStore(t *testing.T) {
 func TestRestoreDropsPreScopeReviewedMarks(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "baremarks", gitTestRepo(t))
 	snapshot := m.review.Snapshot()
 	sess, ok := m.diffSession()
@@ -232,21 +225,17 @@ func TestDiffAnnotateAndSend(t *testing.T) {
 			strings.Contains(pane, "Code review of the uncommitted changes on `main` (`") &&
 			strings.Contains(pane, "in `"+m.review.Snapshot().RepoSelected+"`")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		out, err := tmuxCmd(t, capture...).CombinedOutput()
 		testenv.Must(t, err)
-		pane := string(out)
+		pane = string(out)
 		if runtime.GOOS == "windows" {
 			pane = strings.NewReplacer("\r", "", "\n", "").Replace(pane)
 		}
-		if delivered(pane) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("prompt not delivered:\n%s", pane)
-		}
-		time.Sleep(50 * time.Millisecond)
+		return delivered(pane)
+	}) {
+		t.Fatalf("prompt not delivered:\n%s", pane)
 	}
 
 	m.openAnnotate()
@@ -389,9 +378,7 @@ func TestHandledCommentsStayVisibleWithAMutedColor(t *testing.T) {
 func TestAnnotationsReanchorAfterRefresh(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithTwoChangedFiles(t)
 	openReviewOn(t, m, "anchor", dir)
 	m.pressDiffKey(t, 'n') // jump to the changed line (return 10)
@@ -414,9 +401,7 @@ func TestAnnotationsReanchorAfterRefresh(t *testing.T) {
 func TestReviewRoundTracksOutdatedAndHandledComments(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithTwoChangedFiles(t)
 	openReviewOn(t, m, "rounds", dir)
 	m.pressDiffKey(t, 'n')
@@ -478,9 +463,7 @@ func TestReviewRoundTracksOutdatedAndHandledComments(t *testing.T) {
 func TestAgentHandledUpdateReloadsWithoutDroppingTheComment(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "handled", gitRepoWithTwoChangedFiles(t))
 	m.pressDiffKey(t, 'n')
 	m.openAnnotate()
@@ -786,9 +769,7 @@ func TestAnnotateSkipsHunkGaps(t *testing.T) {
 func TestReviewedMarkClearsOnContentChange(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithTwoChangedFiles(t)
 	openReviewOn(t, m, "reset", dir)
 	if len(m.review.Snapshot().Set.Files) == 0 {
@@ -817,9 +798,7 @@ func TestReviewedMarkClearsOnContentChange(t *testing.T) {
 func TestAScopeMissingAFileKeepsItsReviewedMark(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "scopemarks", gitTestRepo(t))
 	fd := m.currentFileDiff()
 	if fd == nil {
@@ -846,9 +825,7 @@ func TestAScopeMissingAFileKeepsItsReviewedMark(t *testing.T) {
 func TestScopeCycleKeepsReviewedMark(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitTestRepo(t)
 	runGit := func(args ...string) {
 		cmd := exec.Command("git", args...)
@@ -919,9 +896,7 @@ func TestReviewSendCommandCapturesSessionIncarnation(t *testing.T) {
 func TestReviewSaveDefersToEffectLane(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "savelane", gitRepoWithTwoChangedFiles(t))
 	sess := reviewSessionByName(t, m, "savelane")
 	path := m.currentFileDiff().File.Path
@@ -971,9 +946,7 @@ func TestReviewSaveFailureSurfacesAfterReviewChanges(t *testing.T) {
 func TestReviewStatusSeesPriorSave(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "statuslane", gitRepoWithTwoChangedFiles(t))
 	sess := reviewSessionByName(t, m, "statuslane")
 	repo := m.review.Snapshot().RepoSelected
@@ -999,9 +972,7 @@ func TestReviewStatusSeesPriorSave(t *testing.T) {
 func TestReviewSendDrainsOnQuit(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "sendquit", gitRepoWithTwoChangedFiles(t))
 	sess := reviewSessionByName(t, m, "sendquit")
 
@@ -1035,9 +1006,7 @@ func TestReviewSendDrainsOnQuit(t *testing.T) {
 func TestReviewLoadNormalizesThroughLane(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := uireviewsource.Canonical(gitRepoWithTwoChangedFiles(t))
 	createSession(t, m, "norm", repo, "")
 	sess := reviewSessionByName(t, m, "norm")
@@ -1078,9 +1047,7 @@ func TestReviewLoadNormalizesThroughLane(t *testing.T) {
 func TestReviewSendOnceRefusesDuplicateSubmit(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "sendonce", gitRepoWithTwoChangedFiles(t))
 
 	m.openAnnotate()
@@ -1105,9 +1072,7 @@ func TestReviewSendOnceRefusesDuplicateSubmit(t *testing.T) {
 func TestReviewNormalizeDispatchesAsNormalizeOp(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := uireviewsource.Canonical(gitRepoWithTwoChangedFiles(t))
 	createSession(t, m, "normop", repo, "")
 	sess := reviewSessionByName(t, m, "normop")
@@ -1152,9 +1117,7 @@ func TestReviewNormalizeDispatchesAsNormalizeOp(t *testing.T) {
 func TestStaleNormalizeDoesNotOverwriteNewerSave(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := uireviewsource.Canonical(gitRepoWithTwoChangedFiles(t))
 	createSession(t, m, "stalenorm", repo, "")
 	sess := reviewSessionByName(t, m, "stalenorm")
