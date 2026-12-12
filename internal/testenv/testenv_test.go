@@ -2,10 +2,12 @@ package testenv
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -93,5 +95,70 @@ func TestRemoveIfNewKeepsADirectoryThatAlreadyExisted(t *testing.T) {
 	}
 	if _, err := os.Stat(created); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a directory the test created was left behind: %v", err)
+	}
+}
+
+type recordingTB struct {
+	testing.TB
+	failures []string
+	cleanups []func()
+}
+
+func (r *recordingTB) Helper() {}
+
+func (r *recordingTB) Fatalf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+	runtime.Goexit()
+}
+
+func (r *recordingTB) Errorf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingTB) Cleanup(cleanup func()) { r.cleanups = append(r.cleanups, cleanup) }
+
+func runRecording(t *testing.T, call func(tb *recordingTB)) *recordingTB {
+	t.Helper()
+	tb := &recordingTB{TB: t}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		call(tb)
+	}()
+	<-done
+	return tb
+}
+
+func TestRemoveIfNewFailsWhenItCannotCheckThePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports a path below a file as missing")
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	Must(t, os.WriteFile(file, nil, 0o600))
+	tb := runRecording(t, func(tb *recordingTB) { RemoveIfNew(tb, filepath.Join(file, "child")) })
+	if len(tb.failures) != 1 || len(tb.cleanups) != 0 {
+		t.Fatalf("failures %q, cleanups %d, want one failure and no cleanup", tb.failures, len(tb.cleanups))
+	}
+}
+
+func TestRemoveIfNewReportsAFailedRemoval(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores directory write permission")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root removes any directory regardless of mode")
+	}
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "control")
+	tb := runRecording(t, func(tb *recordingTB) { RemoveIfNew(tb, dir) })
+	Must(t, os.Mkdir(dir, 0o700))
+	Must(t, os.WriteFile(filepath.Join(dir, "socket"), nil, 0o600))
+	Must(t, os.Chmod(parent, 0o500))
+	t.Cleanup(func() { os.Chmod(parent, 0o700) })
+	for _, cleanup := range tb.cleanups {
+		cleanup()
+	}
+	if len(tb.failures) != 1 {
+		t.Fatalf("failures %q, want the failed removal reported", tb.failures)
 	}
 }
