@@ -51,8 +51,12 @@ func TestWindowClampsAndMarksHiddenContent(t *testing.T) {
 	}
 
 	middle := Window(lines, 1, 2, style, DefaultGlyphMode)
-	if got := ansi.Strip(strings.Join(middle, "\n")); got != "↕ more…" {
+	if got := ansi.Strip(strings.Join(middle, "\n")); got != "two" {
 		t.Fatalf("one-row window = %q", got)
+	}
+	end := Window(lines, 2, 99, style, DefaultGlyphMode)
+	if got := ansi.Strip(strings.Join(end, "\n")); got != "three\nfour" {
+		t.Fatalf("two-row window at the end = %q", got)
 	}
 }
 
@@ -138,14 +142,14 @@ func TestWindowDirectionsKeepBoundsAndInput(t *testing.T) {
 			want         string
 		}{
 			{3, -10, "literal ↑↓←→\none\n%s more below…"},
-			{3, 99, "%s more above…\nthree\nfour"}, {1, 2, "%s more…"},
+			{3, 99, "%s more above…\nthree\nfour"}, {2, 2, "two\n%s more…"},
 		} {
 			g := NavigationFor(mode)
 			mark := g.DownGlyph
 			if tc.offset == 99 {
 				mark = g.UpGlyph
 			}
-			if tc.rows == 1 {
+			if tc.rows == 2 {
 				mark = g.UpDownGlyph
 			}
 			got := ansi.Strip(strings.Join(Window(input, tc.rows, tc.offset, lipgloss.NewStyle(), mode), "\n"))

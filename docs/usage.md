@@ -4,9 +4,44 @@
 agent-manager
 ```
 
-Sessions run inside tmux (`am_*` namespace), so they survive the manager quitting. Inside a session, **Ctrl+Q** detaches back to the manager when your terminal and tmux leave it available; **Ctrl+\\** is an alternate under the same rule. **Ctrl+R** opens the session's diff review and **F3** opens its directory in your editor. In a full-screen attach, the session footer also shows an inner tmux prefix followed by `d` when configured. When nested inside another tmux, send the inner prefix shown in the footer, then press `d`. If both tmux servers use the same prefix, invoke the outer tmux's `send-prefix` binding; if the outer tmux otherwise captures the inner prefix, configure it to forward that key. `agent-manager --version` prints the version.
+Your sessions run in tmux and keep running when you quit the manager.
 
-Agent sessions live on a private tmux server named `agentmgr`, so they never mix with the tmux you run yourself and a `kill-server` on your own socket leaves them alone. To reach one from a plain shell, name that server: `tmux -L agentmgr ls`, then `tmux -L agentmgr attach -t am_<id>`.
+## Task guides
+
+Press `?` on the session list and then `tab`, or click **Guide** in Help,
+to read these tasks with your own bindings. The steps here use the defaults.
+For row actions, you can also open the `[…]` menu or click a labeled footer key.
+
+### Sessions
+
+- **Spawn an agent on a task.** Press `n`, choose a CLI and working directory, enter a prompt and confirm. For a group with a default directory, select the group, press `space`, type the task and press `enter`. See [Quick prompt mode](#quick-prompt-mode) and [Model, effort and profile](#model-effort-and-profile).
+- **Give an agent its own worktree.** In New Session, select a Git repository, turn on **worktree** and check the base shown below it. From a group's quick prompt, `ctrl+t` toggles worktree before you send. See [Worktree sessions](#worktree-sessions).
+- **Open a shell under an agent.** Press `T` on a local agent row to open a shell under it in its current working directory. On an SSH row, the shell opens on that host as a separate row in the selected group, using the group's default directory or the remote login directory. See [Terminal tabs](#terminal-tabs).
+- **Free RAM and resume a conversation.** Select a session and press `x`, then confirm. Its row stays in the list. Press `v` on that row to restart the agent and resume its conversation when the ID is known. To continue in a second session, press `f` on a local agent row when its CLI supports forking. See [Killing and reviving sessions](#killing-and-reviving-sessions) and [Forking sessions](#forking-sessions).
+- **Use the whole screen.** Open Settings (`s`), select **sessions layout**, and switch to **full screen**. To return from inside a session, use your detach binding (default `ctrl+q` or `ctrl+\`). See [Full-screen sessions](#full-screen-sessions).
+
+### Prompt
+
+1. Press `w` to filter to waiting, finished and errored sessions, then select the agent you want to answer.
+2. Press `space`, type the reply and press `enter`. Use text only on SSH rows. On a local agent row, paste an image with `ctrl+v` to include its path in the prompt.
+3. To copy the newest reply from a local agent, press `y` on its row to open Copy, then `y` for the reply.
+
+See [Quick prompt mode](#quick-prompt-mode).
+
+### Review
+
+1. Select a local agent row and press `ctrl+r`. To have the agent choose the repo, target and scope, ask it to set up Review in Agent Manager first.
+2. Open a changed file, select a line, press `c` and type a comment. Press `enter` to save each draft.
+3. Press `C`, then `enter` or `y` to send the drafts as one review round. The comments stay inline so you can track which points the agent has addressed.
+
+See [Diff review](#diff-review).
+
+### MCP
+
+Ask the agent to start another Agent Manager session and give it the task.
+It can call `create_session` through MCP or use `agent-manager spawn` from a
+shell. The new agent appears in your session list. See
+[Spawning and steering other agents](#spawning-and-steering-other-agents).
 
 ## First run
 
@@ -16,65 +51,18 @@ The last step brings in the conversations your CLIs saved before you installed t
 
 `↵` confirms a step and saves it, the same as its Settings row would save it, and `⌫` goes back. `esc` on any step asks before the setup closes. `y` or `↵` leaves and keeps what the confirmed steps saved, and `n` or `esc` stays. The setup runs once, and the **first-run setup** row in Settings (`s`) opens it again on your current choices.
 
-## Keys
+## Reach a session from a shell
 
-Tell your agent what you want to review in Agent Manager. Your agent will set up the repository or worktree, target and scope for you to view in the review panel. You can also tell your agent to manage sessions and terminals in Agent Manager; it can set them up and control them for you.
+The manager keeps sessions on its own tmux server named `agentmgr`. Run
+`tmux -L agentmgr ls` to list them and `tmux -L agentmgr attach -t am_<id>`
+to attach to one.
 
-| Key | Action |
-|-----|--------|
-| `n` | New session (name, tool, the model, effort and profile the tool offers, environment profile, directory, worktree toggle and the base it starts from, optional saved prompts and starting prompt, group picker) |
-| `T` | New terminal tab: a shell under the selected agent, or in the selected group |
-| `o` | Open the selected row's directory in your editor |
-| `f` | Fork the selected conversation into a named session in the same group and directory |
-| `g` | New group (name, parent, default path, worktree default, worktree base) |
-| `C` | New SSH connection: another machine's sessions in this list (see [SSH connections](#ssh-connections)) |
-| `enter` | Focus session in place (keys go to the agent, list stays) / fold group |
-| click | Focus the session from its row or its preview (the full-screen layout selects the row) |
-| double click | Fold the group / focus the session in the full-screen layout |
-| drag `⠿` / `=` | Reorder the row, drop it into another group, or nest a terminal under an agent |
-| `[…]` / right click | The row's actions |
-| click the list / mouse back | Focused: back to the list |
-| `A` | Attach session full screen (Settings can swap it with `enter`) |
-| `.` | Mark a finished or waiting session idle without entering it |
-| `ctrl+q` / `ctrl+\` | Inside a session: back to the manager when the terminal and tmux leave the key available. `ctrl+r`, `F3`, `ctrl+]` and this pair move in the **keybindings** row of Settings, and so does every key of the list itself (see [Key bindings](configuration.md#key-bindings)) |
-| tmux prefix, then `d` | Inside a full-screen attach: back to the manager when the prefix reaches the inner tmux |
-| `F3` | Inside a session: open its directory in your editor |
-| `→` | Step into the row: focus the session, or open the group. The ←→ row in Settings (`s`) takes three values: `→ focus` (the default), `→ attach`, where `→` attaches full screen, and `off` |
-| `←` | Step out: close the group, or — focused, with the caret at the start of the agent's prompt — back to the manager. An attach (`A`, or a session on an SSH connection) leaves `←` to the agent by default, since a CLI can use it at an empty prompt (Claude Code opens its agents view with it). With the ←→ row set to `→ attach` (`agent-manager settings set arrow_step_keys attach` from a shell, on the machine that runs the session), `←` at the prompt's start comes back from an attach too, on macOS and Linux hosts. Sessions already running there pick the change up when the manager next starts on that machine, or when a session is next created there. A Windows host keeps `←` for the agent, and so does a pane the CLI split off (a Claude Code teammate). The tool's input-row rules (`input_prefix`, falling back to `activity_cutoff`) identify the prompt, including markerless composers such as Pi's. Where they cannot, `←` stays with the agent, and anywhere else in the prompt it moves the caret as usual |
-| `K` / `J` (or `shift+↑` / `shift+↓`) | Reorder session or group among its visible siblings |
-| `m` | Move a session to a group, a terminal into a session, or a group under another group |
-| `r` | Rename session / edit tool; on a group, open the Edit Group card (name, path, worktree, base, env) |
-| `y` | Open the copy menu on the selected session, then one key copies a value to the system clipboard without attaching: `y` the newest reply (so `yy` copies it), `n` the name, `i` the session id the CLI and MCP tools take (`host::id` on a row from an [SSH connection](#ssh-connections)), `d` the directory the session is in now, `b` the worktree branch and `c` the CLI's own conversation id. An entry the row has no value for is left out, and `esc` closes the menu |
-| `x` | Kill the selected session, or every live session under a group: frees the RAM their agents hold, and the rows stay for `v` |
-| `X` | Kill every live session in view |
-| `v` | Revive a dead session, or every dead session under a group. A group asks first when more than one session under it is dead |
-| `V` | Revive every dead session in view, asking first when more than one is dead |
-| `R` | Restart the selected session on an empty context: same name, group, directory and tool |
-| `a` / `u` | Archive / restore a session or group. Archive kills the process and keeps the last preview; restore resumes it |
-| `c` | Keep a session that asked to be archived or killed once its turn ends: cancels that request |
-| `d` | Delete session, or a group + its entire subtree |
-| `space` | Quick prompt mode: answer the selected session, or spawn an agent in the selected group |
-| `ctrl+r` | Review the selected session's changes: full-screen whole-file diffs, with `c` to comment a line and `C` to send the comments to the agent |
-| `F` | Fold / unfold every group |
-| `s` | Settings (default tool, theme, theme follows OS, background, list density, sessions layout, header and computer stats visibility, review layout, review scope, session keys, ←→ step in/out, mouse, spawn in worktree, fetch on spawn, coordination, notifications, notify on finish, editor, keybindings, CLIs, saved prompts, environments, first-run setup, docs, report a bug, suggest a change, and the version row that updates in place) |
-| `ctrl+]` | Resize the split, in the list and with a session focused: `←→` or `h`/`l` nudge the divider, `enter` commits, `esc` cancels. Focused in the split, any other key ends the gesture where it stands and then takes its usual route: to the agent, or to the manager action it names. The full screen layout has no divider, so `ctrl+]` does nothing there |
-| `t` | Toggle archived view |
-| `w` | Filter to sessions that need attention (`waiting`, `finished`, `errored`); press again to show all |
-| `M` | Messages (the update notice with a release's highlights and thanks, maintainer messages, and tips, where `x` dismisses one for good). New notices open automatically. A long message scrolls with the wheel, `pgup`/`pgdn`, and `home`/`end`. While any message is left, the key legend leads with `messages`, and a click on it reopens them in either layout. |
-| `e` | Hide / show empty groups |
-| `/` | Search the list by name. The field takes an accent fill while it is open, and the query lights up inside every matching session and group name |
-| `?` | The key map for the current screen. From the list it shows every group; from review it shows only review bindings. It scrolls (`↑↓`/`jk`, `pgup`/`pgdn`, `g`/`G`) and `/` searches it down to one line. |
-| `q` | Quit (sessions keep running) |
-
-In a focused session, PgUp/PgDn scroll the pane's tmux history a page at a time, and Shift+Up/Shift+Down by the Settings `scroll step` (1, 3, 5 or 10 lines, default 3, also the wheel's step), when the pane is on its normal screen, has not claimed mouse input, and has history to show. Otherwise the agent gets them, and alt+PgUp/alt+PgDn always reach the agent. Hermes recalls earlier prompts with Up/Down.
-
-Shift+Enter reaches a focused agent as a new line when the terminal sends it as `\x1b[13;2u` or `\x1b[27;2;13~` and the agent has asked tmux for extended keys, as Claude Code and Codex do. Enter, Tab, Backspace, Esc and Space held with shift, ctrl or alt reach such an agent the same way. An agent that has not asked gets none of them, since tmux would hand it a plain Enter or the key's name as text, except a key held with alt alone, which arrives with an ESC in front. tmux before 3.5 cannot report which agents asked, so there these keys are dropped. Ghostty and kitty send Shift+Enter as a plain Enter unless it is mapped. The mapping `keybind = shift+enter=text:\n` in Ghostty or `map shift+enter send_text all \n` in kitty works in every agent. Mapping it to `\x1b[13;2u` instead gives a new line only in agents that ask for extended keys and does nothing in the others.
-
-Navigation is keyboard-driven, but the mouse works too. The manager claims mouse reporting so the wheel stays inside the app and cannot scroll the TUI out of view: a notch moves the session cursor in the list and scrolls the diff, and in a focused session it walks that pane's scrollback, where click-drag also selects pane text and copies it. In the split, a click on a session row focuses it when the button comes back up, so a press that slides off the row does nothing, and a press on the preview beside the list focuses the session under the cursor at once, unless it lands on a link that shows its own address. That press never reaches the agent, so an agent that tracks the mouse never receives it. In the full-screen layout a click selects and a double click focuses. A double click on a group row folds or unfolds it. With search open a click only selects. With quick prompt mode open, clicks work as they do in the list, and one that leaves the list closes the prompt. While a session is focused beside the list, a click on another row focuses that one, and a click anywhere else in the list column, the focused session's own row and the blank below the rows included, returns to the list. The mouse back button returns in either layout. Every row carries a drag handle beside its name: `⠿` in Advanced mode or `=` in Compatible mode. Drag it to reorder the row among its siblings, onto a group row to move it into that group, onto a session in another group to land just before it, or, for a terminal, onto an agent to nest under it. The row a drop would land on is tinted and the footer names the move. Letting go stores it, esc puts everything back, and holding the drag on the top or bottom row of a long list scrolls it. A click on the handle without a drag keeps the row lifted for the arrow keys, with enter to drop and esc to put back. The `[…]` at the end of every row opens the row's actions, each with its key beside it: attach, prompt, copy, review, fork, new terminal, editor, rename, move, restart, archive, kill and delete, trimmed to what the row can do. Hovering or the arrow keys highlight an entry, and a click or enter runs it, as does letting go over an entry after pressing `[…]` and dragging onto it. Copy opens the copy menu `y` opens, in the same place. A right click opens the same menu in terminals that pass right clicks to the app. iTerm2 keeps right clicks for its own menu unless its pointer settings pass them on. With the mouse toggle off, rows paint no handle and no `[…]`. A press on the sessions/sidebar divider drags it without arming resize mode from the keyboard first, and it drags the same while a session is focused: that press never reaches the agent, focus stays where it was, `esc` before letting go cancels the move, and any other key ends it where it stands and goes on to the agent. While any message is left, a click on `messages` in the key legend opens Messages, the same as `M`, in either layout. Settings has a mouse toggle, on by default; turning it off releases mouse reporting everywhere except a focused session, which hands the terminal back native click-drag text selection over the rail and the content column, and the wheel with it: the diff stops scrolling and the host terminal can scroll the manager out of view again. Clicking a link in a focused pane opens it, in either layout. That covers a web address written out in the pane and a hyperlink an agent draws behind other text, such as a markdown link. A hyperlink to a file on this machine is shown in the file manager rather than opened, so a click never runs it. Hovering a link names its target on the status bar, so a label cannot hide where it goes. The mouse claim keeps the terminal's own opener out of reach, so the manager does the opening itself. A link the pane wrapped across rows opens from any of its rows, and a press in the preview beside the list on a link that shows its own address opens it rather than focusing the session. A label that hides its target focuses the session there, so its target is named before it opens. Hovering a link turns the pointer into a hand in terminals that let an app set the pointer shape (OSC 22), such as Ghostty, kitty and iTerm2 3.7. In a focused agent that tracks the mouse, a click off a link passes straight through to its own clickable UI while a drag still selects and copies; hold `alt` to pass a whole drag through instead, for the agent's own text selection or sliders. See [#110](https://github.com/wainmann/agent-manager/issues/110). Over SSH a clicked link is printed on the plain terminal instead, with the manager stepped aside, so your own terminal can open or select it. The manager also sends it to your clipboard with OSC 52, which lands where the terminal accepts clipboard writes. Enter brings the manager back. Inside tmux the check follows the client that attached last. Copies over SSH take the same OSC 52 route, except through an X11 display forwarded by ssh, where xclip or xsel reach your clipboard.
-
-Every other screen answers the mouse the same way. A click on a key in a footer, in a card's foot, in Messages' bottom edge, or on a key pill in Review's header runs that key as if typed. Keys, cards and row menu entries act when the button comes back up, so a press that slides off does nothing. The pairs that move a cursor (`↑↓`, `←→`, `pgup/pgdn`) stay with the keyboard, since the rows and the wheel cover them. In a list inside a card (Settings, CLIs, Keybindings, saved prompts, Move, Review's repo, branch and target pickers, Messages' titles), a click moves the cursor to a row and a second click on that row runs it, the way `↵` runs an action and `→` steps a value, and the wheel moves the cursor while the pointer is over the card. In CLIs, a checkbox toggles and the request line opens a GitHub issue on the first click. A group's edit (`r`) takes clicks on its path, worktree, base and env rows the way New Group does. A click on a path suggestion completes it, and the wheel scrolls New Session's model list and group picker and the quick prompt's model sheet. In Review a click opens a file, shows a commit from the commit rail, moves the cursor to a code line, or answers the send question, and a click on a file's or a commit's ○ or ✔ marks it reviewed or clears the mark, a commit's for every file in it. A click beside a card closes it the way `esc` does, except New Session, New Group, Fork, the Settings editor line while it is typed, and a saved prompt being edited, which keep what was typed. Outside a focused session, the mouse toggle turns all of it off with the rest.
-
-![Mouse demo with the geometric marks used by Advanced mode: the wheel moves the cursor, clicks focus and leave sessions, the ⠿ handle drags rows, and […] opens row actions](demo-mouse.gif)
+From inside a session, `ctrl+q` or `ctrl+\` detaches when the terminal and
+tmux forward it. In a full-screen attach the footer also shows the inner tmux
+prefix followed by `d` when configured. If you are already inside another
+tmux server and both use the same prefix, use the outer server's
+`send-prefix` binding, then press `d`. You can also configure the outer
+server to forward the inner server's prefix.
 
 ## Quick prompt mode
 
@@ -84,6 +72,8 @@ Press `space` to enter quick prompt mode, which takes over the footer: the targe
 - On a **group** row, `enter` spawns a new agent in that group and submits the prompt at startup, using the group's default path. This is the shortest path to a fresh agent: `space`, type the task, `enter`, with no form and no name to invent. The spawn tool starts on the Settings **default tool** row, which every local session you create from the form or this bar sets to its tool. `tab` (or `alt+m`) steps it forward (claude ↔ opencode ↔ any configured tool), `shift+tab` steps it back one. The target row shows what the new agent launches with on its right: the tool, its model, effort and profile, and the worktree, and a click on one does what its key does. `ctrl+l` swaps the bar for a sheet listing the models the tool reports, where typing filters, `enter` picks and `esc` hands the prompt back. `ctrl+x` steps the reasoning effort through the levels that model takes, and `ctrl+y` steps the profile of a tool that has profiles, from the bar or the sheet (see [Model, effort and profile](#model-effort-and-profile)). `ctrl+g` steps the environment profile the agent launches under, starting from the target group's (see [Environment profiles](#environment-profiles)). `ctrl+t` (or `alt+w`) toggles whether the new agent spawns into its own git worktree, starting from that last session's pick, or the Settings default before any. The target row reads `⎇ on` or `⎇ off`, or `⎇ no repo` when the target directory cannot hold one; Compatible mode uses `Y` in place of `⎇`. Answering an existing session ignores the toggle, since there is no new session to place in a worktree. The agent starts working on the prompt immediately.
 
 `ctrl+v` pastes an image from the system clipboard as an `[Image #1]` chip at the caret. The image is saved under `agent-manager-pastes` in your temp directory, and on send each chip is swapped back for its path, so the paths reach the agent in the order and the places you pasted them. `backspace` next to a chip removes the whole chip, and an edit that swallows one releases its image. A clipboard holding text rather than an image pastes as text. Pasted images older than seven days are cleared at startup and once a day while the manager runs, so an agent can still open one from an earlier session while temp stays tidy.
+
+Quick prompts to SSH rows are text-only. Remove any image chips before sending or spawning on an SSH row.
 
 `esc` closes the bar. `enter` on an empty prompt closes it too.
 
@@ -173,7 +163,9 @@ The profile is saved on the session by name, and its variables are read again at
 
 ## Terminal tabs
 
-`T` opens a shell tab: a session like any other (same list, same row keys, same `enter`, `x`, `v` and `R`) with your shell in the pane instead of an agent. On an agent, the new shell nests under that session, in that agent's group and directory. On a group, it lands in the group as an un-nested sibling, in the group's default path. On a nested shell it joins the same parent; on an un-nested shell it stays un-nested in that shell's group. Either way it opens in that shell's own directory, so a shell you have `cd`'d somewhere hands the next one the same place. A nested shell is named after the session it hangs under, `terminal-review-done` rather than `terminal-0ab5`, and the next one under that session counts up to `terminal-review-done-2`; a shell with no session over it keeps the generated name, and `r` renames any of them. Its status rests at idle throughout: turn tracking belongs to agents, and a shell has no turns.
+`T` opens a shell tab: a session like any other (same list, same row keys, same `enter`, `x`, `v` and `R`) with your shell in the pane instead of an agent. On a local agent, the new shell nests under that session, in that agent's group and directory. On a group, it lands in the group as an un-nested sibling, in the group's default path. On a nested shell it joins the same parent; on an un-nested shell it stays un-nested in that shell's group. Either way it opens in that shell's own directory, so a shell you have `cd`'d somewhere hands the next one the same place. A nested shell is named after the session it hangs under, `terminal-review-done` rather than `terminal-0ab5`, and the next one under that session counts up to `terminal-review-done-2`; a shell with no session over it keeps the generated name, and `r` renames any of them. Its status rests at idle throughout: turn tracking belongs to agents, and a shell has no turns.
+
+On a row from an [SSH connection](#ssh-connections), the shell opens as a separate row in the selected group on that host. It starts in the group’s inherited default directory when available, or in the remote login directory.
 
 The pane opens on `$SHELL`, so it is the shell you already use everywhere else.
 
@@ -549,6 +541,8 @@ A running manager shows the change the next time Settings (`s`) is opened and us
 
 ## Updates
 
+Run `agent-manager --version` to see the installed version.
+
 `agent-manager update` brings the installed binary to the newest release from a shell, without opening the manager. An install owned by a package manager (Homebrew, mise, Arch) hands the terminal to that manager's upgrade command; a direct install downloads the newest release, verifies its checksum, and swaps the binary in place. `--json` prints the outcome as a record instead of a sentence.
 
 A stable build follows stable releases. A nightly build follows newer nightlies.
@@ -570,6 +564,66 @@ The messages panel marks a partial history when older nightlies have expired,
 and notes when a nightly's notes list only its latest 100 commits. Moving
 between stable and nightly shows what is now installed. A move to an older
 build on the same channel shows nothing.
+
+## Keys
+
+These are the default bindings. Open Help on the list or in Review for the active key map, or change a binding in **keybindings** in Settings.
+
+| Key | Action |
+|-----|--------|
+| `n` | New session (name, tool, the model, effort and profile the tool offers, environment profile, directory, worktree toggle and the base it starts from, optional saved prompts and starting prompt, group picker) |
+| `T` | New terminal tab: a shell under the selected agent, or in the selected group |
+| `o` | Open the selected row's directory in your editor |
+| `f` | On a local agent row, fork the selected conversation into a named session in the same group and directory |
+| `g` | New group (name, parent, default path, worktree default, worktree base) |
+| `C` | New SSH connection: another machine's sessions in this list (see [SSH connections](#ssh-connections)) |
+| `enter` | Focus session in place (keys go to the agent, list stays) / fold group |
+| click | Focus the session from its row or its preview (the full-screen layout selects the row) |
+| double click | Fold the group / focus the session in the full-screen layout |
+| drag `⠿` / `=` | Reorder the row, drop it into another group, or nest a terminal under an agent |
+| `[…]` / right click | The row's actions |
+| click the list / mouse back | Focused: back to the list |
+| `A` | Attach session full screen (Settings can swap it with `enter`) |
+| `.` | Mark a finished or waiting session idle without entering it |
+| `ctrl+q` / `ctrl+\` | Inside a session: back to the manager when the terminal and tmux leave the key available. `ctrl+r`, `F3`, `ctrl+]` and this pair move in the **keybindings** row of Settings, and so does every key of the list itself (see [Key bindings](configuration.md#key-bindings)) |
+| tmux prefix, then `d` | Inside a full-screen attach: back to the manager when the prefix reaches the inner tmux |
+| `F3` | Inside a session: open its directory in your editor |
+| `→` | Step into the row: focus the session, or open the group. The ←→ row in Settings (`s`) takes three values: `→ focus` (the default), `→ attach`, where `→` attaches full screen, and `off` |
+| `←` | Step out: close the group, or — focused, with the caret at the start of the agent's prompt — back to the manager. An attach (`A`, or a session on an SSH connection) leaves `←` to the agent by default, since a CLI can use it at an empty prompt (Claude Code opens its agents view with it). With the ←→ row set to `→ attach` (`agent-manager settings set arrow_step_keys attach` from a shell, on the machine that runs the session), `←` at the prompt's start comes back from an attach too, on macOS and Linux hosts. Sessions already running there pick the change up when the manager next starts on that machine, or when a session is next created there. A Windows host keeps `←` for the agent, and so does a pane the CLI split off (a Claude Code teammate). The tool's input-row rules (`input_prefix`, falling back to `activity_cutoff`) identify the prompt, including markerless composers such as Pi's. Where they cannot, `←` stays with the agent, and anywhere else in the prompt it moves the caret as usual |
+| `K` / `J` (or `shift+↑` / `shift+↓`) | Reorder session or group among its visible siblings |
+| `m` | Move a session to a group, a terminal into a session, or a group under another group |
+| `r` | Rename session / edit tool; on a group, open the Edit Group card (name, path, worktree, base, env) |
+| `y` | Open the copy menu on the selected session, then one key copies a value to the system clipboard without attaching: `y` the newest reply on a local agent row (so `yy` copies it), `n` the name, `i` the session id the CLI and MCP tools take (`host::id` on a row from an [SSH connection](#ssh-connections)), `d` the directory the session is in now, `b` the worktree branch and `c` the CLI's own conversation id. An entry the row has no value for is left out, and `esc` closes the menu |
+| `x` | Kill the selected session, or every live session under a group: frees the RAM their agents hold, and the rows stay for `v` |
+| `X` | Kill every live session in view |
+| `v` | Revive a dead session, or every dead session under a group. A group asks first when more than one session under it is dead |
+| `V` | Revive every dead session in view, asking first when more than one is dead |
+| `R` | Restart the selected session on an empty context: same name, group, directory and tool |
+| `a` / `u` | Archive / restore a session or group. Archive kills the process and keeps the last preview; restore resumes it |
+| `c` | Keep a session that asked to be archived or killed once its turn ends: cancels that request |
+| `d` | Delete session, or a group + its entire subtree |
+| `space` | Quick prompt mode: answer the selected session, or spawn an agent in the selected group |
+| `ctrl+r` | Review the selected local session's changes: full-screen whole-file diffs, with `c` to comment a line and `C` to send the comments to the agent |
+| `F` | Fold / unfold every group |
+| `s` | Settings (default tool, theme, theme follows OS, background, list density, sessions layout, header and computer stats visibility, review layout, review scope, session keys, ←→ step in/out, mouse, spawn in worktree, fetch on spawn, coordination, notifications, notify on finish, editor, keybindings, CLIs, saved prompts, environments, first-run setup, docs, report a bug, suggest a change, and the version row that updates in place) |
+| `ctrl+]` | Resize the split, in the list and with a session focused: `←→` or `h`/`l` nudge the divider, `enter` commits, `esc` cancels. Focused in the split, any other key ends the gesture where it stands and then takes its usual route: to the agent, or to the manager action it names. The full screen layout has no divider, so `ctrl+]` does nothing there |
+| `t` | Toggle archived view |
+| `w` | Filter to sessions that need attention (`waiting`, `finished`, `errored`); press again to show all |
+| `M` | Messages (the update notice with a release's highlights and thanks, maintainer messages, and tips, where `x` dismisses one for good). New notices open automatically. A long message scrolls with the wheel, `pgup`/`pgdn`, and `home`/`end`. While any message is left, the key legend leads with `messages`, and a click on it reopens them in either layout. |
+| `e` | Hide / show empty groups |
+| `/` | Search the list by name. The field takes an accent fill while it is open, and the query lights up inside every matching session and group name |
+| `?` | The key map for the current screen. From the list, `tab` (or click **Guide**) switches between the key map and the task guide. In Review, Help shows review bindings. Scroll with `↑↓`/`jk`, `pgup`/`pgdn`, `g`/`G` or the wheel. Use `/` to search the key map. |
+| `q` | Quit (sessions keep running) |
+
+In a focused session, PgUp/PgDn scroll the pane's tmux history a page at a time, and Shift+Up/Shift+Down by the Settings `scroll step` (1, 3, 5 or 10 lines, default 3, also the wheel's step), when the pane is on its normal screen, has not claimed mouse input, and has history to show. Otherwise the agent gets them, and alt+PgUp/alt+PgDn always reach the agent. Hermes recalls earlier prompts with Up/Down.
+
+Shift+Enter reaches a focused agent as a new line when the terminal sends it as `\x1b[13;2u` or `\x1b[27;2;13~` and the agent has asked tmux for extended keys, as Claude Code and Codex do. Enter, Tab, Backspace, Esc and Space held with shift, ctrl or alt reach such an agent the same way. An agent that has not asked gets none of them, since tmux would hand it a plain Enter or the key's name as text, except a key held with alt alone, which arrives with an ESC in front. tmux before 3.5 cannot report which agents asked, so there these keys are dropped. Ghostty and kitty send Shift+Enter as a plain Enter unless it is mapped. The mapping `keybind = shift+enter=text:\n` in Ghostty or `map shift+enter send_text all \n` in kitty works in every agent. Mapping it to `\x1b[13;2u` instead gives a new line only in agents that ask for extended keys and does nothing in the others.
+
+Navigation is keyboard-driven, but the mouse works too. The manager claims mouse reporting so the wheel stays inside the app and cannot scroll the TUI out of view: a notch moves the session cursor in the list and scrolls the diff, and in a focused session it walks that pane's scrollback, where click-drag also selects pane text and copies it. In the split, a click on a session row focuses it when the button comes back up, so a press that slides off the row does nothing, and a press on the preview beside the list focuses the session under the cursor at once, unless it lands on a link that shows its own address. That press never reaches the agent, so an agent that tracks the mouse never receives it. In the full-screen layout a click selects and a double click focuses. A double click on a group row folds or unfolds it. With search open a click only selects. With quick prompt mode open, clicks work as they do in the list, and one that leaves the list closes the prompt. While a session is focused beside the list, a click on another row focuses that one, and a click anywhere else in the list column, the focused session's own row and the blank below the rows included, returns to the list. The mouse back button returns in either layout. Every row carries a drag handle beside its name: `⠿` in Advanced mode or `=` in Compatible mode. Drag it to reorder the row among its siblings, onto a group row to move it into that group, onto a session in another group to land just before it, or, for a terminal, onto an agent to nest under it. The row a drop would land on is tinted and the footer names the move. Letting go stores it, esc puts everything back, and holding the drag on the top or bottom row of a long list scrolls it. A click on the handle without a drag keeps the row lifted for the arrow keys, with enter to drop and esc to put back. The `[…]` at the end of every row opens the row's actions, each with its key beside it: attach, prompt, copy, review, fork, new terminal, editor, rename, move, restart, archive, kill and delete, trimmed to what the row can do. Hovering or the arrow keys highlight an entry, and a click or enter runs it, as does letting go over an entry after pressing `[…]` and dragging onto it. Copy opens the copy menu `y` opens, in the same place. A right click opens the same menu in terminals that pass right clicks to the app. iTerm2 keeps right clicks for its own menu unless its pointer settings pass them on. With the mouse toggle off, rows paint no handle and no `[…]`. A press on the sessions/sidebar divider drags it without arming resize mode from the keyboard first, and it drags the same while a session is focused: that press never reaches the agent, focus stays where it was, `esc` before letting go cancels the move, and any other key ends it where it stands and goes on to the agent. While any message is left, a click on `messages` in the key legend opens Messages, the same as `M`, in either layout. Settings has a mouse toggle, on by default; turning it off releases mouse reporting everywhere except a focused session, which hands the terminal back native click-drag text selection over the rail and the content column, and the wheel with it: the diff stops scrolling and the host terminal can scroll the manager out of view again. Clicking a link in a focused pane opens it, in either layout. That covers a web address written out in the pane and a hyperlink an agent draws behind other text, such as a markdown link. A hyperlink to a file on this machine is shown in the file manager rather than opened, so a click never runs it. Hovering a link names its target on the status bar, so a label cannot hide where it goes. The mouse claim keeps the terminal's own opener out of reach, so the manager does the opening itself. A link the pane wrapped across rows opens from any of its rows, and a press in the preview beside the list on a link that shows its own address opens it rather than focusing the session. A label that hides its target focuses the session there, so its target is named before it opens. Hovering a link turns the pointer into a hand in terminals that let an app set the pointer shape (OSC 22), such as Ghostty, kitty and iTerm2 3.7. In a focused agent that tracks the mouse, a click off a link passes straight through to its own clickable UI while a drag still selects and copies; hold `alt` to pass a whole drag through instead, for the agent's own text selection or sliders. See [#110](https://github.com/wainmann/agent-manager/issues/110). Over SSH a clicked link is printed on the plain terminal instead, with the manager stepped aside, so your own terminal can open or select it. The manager also sends it to your clipboard with OSC 52, which lands where the terminal accepts clipboard writes. Enter brings the manager back. Inside tmux the check follows the client that attached last. Copies over SSH take the same OSC 52 route, except through an X11 display forwarded by ssh, where xclip or xsel reach your clipboard.
+
+Every other screen answers the mouse the same way. A click on a key in a footer, in a card's foot, in Messages' bottom edge, or on a key pill in Review's header runs that key as if typed. Keys, cards and row menu entries act when the button comes back up, so a press that slides off does nothing. The pairs that move a cursor (`↑↓`, `←→`, `pgup/pgdn`) stay with the keyboard, since the rows and the wheel cover them. In a list inside a card (Settings, CLIs, Keybindings, saved prompts, Move, Review's repo, branch and target pickers, Messages' titles), a click moves the cursor to a row and a second click on that row runs it, the way `↵` runs an action and `→` steps a value, and the wheel moves the cursor while the pointer is over the card. In CLIs, a checkbox toggles and the request line opens a GitHub issue on the first click. A group's edit (`r`) takes clicks on its path, worktree, base and env rows the way New Group does. A click on a path suggestion completes it, and the wheel scrolls New Session's model list and group picker and the quick prompt's model sheet. In Review a click opens a file, shows a commit from the commit rail, moves the cursor to a code line, or answers the send question, and a click on a file's or a commit's ○ or ✔ marks it reviewed or clears the mark, a commit's for every file in it. A click beside a card closes it the way `esc` does, except New Session, New Group, Fork, the Settings editor line while it is typed, and a saved prompt being edited, which keep what was typed. Outside a focused session, the mouse toggle turns all of it off with the rest.
+
+![Mouse demo with the geometric marks used by Advanced mode: the wheel moves the cursor, clicks focus and leave sessions, the ⠿ handle drags rows, and […] opens row actions](demo-mouse.gif)
 
 ## Reporting a bug or an idea
 

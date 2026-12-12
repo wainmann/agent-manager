@@ -160,6 +160,14 @@ func (s State) searchActive() bool {
 }
 
 func (s State) Content(ctx Context) Content {
+	if s.guide {
+		return Content{
+			Title:  "? Guide",
+			Lines:  guideLines(ctx),
+			Hints:  s.hints(ctx.ListKeys.Binding(keybind.Help), ctx.Glyphs.Mode),
+			Offset: s.scroll,
+		}
+	}
 	sections := matchHelp(s.visibleSections(ctx), s.query)
 	var head []string
 	if s.searchActive() {
@@ -199,7 +207,7 @@ func (s State) searchLine(sections []helpSection, ctx Context) string {
 
 func (s State) hints(binding keybind.Binding, mode presentation.GlyphMode) [][2]string {
 	closeKeys := "q"
-	for _, key := range closeBinding(binding).Keys() {
+	for _, key := range s.closeBinding(binding).Keys() {
 		if key.Tea() != "q" {
 			closeKeys += "/" + keybind.Keys(key).Text("", mode.Effective() == presentation.GlyphModeAdvanced)
 		}
@@ -208,11 +216,22 @@ func (s State) hints(binding keybind.Binding, mode presentation.GlyphMode) [][2]
 		return [][2]string{{"type", "search"}, {"↵", "done"}, {presentation.NavigationLabel(mode, "↑↓"), "scroll"}, {"esc", "clear"}}
 	}
 	docs := [2]string{"o", "docs"}
+	scroll := [2]string{presentation.NavigationLabel(mode, "↑↓/jk"), "scroll"}
+	hints := make([][2]string, 0, 7)
+	if s.scope == Global {
+		target := "guide"
+		if s.guide {
+			target = "key map"
+		}
+		hints = append(hints, [2]string{"tab", target})
+	}
+	hints = append(hints, scroll)
 	if s.query != "" {
-		return [][2]string{{presentation.NavigationLabel(mode, "↑↓/jk"), "scroll"}, {"/", "search"}, docs, {"esc", "clear search"}, {closeKeys, "close"}}
+		return append(hints, [2]string{"/", "search"}, docs, [2]string{"esc", "clear search"}, [2]string{closeKeys, "close"})
 	}
-	return [][2]string{
-		{presentation.NavigationLabel(mode, "↑↓/jk"), "scroll"}, {"pgup/pgdn", "page"}, {"g/G", "top/bottom"},
-		{"/", "search"}, docs, {"esc/" + closeKeys, "close"},
+	hints = append(hints, [2]string{"pgup/pgdn", "page"}, [2]string{"g/G", "top/bottom"})
+	if !s.guide {
+		hints = append(hints, [2]string{"/", "search"})
 	}
+	return append(hints, docs, [2]string{"esc/" + closeKeys, "close"})
 }

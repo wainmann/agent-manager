@@ -98,47 +98,59 @@ Prebuilt binaries for every platform are on [Releases](https://github.com/wainma
 
 ## Usage
 
-```bash
-agent-manager
-```
+Run `agent-manager` to open your session list. Sessions keep running when you
+quit the manager. From the list, press `?` and then `tab` for the task guide,
+or click **Guide** in the Help footer. The guide shows your current bindings.
+The steps below use the defaults.
 
-Sessions run inside tmux (`am_*` namespace), so they survive the manager quitting. Inside a session, **Ctrl+Q** detaches back to the manager when your terminal and tmux leave it available; **Ctrl+\\** is an alternate under the same rule. **Ctrl+C** reaches the agent as its cancel key while a session is focused, so an interrupted prompt leaves the manager running. **Ctrl+R** opens the session's diff review and **F3** opens its directory in your editor; the **keybindings** row in Settings (`s`) moves any of them, or hands one back to the agent, and moves or turns off any action of the manager's own list, with `esc` and `ctrl+c` staying as they are (see [Key bindings](docs/configuration.md#key-bindings)). In a full-screen attach, the session footer also shows an inner tmux prefix followed by `d` when configured. When nested inside another tmux, send the inner prefix shown in the footer, then press `d`. If both tmux servers use the same prefix, invoke the outer tmux's `send-prefix` binding; if the outer tmux otherwise captures the inner prefix, configure it to forward that key. `agent-manager --version` prints the version.
+### Sessions
 
-Agent sessions live on a private tmux server named `agentmgr`, so they never mix with the tmux you run yourself and a `kill-server` on your own socket leaves them alone. To reach one from a plain shell, name that server: `tmux -L agentmgr ls`, then `tmux -L agentmgr attach -t am_<id>`.
+- **Spawn an agent on a task.** Press `n`, choose a CLI and directory, and give it a starting prompt. To start in a group's default directory, select the group and send a task with `space` then `enter`. See [Quick prompt mode](docs/usage.md#quick-prompt-mode).
+- **Give an agent its own worktree.** Turn on **worktree** in the new-session form, or press `ctrl+t` before sending a quick prompt to a group. See [Worktree sessions](docs/usage.md#worktree-sessions).
+- **Open a shell under an agent.** Press `T` on a local agent row to open a shell under it in its working directory. On an SSH row, the shell opens on that host as a separate row in the selected group, using the group's default directory or the remote login directory. See [Terminal tabs](docs/usage.md#terminal-tabs).
+- **Free RAM and come back later.** Press `x` to kill a session, then `v` to revive it. When the conversation ID is known, revive resumes that conversation. On a local agent row, use `f` to continue in a second session when the CLI supports forking. See [Killing and reviving sessions](docs/usage.md#killing-and-reviving-sessions).
+- **Give the sessions more room.** Set **sessions layout** in Settings (`s`) to **full screen**. See [Full-screen sessions](docs/usage.md#full-screen-sessions).
 
-The full reference, every key, quick prompt mode, killing and reviving, diff review, groups, status detection, stats, and themes, lives in [docs/usage.md](docs/usage.md). Tell your agent what you want to review in Agent Manager, and your agent will set it up for you to view in the review panel. You can also tell your agent to manage sessions and terminals in Agent Manager. The short version:
+### Prompt
 
-| Key | Action |
-|-----|--------|
-| `n` | New session (name, tool, the model, effort and profile the tool reports, environment profile, directory, optional starting prompt, group) |
-| `space` | Quick prompt mode: answer the selected session, or spawn an agent in the selected group |
-| `enter` | Focus the session in place; keys go to the agent while the list stays |
-| click / double click | Focus a session from its row or its preview / fold or unfold a group. The full-screen layout selects on a click and focuses on a double click |
-| drag `⠿` / `=` | Reorder a row, drop it into another group, or nest a terminal under an agent |
-| `[…]` / right click | The row's actions: attach, prompt, review, fork, rename, move, archive, kill, delete and more |
-| click the list / mouse back | Focused: back to the list. A click on another row focuses that one |
-| `→` / `←` | Step in and out: `→` focuses the session or opens the group, `←` closes the group and, at the start of a focused agent's prompt, comes back to the list. Settings can turn the pair off, or set it to `attach`: `→` then attaches full screen and `←` at the prompt's start comes back from the attach (macOS and Linux hosts) |
-| `ctrl+r` | Review the session's changes as full-file diffs; `c` comments a line, `C` sends a numbered review round, and sent comments stay visible as open or handled |
-| `x` / `v` | Kill a session to free its RAM / revive it on its own conversation |
-| `R` | Restart a session on an empty context: same name, group, directory and tool, fresh conversation |
-| `s` | Settings (default tool, theme or follow the OS light/dark mode, list density, mouse, review layout, desktop notifications, editor, keybindings) |
-| `?` | The key map for the current screen; review shows only review bindings |
+Press `w` to find sessions that need attention. Select an agent, press
+`space`, type a reply and press `enter`. Use text only on SSH rows. On a
+local agent row, paste an image with `ctrl+v`, or press `y` to open Copy
+and then `y` for the newest reply. See [Quick prompt mode](docs/usage.md#quick-prompt-mode).
 
-A session can spawn into its own git worktree (`<repo>-worktrees/<name>`, branch `am/<name>`), toggled on the `n` form, with `ctrl+t` in quick prompt mode, or by default in Settings.
+### Review
 
-A session can start on a model, reasoning effort and profile of its own, picked on the `n` form, with `ctrl+l`, `ctrl+x` and `ctrl+y` in quick prompt mode, or with `spawn --model --effort --profile`. The lists come from each CLI at runtime, so a new model shows up the day the CLI ships it, and restart, revive and fork keep the choice (see [Model, effort and profile](docs/usage.md#model-effort-and-profile)).
+Select a local agent row and press `ctrl+r` to read its diff in whole-file
+context. Select a line, press `c`, type your comment and press `enter` to
+save it. Press `C`, then `enter` or `y` to send the drafts as one review
+round. See [Diff review](docs/usage.md#diff-review).
 
-A session can also launch under an environment profile, a named set of environment variables such as a second `CLAUDE_CONFIG_DIR`, defined with `agent-manager env set` and picked per session or as a group's default (see [Environment profiles](docs/usage.md#environment-profiles)).
+### MCP
+
+Ask an agent to start another Agent Manager session on a specific task.
+Agents with MCP can call `create_session`. Agents using the shell can run
+`agent-manager spawn`. See [Spawning and steering other agents](docs/usage.md#spawning-and-steering-other-agents).
+
+### Keys
+
+Open `?` for the live key map and press `/` to search it. Open Settings
+(`s`) and choose **keybindings** to remap list and session controls. A
+session's `[…]` menu shows its available actions and keys. See the
+[default keys](docs/usage.md#keys) and [configuration](docs/configuration.md).
+
+| Default key | Action |
+|-------------|--------|
+| `n` / `g` | New session / new group |
+| `enter` / `A` | Focus in place / attach full screen |
+| `ctrl+q` or `ctrl+\` | Return from inside a session |
+| `space` / `w` | Quick prompt / attention filter |
+| `T` / `f` | New terminal tab / fork a local conversation |
+| `x` / `v` / `R` | Kill / revive / restart with an empty context |
+| `ctrl+r` | Review the selected local session's diff |
+| `o` / `F3` | Open the working directory in your editor from the list / from inside a session |
+| `?` then `tab` | Switch from the list's key map to the task guide |
 
 ![the session tree, with a Claude Code session's latest answer in the preview](docs/screenshot-sessions.png)
-
-![the session list taking the whole terminal, one-line rows with the computer stats on the foot, then a session focused full screen](docs/demo-fullscreen.gif)
-
-![the same full-screen list at the comfortable density: every session on three lines, its task and the agent's last message under the name](docs/demo-fullscreen-comfortable.gif)
-
-![review, side by side, with the changed lines tinted in full file context](docs/screenshot-review.png)
-
-Configuration (Settings, the editor `o` opens, and the key tables) is in [docs/configuration.md](docs/configuration.md).
 
 ## Development
 

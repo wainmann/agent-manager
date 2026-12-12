@@ -5,10 +5,46 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 )
+
+func TestGuideFitsNarrowWidthsAndUsesCurrentBindings(t *testing.T) {
+	state := State{guide: true}
+	ctx := testContext(20)
+	ctx.Glyphs.Mode = presentation.GlyphModeBasic
+	ctx.ListKeys = ctx.ListKeys.With(keybind.NewSession, bindingOf(t, "f9", "alt+n"))
+	ctx.ListKeys = ctx.ListKeys.With(keybind.Prompt, bindingOf(t))
+	ctx.ListKeys = ctx.ListKeys.With(keybind.Review, bindingOf(t, "f7"))
+	ctx.SessionKeys = ctx.SessionKeys.With(keybind.Review, bindingOf(t, "alt+r"))
+	ctx.SessionKeys = ctx.SessionKeys.With(keybind.Detach, bindingOf(t, "f8"))
+	content := state.Content(ctx)
+	for _, line := range content.Lines {
+		if width := ansi.StringWidth(line); width > ctx.Width {
+			t.Errorf("line is %d columns, want at most %d: %q", width, ctx.Width, line)
+		}
+	}
+	prose := strings.Join(strings.Fields(ansi.Strip(strings.Join(content.Lines, "\n"))), " ")
+	for _, want := range []string{
+		"New session (f9 / alt+n)", "Quick prompt and send", "Review (f7)",
+		"Use text only on SSH rows. On a local agent row, paste a screenshot with ctrl+v",
+		"from inside that session (alt+r)", "press enter to save it",
+		"Press C, then enter or y", "the CLI may open its conversation picker",
+		"return to the list (f8)", "the group's default directory or the remote login directory",
+		"create_session MCP",
+	} {
+		if !strings.Contains(prose, want) {
+			t.Errorf("guide missing %q:\n%s", want, prose)
+		}
+	}
+	for _, stale := range []string{"New session (n)", "Quick prompt (", "ctrl+q", "ctrl+r"} {
+		if strings.Contains(prose, stale) {
+			t.Errorf("guide retained default binding %q", stale)
+		}
+	}
+}
 
 func TestContentDescribesGlobalAndReviewHelp(t *testing.T) {
 	global := New(Global).Content(testContext(84))

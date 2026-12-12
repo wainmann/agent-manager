@@ -22,9 +22,9 @@
               │   t                 archived view                                                        │
               │   e                 hide / show empty groups                                             │
               │   F                 fold / unfold every group (active view)                              │
-              │   ctrl+]            resize split: left/right, h/l, drag; enter sets, esc cancels         │
               │   v more below…                                                                          │
               │                                                                                          │
               ├──────────────────────────────────────────────────────────────────────────────────────────┤
-              │   up/down/jk scroll  pgup/pgdn page  g/G top/bottom  / search   o docs   esc/q/? close   │
+              │   tab guide  up/down/jk scroll  pgup/pgdn page  g/G top/bottom  / search   o docs        │
+              │   esc/q/? close                                                                          │
               +──────────────────────────────────────────────────────────────────────────────────────────+

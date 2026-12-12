@@ -103,8 +103,12 @@ func Window(lines []string, rows, offset int, overflow lipgloss.Style, mode Glyp
 	window := append([]string(nil), lines[offset:min(offset+rows, len(lines))]...)
 	above := offset > 0
 	below := offset+rows < len(lines)
-	if len(window) == 1 && above && below {
-		window[0] = overflow.Render(NavigationFor(mode).UpDownGlyph + " more…")
+	// Keep the first row readable while scrolling and expose the final row at the end.
+	if rows == 1 || (rows == 2 && !below) {
+		return window
+	}
+	if rows == 2 && above {
+		window[1] = overflow.Render(NavigationFor(mode).UpDownGlyph + " more…")
 		return window
 	}
 	if above {

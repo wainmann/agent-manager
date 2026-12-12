@@ -1,4 +1,4 @@
-// Package help is the key map: its sections built from the live key tables,
+// Package help is the key map and task guide built from the live key tables,
 // its search, scroll and scope, and its frame. The root hands it copied
 // bindings and glyphs and opens the links it names.
 package help
@@ -12,6 +12,7 @@ type State struct {
 	scroll    int
 	query     string
 	searching bool
+	guide     bool
 	scope     Scope
 }
 
@@ -71,7 +72,7 @@ func (s *State) Update(msg tea.KeyMsg, viewport Viewport) Action {
 		s.updateSearch(msg, viewport)
 		return Stay
 	}
-	if closeBinding(viewport.CloseKey).Has(keybind.Normalize(msg.String())) {
+	if s.closeBinding(viewport.CloseKey).Has(keybind.Normalize(msg.String())) {
 		s.close()
 		return Close
 	}
@@ -88,7 +89,15 @@ func (s *State) Update(msg tea.KeyMsg, viewport Viewport) Action {
 		s.close()
 		return Close
 	case "/":
-		s.searching = true
+		if !s.guide {
+			s.searching = true
+		}
+	case "tab":
+		if s.scope == Global {
+			s.guide = !s.guide
+			s.query = ""
+			s.scroll = 0
+		}
 	case "o":
 		return OpenDocs
 	case "up", "k":
@@ -143,9 +152,12 @@ func (s *State) updateSearch(msg tea.KeyMsg, viewport Viewport) {
 }
 
 // Modal actions keep their keys when the global toggle is rebound onto one.
-func closeBinding(binding keybind.Binding) keybind.Binding {
+func (s State) closeBinding(binding keybind.Binding) keybind.Binding {
 	var keys []keybind.Key
 	for _, key := range binding.Keys() {
+		if key.Tea() == "tab" && s.scope == Global {
+			continue
+		}
 		switch key.Tea() {
 		case "/", "o", "up", "k", "down", "j", "pgup", "ctrl+u", "pgdn", "ctrl+d", "g", "home", "G", "end":
 			continue

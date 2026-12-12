@@ -36,6 +36,56 @@ func typeHelpSearch(m *Model, query string, finish bool) {
 	}
 }
 
+func TestHelpGuideTogglesAndScrollsFromThePaintedCard(t *testing.T) {
+	m := helpOverList(t)
+	m.layout.width, m.layout.height = 46, 18
+	m.prefs.glyphMode = presentation.GlyphModeBasic
+	m.services.listKeys = m.services.listKeys.With(keybind.NewSession, bindingOf(t, "f9"))
+	x, y := paintedCell(t, m, "tab guide")
+	m = leftClick(m, x, y)
+	frame := ansi.Strip(preparedView(m))
+	if !strings.Contains(frame, "? Guide") || !strings.Contains(frame, "New session (f9)") {
+		t.Fatalf("click did not show the guide with the live binding:\n%s", frame)
+	}
+	x, y = bodyCell(t, m, "Spawn an agent on a task")
+	m = wheel(m, tea.MouseButtonWheelDown, x, y)
+	if offset := helpLayoutOf(m).Content.Offset; offset != 1 {
+		t.Fatalf("wheel moved guide to offset %d, want 1", offset)
+	}
+	m.handleKey(namedKey(tea.KeyEnd))
+	frame = ansi.Strip(preparedView(m))
+	if !strings.Contains(frame, "Set up your workspace") || !strings.Contains(frame, "more above") {
+		t.Fatalf("end did not reach the last guide section:\n%s", frame)
+	}
+	m.handleKey(namedKey(tea.KeyTab))
+	if content := helpLayoutOf(m).Content; content.Title != "? Keys" || content.Offset != 0 {
+		t.Fatalf("tab returned to %q at offset %d", content.Title, content.Offset)
+	}
+	m.handleKey(namedKey(tea.KeyTab))
+	x, y = paintedCell(t, m, "tab key map")
+	m = leftClick(m, x, y)
+	if title := helpLayoutOf(m).Content.Title; title != "? Keys" {
+		t.Fatalf("click returned to %q", title)
+	}
+}
+
+func TestHelpShowsBindingsAt100By9WithWrappedHints(t *testing.T) {
+	m := helpOverList(t)
+	m.layout.width, m.layout.height = 100, 9
+	m.prefs.glyphMode = presentation.GlyphModeAdvanced
+	if rows := helpLayoutOf(m).Rows; rows != 2 {
+		t.Fatalf("expected two body rows with a wrapped footer, got %d", rows)
+	}
+	m.handleKey(runeKey("j"))
+	for _, want := range []string{"Tell your agent to manage sessions", "move the cursor up", "move the cursor down"} {
+		frame := ansi.Strip(preparedView(m))
+		if footer := strings.Contains(frame, "tab guide") && strings.Contains(frame, "esc/q/? close"); !footer || !strings.Contains(frame, want) {
+			t.Fatalf("missing %q or a footer row after scrolling:\n%s", want, frame)
+		}
+		m.handleKey(runeKey("j"))
+	}
+}
+
 // The arrow-step rows reach the map from the Model's own preference, not
 // only from a context a test builds by hand.
 func TestHelpArrowStepRowsFollowSetting(t *testing.T) {

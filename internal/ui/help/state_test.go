@@ -6,6 +6,36 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
+func TestGuideToggleOwnsTabOnlyInListHelp(t *testing.T) {
+	viewport := Viewport{Rows: 5, Lines: 20, CloseKey: bindingOf(t, "tab")}
+	state := New(Global)
+	state.Update(runeKey("/"), viewport)
+	state.Update(runeKey("fork"), viewport)
+	state.Update(namedKey(tea.KeyTab), viewport)
+	if !state.Searching() || state.guide || state.query != "fork" {
+		t.Fatalf("tab interrupted search: %+v", state)
+	}
+	state.Update(namedKey(tea.KeyEnter), viewport)
+	state.Update(namedKey(tea.KeyTab), viewport)
+	if !state.guide || state.query != "" || state.scroll != 0 {
+		t.Fatalf("entering the guide left state %+v", state)
+	}
+	state.Update(runeKey("/"), viewport)
+	state.Update(namedKey(tea.KeyEnd), viewport)
+	if state.Searching() || state.scroll != 15 {
+		t.Fatalf("guide navigation left state %+v", state)
+	}
+	state.Update(namedKey(tea.KeyTab), viewport)
+	if state.guide || state.scroll != 0 {
+		t.Fatalf("returning to the key map left state %+v", state)
+	}
+
+	review := New(Review)
+	if action := review.Update(namedKey(tea.KeyTab), viewport); action != Close {
+		t.Fatalf("tab should still close Review help when bound to Help, got %v", action)
+	}
+}
+
 func TestStateClampsKeyboardScrollToTheViewport(t *testing.T) {
 	state := New(Global)
 	viewport := Viewport{Rows: 5, Lines: 20}
