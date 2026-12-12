@@ -47,10 +47,18 @@ func GitOutput(t testing.TB, dir string, args ...string) string {
 // a path derived from a short hash can belong to a live process.
 func RemoveIfNew(t testing.TB, dir string) {
 	t.Helper()
-	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+	_, err := os.Lstat(dir)
+	if err == nil {
 		return
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("check %s: %v", dir, err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove %s: %v", dir, err)
+		}
+	})
 }
 
 // IsolateGit unsets the variables that bind git to one repository, as a
