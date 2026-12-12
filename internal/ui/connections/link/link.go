@@ -251,7 +251,11 @@ func (s *State) Route(root Root, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		root.RebuildRows()
-		return root.SyncPreview(), true
+		var owed tea.Cmd
+		if s.TakeOwed(msg.Host) {
+			owed = s.PollHost(msg.Host)
+		}
+		return tea.Batch(root.SyncPreview(), owed), true
 
 	case PreviewMsg:
 		s.Preview.Apply(msg.Read, msg.Text, msg.Err)

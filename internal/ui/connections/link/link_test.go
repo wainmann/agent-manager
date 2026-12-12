@@ -343,3 +343,21 @@ func TestPollLeavesAHostItJustRefreshedAlone(t *testing.T) {
 		t.Fatal("a refresh after an action waited for the poll")
 	}
 }
+
+func TestARefreshRefusedForOneInFlightStartsWhenItLands(t *testing.T) {
+	fake := &ssh{snapshot: sessioncmd.Snapshot{Version: sessioncmd.SnapshotVersion, ManagerAwake: true}}
+	state := listedState(t, fake)
+	root := &recorder{}
+	state.Route(root, state.Poll()())
+	timed := state.PollHost("box")
+	if state.PollHost("box") != nil {
+		t.Fatal("a second refresh started while the first was in flight")
+	}
+	owed, _ := state.Route(root, timed())
+	if owed == nil {
+		t.Fatal("the refresh an action asked for was dropped with the one in flight")
+	}
+	if again, _ := state.Route(root, owed()); again != nil {
+		t.Fatal("a landed refresh started another nobody asked for")
+	}
+}

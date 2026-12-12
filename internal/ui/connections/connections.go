@@ -45,6 +45,8 @@ type Session struct {
 const (
 	pollEvery   = 2 * time.Second
 	slowestPoll = 8 * time.Second
+	// pollSlack lets the workspace pass that arrives a moment early count.
+	pollSlack = 250 * time.Millisecond
 )
 
 // poll is when a host's last refresh started and how long the host rests
@@ -63,6 +65,7 @@ type Connections struct {
 	hosts   map[string]Host
 	polling map[string]bool
 	polls   map[string]poll
+	owed    map[string]bool
 	Preview Preview
 }
 
@@ -81,6 +84,7 @@ func (c *Connections) SetList(list []remote.Connection) {
 	c.hosts = kept
 	c.polling = map[string]bool{}
 	c.polls = map[string]poll{}
+	c.owed = map[string]bool{}
 }
 
 func (c *Connections) List() []remote.Connection { return c.list }
@@ -103,8 +107,20 @@ func (c *Connections) Host(name string) (host Host, seen bool) {
 }
 
 // StartRefresh claims a refresh of host, unless it is no longer listed,
-// one is already in flight, or it failed and is still resting.
+// one is already in flight, or it failed and is still resting. One refused
+// for a refresh in flight, whose rows may be older than the caller's
+// action, is owed once that refresh lands.
 func (c *Connections) StartRefresh(host string, now time.Time) bool {
+	if c.claim(host, now) {
+		return true
+	}
+	if c.polling[host] {
+		c.owed[host] = true
+	}
+	return false
+}
+
+func (c *Connections) claim(host string, now time.Time) bool {
 	if _, listed := c.Connection(host); !listed || c.polling[host] || c.resting(host, now) {
 		return false
 	}
@@ -116,26 +132,33 @@ func (c *Connections) StartRefresh(host string, now time.Time) bool {
 }
 
 // StartPoll claims the timed refresh of host, which a reachable host gets
-// once its wait since the last refresh started has passed. Half a poll of
-// slack lets the workspace pass that arrives a moment early count.
+// once its wait since the last refresh started has passed.
 func (c *Connections) StartPoll(host string, now time.Time) bool {
 	last := c.polls[host]
-	if state, seen := c.hosts[host]; seen && state.OK && now.Sub(last.started)+pollEvery/2 < last.wait {
+	if state, seen := c.hosts[host]; seen && state.OK && now.Sub(last.started)+pollSlack < last.wait {
 		return false
 	}
-	return c.StartRefresh(host, now)
+	return c.claim(host, now)
+}
+
+// TakeOwed reports, once, whether a refresh of host was refused while the
+// one that just landed was in flight.
+func (c *Connections) TakeOwed(host string) bool {
+	owed := c.owed[host]
+	delete(c.owed, host)
+	return owed
 }
 
 // Refreshed records a refresh of host started for list generation gen,
 // and reports whether it landed. Rows that came back the same double the
-// host's wait before its next poll.
+// host's wait before its next poll, unless a refresh is owed.
 func (c *Connections) Refreshed(host string, gen uint64, state Host) bool {
 	if gen != c.gen {
 		return false
 	}
 	delete(c.polling, host)
 	last := c.polls[host]
-	if previous, seen := c.hosts[host]; seen && previous.OK && state.OK && sameRows(previous, state) {
+	if previous, seen := c.hosts[host]; seen && !c.owed[host] && previous.OK && state.OK && sameRows(previous, state) {
 		last.wait = min(2*max(last.wait, pollEvery), slowestPoll)
 	} else {
 		last.wait = pollEvery
