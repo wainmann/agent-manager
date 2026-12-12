@@ -330,3 +330,16 @@ type exitStatus int
 
 func (e exitStatus) Error() string { return "exit status" }
 func (e exitStatus) ExitCode() int { return int(e) }
+
+func TestPollLeavesAHostItJustRefreshedAlone(t *testing.T) {
+	fake := &ssh{snapshot: sessioncmd.Snapshot{Version: sessioncmd.SnapshotVersion, ManagerAwake: true}}
+	state := listedState(t, fake)
+	root := &recorder{}
+	state.Route(root, state.Poll()())
+	if again := state.Poll(); again != nil {
+		t.Fatal("the poll refreshed a host it refreshed a moment ago")
+	}
+	if state.PollHost("box") == nil {
+		t.Fatal("a refresh after an action waited for the poll")
+	}
+}

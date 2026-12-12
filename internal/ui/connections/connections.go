@@ -39,6 +39,21 @@ type Session struct {
 	Archived                                           bool
 }
 
+// pollEvery and slowestPoll bound the time between two polls of a
+// reachable host: the first after rows that changed, the second once they
+// have stayed the same.
+const (
+	pollEvery   = 2 * time.Second
+	slowestPoll = 8 * time.Second
+)
+
+// poll is when a host's last refresh started and how long the host rests
+// before its next poll.
+type poll struct {
+	started time.Time
+	wait    time.Duration
+}
+
 // Connections holds the list and each host's state. gen counts list
 // changes, so a refresh of a connection since removed or repointed cannot
 // land on the list that replaced it.
@@ -47,6 +62,7 @@ type Connections struct {
 	gen     uint64
 	hosts   map[string]Host
 	polling map[string]bool
+	polls   map[string]poll
 	Preview Preview
 }
 
@@ -64,6 +80,7 @@ func (c *Connections) SetList(list []remote.Connection) {
 	}
 	c.hosts = kept
 	c.polling = map[string]bool{}
+	c.polls = map[string]poll{}
 }
 
 func (c *Connections) List() []remote.Connection { return c.list }
@@ -92,18 +109,45 @@ func (c *Connections) StartRefresh(host string, now time.Time) bool {
 		return false
 	}
 	c.polling[host] = true
+	last := c.polls[host]
+	last.started = now
+	c.polls[host] = last
 	return true
 }
 
+// StartPoll claims the timed refresh of host, which a reachable host gets
+// once its wait since the last refresh started has passed. Half a poll of
+// slack lets the workspace pass that arrives a moment early count.
+func (c *Connections) StartPoll(host string, now time.Time) bool {
+	last := c.polls[host]
+	if state, seen := c.hosts[host]; seen && state.OK && now.Sub(last.started)+pollEvery/2 < last.wait {
+		return false
+	}
+	return c.StartRefresh(host, now)
+}
+
 // Refreshed records a refresh of host started for list generation gen,
-// and reports whether it landed.
+// and reports whether it landed. Rows that came back the same double the
+// host's wait before its next poll.
 func (c *Connections) Refreshed(host string, gen uint64, state Host) bool {
 	if gen != c.gen {
 		return false
 	}
 	delete(c.polling, host)
+	last := c.polls[host]
+	if previous, seen := c.hosts[host]; seen && previous.OK && state.OK && sameRows(previous, state) {
+		last.wait = min(2*max(last.wait, pollEvery), slowestPoll)
+	} else {
+		last.wait = pollEvery
+	}
+	c.polls[host] = last
 	c.hosts[host] = state
 	return true
+}
+
+func sameRows(a, b Host) bool {
+	return a.ManagerAwake == b.ManagerAwake && slices.Equal(a.Groups, b.Groups) &&
+		slices.Equal(a.Sessions, b.Sessions) && slices.Equal(a.Terminals, b.Terminals)
 }
 
 // resting reports whether a host that failed its last refresh is still

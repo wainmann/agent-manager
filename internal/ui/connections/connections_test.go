@@ -66,3 +66,46 @@ func TestAnUnseenHostIsNotOffline(t *testing.T) {
 		t.Fatal("a host never refreshed refused calls")
 	}
 }
+
+func TestAQuietHostIsPolledLessOften(t *testing.T) {
+	var c Connections
+	c.SetList([]remote.Connection{box})
+	now := time.Now()
+	idle := Host{OK: true, Sessions: []Session{{ID: "s1", Status: "idle"}}}
+	c.StartPoll("box", now)
+	c.Refreshed("box", c.Gen(), idle)
+	if c.StartPoll("box", now.Add(500*time.Millisecond)) {
+		t.Fatal("a host refreshed half a second ago was polled again")
+	}
+	for _, wait := range []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 8 * time.Second} {
+		if c.StartPoll("box", now.Add(wait-2*time.Second)) {
+			t.Fatalf("polled a pass before %v passed", wait)
+		}
+		now = now.Add(wait)
+		if !c.StartPoll("box", now) {
+			t.Fatalf("not polled after %v", wait)
+		}
+		c.Refreshed("box", c.Gen(), idle)
+	}
+	running := Host{OK: true, Sessions: []Session{{ID: "s1", Status: "running"}}}
+	if !c.StartRefresh("box", now) {
+		t.Fatal("a refresh after an action waited for the poll")
+	}
+	c.Refreshed("box", c.Gen(), running)
+	if !c.StartPoll("box", now.Add(2*time.Second)) {
+		t.Fatal("a host whose rows changed kept the long wait")
+	}
+}
+
+func TestAQuietHostStaysSlowAcrossAListChange(t *testing.T) {
+	var c Connections
+	c.SetList([]remote.Connection{box})
+	now := time.Now()
+	c.Refreshed("box", c.Gen(), Host{OK: true})
+	c.SetList([]remote.Connection{box, gpu})
+	c.StartPoll("box", now)
+	c.Refreshed("box", c.Gen(), Host{OK: true})
+	if c.StartPoll("box", now.Add(time.Second)) {
+		t.Fatal("a quiet host was polled on every pass after the list changed")
+	}
+}
