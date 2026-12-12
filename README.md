@@ -177,8 +177,6 @@ Bug reports, feature ideas, and pull requests are welcome. See [CONTRIBUTING.md]
   <a href="https://github.com/sponsors/YoanWai"><img src="https://img.shields.io/badge/Sponsor_this_project-bf4b78?style=for-the-badge&logo=githubsponsors&logoColor=white&labelColor=1f2328" alt="Sponsor this project" height="28"></a>
 </p>
 
-<p align="center"><sub>Sponsored by</sub></p>
-
 <p align="center">
   <a href="https://www.jetbrains.com/community/opensource/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JetBrains/logos/master/web/jetbrains/jetbrains-white.svg"><img src="https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg" alt="JetBrains logo" height="28"></picture></a>
   &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
