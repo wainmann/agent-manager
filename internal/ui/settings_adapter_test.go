@@ -2845,7 +2845,10 @@ func TestKeySavePersistsCapturedTablesNotLaterEdits(t *testing.T) {
 	}
 }
 
-func TestKeySavePartialFailureCommitsListOnly(t *testing.T) {
+// The tables commit in the order the picker shows them, so a failed list
+// write leaves the session table that landed first at work and the list
+// change in the picker for a retry.
+func TestKeySavePartialFailureCommitsTheLandedTableOnly(t *testing.T) {
 	m := keyPickerModel(t)
 	m.settingsCard().State().KeyCursor = listRow(t, m, keybind.NewSession)
 	m.pressInPicker(t, tea.KeyMsg{Type: tea.KeyEnter})
@@ -2856,9 +2859,9 @@ func TestKeySavePartialFailureCommitsListOnly(t *testing.T) {
 	original := m.services.store.SetKeys
 	failOnce := true
 	m.services.saveKeys = func(keys keybind.Table) error {
-		if keys.Scope() == keybind.ScopeSession && failOnce {
+		if keys.Scope() == keybind.ScopeList && failOnce {
 			failOnce = false
-			return errors.New("scripted session write failure")
+			return errors.New("scripted list write failure")
 		}
 		return original(keys)
 	}
@@ -2866,22 +2869,22 @@ func TestKeySavePartialFailureCommitsListOnly(t *testing.T) {
 	cmd := m.pressInPicker(t, tea.KeyMsg{Type: tea.KeyEsc})
 	m.applyCmd(t, cmd)
 	saved := savedKeys(t, m)
-	if !strings.Contains(saved, `"new_session":["N"]`) {
-		t.Fatalf("the committed list table is missing:\n%s", saved)
+	if !strings.Contains(saved, `"detach":["f9"]`) {
+		t.Fatalf("the committed session table is missing:\n%s", saved)
 	}
-	if strings.Contains(saved, `"detach":["f9"]`) {
-		t.Fatalf("the failed session table reached the store:\n%s", saved)
+	if strings.Contains(saved, `"new_session":["N"]`) {
+		t.Fatalf("the failed list table reached the store:\n%s", saved)
 	}
-	if got := m.services.listKeys.Binding(keybind.NewSession).Label(); got != "N" {
-		t.Fatalf("runtime list new_session = %q, want N", got)
+	if got := m.services.keys.Binding(keybind.Detach).Label(); got != "f9" {
+		t.Fatalf("runtime detach = %q, want f9", got)
 	}
-	if got := m.services.keys.Binding(keybind.Detach).Label(); got != `ctrl+q / ctrl+\` {
-		t.Fatalf("runtime detach changed after a failed save: %q", got)
+	if got := m.services.listKeys.Binding(keybind.NewSession).Label(); got == "N" {
+		t.Fatalf("runtime list new_session changed after a failed save: %q", got)
 	}
 	if m.errBar.text == "" {
 		t.Fatal("the failed write should report its reason")
 	}
-	if got := m.settingsCard().State().Tables[0].Binding(keybind.Detach).Label(); got != "f9" {
+	if got := m.settingsCard().State().Tables[1].Binding(keybind.NewSession).Label(); got != "N" {
 		t.Fatalf("the picker should keep the uncommitted table: %q", got)
 	}
 	m.settingsCard().State().Field = uisettings.FieldKeybindings
@@ -2889,15 +2892,37 @@ func TestKeySavePartialFailureCommitsListOnly(t *testing.T) {
 	if !m.settingsCard().State().KeyPicker {
 		t.Fatalf("reopening the picker failed: %q", m.errBar.text)
 	}
+	m.settingsCard().State().KeyCursor = listRow(t, m, keybind.NewSession)
 	m.pressInPicker(t, tea.KeyMsg{Type: tea.KeyEnter})
-	m.pressInPicker(t, tea.KeyMsg{Type: tea.KeyF9})
+	m.pressInPicker(t, runeKey("N"))
 	cmd = m.pressInPicker(t, tea.KeyMsg{Type: tea.KeyEsc})
 	m.applyCmd(t, cmd)
-	if saved := savedKeys(t, m); !strings.Contains(saved, `"detach":["f9"]`) {
+	if saved := savedKeys(t, m); !strings.Contains(saved, `"new_session":["N"]`) {
 		t.Fatalf("the resubmission should finish the save:\n%s", saved)
 	}
-	if got := m.services.keys.Binding(keybind.Detach).Label(); got != "f9" {
-		t.Fatalf("runtime detach = %q after the resubmission, want f9", got)
+	if got := m.services.listKeys.Binding(keybind.NewSession).Label(); got != "N" {
+		t.Fatalf("runtime list new_session = %q after the resubmission, want N", got)
+	}
+}
+
+// Every table the picker edits has a case in SaveKeys, so a scope added to
+// the picker but not there fails here instead of saving to the store and
+// never reaching the runtime.
+func TestSaveKeysAppliesEveryPickerTable(t *testing.T) {
+	m := keyPickerModel(t)
+	for _, table := range m.settingsKeyTables() {
+		moved := table.With(table.Actions()[0].Name, keybind.Binding{})
+		settingsSaveHost{m}.SaveKeys([]keybind.Table{moved})
+		var runtime keybind.Table
+		switch table.Scope() {
+		case keybind.ScopeList:
+			runtime = m.services.listKeys
+		case keybind.ScopeSession:
+			runtime = m.services.keys
+		}
+		if !runtime.Equal(moved) {
+			t.Fatalf("SaveKeys left the %s table off the runtime", table.Scope())
+		}
 	}
 }
 

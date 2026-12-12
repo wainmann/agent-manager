@@ -4,7 +4,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/YoanWai/agent-manager/internal/keybind"
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 )
 
@@ -139,28 +138,5 @@ func TestSaveRequestCloneCopiesMutableSlices(t *testing.T) {
 	request.Hidden[0] = "changed"
 	if copied.Values[0].Value == "changed" || copied.Hidden[0] == "changed" {
 		t.Fatal("Clone kept the caller's slices")
-	}
-}
-
-// A key save commits list first, then session, and stops on the first
-// failure.
-func TestRunKeysCommitsListThenSession(t *testing.T) {
-	var order []string
-	save := func(table keybind.Table) error {
-		order = append(order, table.Scope())
-		if table.Scope() == keybind.ScopeSession {
-			return errors.New("scripted session failure")
-		}
-		return nil
-	}
-	result, err := RunKeys(KeysRequest{List: keybind.DefaultList(), Session: keybind.DefaultSession(), ListChanged: true, SessionChanged: true}, save)
-	if err == nil {
-		t.Fatal("expected the session write to fail")
-	}
-	if !result.ListCommitted || result.SessionCommitted {
-		t.Fatalf("list=%v session=%v, want only the list committed", result.ListCommitted, result.SessionCommitted)
-	}
-	if len(order) != 2 || order[0] != keybind.ScopeList || order[1] != keybind.ScopeSession {
-		t.Fatalf("write order %v, want list then session", order)
 	}
 }

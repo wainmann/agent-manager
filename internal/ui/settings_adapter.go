@@ -192,17 +192,17 @@ func (m *Model) captureHiddenSave(d *uisettings.State) tea.Cmd {
 // writes happen off the update path and a partial commit reconciles the
 // runtime to the store.
 func (m *Model) saveSettingsKeys(d *uisettings.State) tea.Cmd {
-	expectedSession, expectedList := m.settingsKeyTables()
-	request, ok := uipersist.KeysToSubmit(d.KeysToSave(expectedSession, expectedList))
-	if !ok {
+	tables := d.KeysToSave(m.settingsKeyTables())
+	if len(tables) == 0 {
 		return nil
 	}
-	return m.submitKeys(request)
+	return m.submitKeys(uipersist.KeysRequest{Tables: tables})
 }
 
-func (m *Model) settingsKeyTables() (keybind.Table, keybind.Table) {
-	expectedList, expectedSession := uipersist.Expected(m.services.listKeys, m.services.keys, m.queuedKeys())
-	return expectedSession, expectedList
+// settingsKeyTables is the tables the picker edits, in the order it shows
+// them, as the store will hold them once the queued key saves land.
+func (m *Model) settingsKeyTables() []keybind.Table {
+	return uipersist.Expected([]keybind.Table{m.services.keys, m.services.listKeys}, m.queuedKeys())
 }
 
 // queuedKeys lists the key saves on the lane, running first, in the order
@@ -535,13 +535,13 @@ var _ columnClicker = (*uisettings.Surface)(nil)
 type settingsHost struct{ m *Model }
 
 func (h settingsHost) Context() uisettings.Context {
-	session, list := h.m.settingsKeyTables()
+	tables := h.m.settingsKeyTables()
 	return uisettings.Context{
 		Tools:       uipersist.Tools(h.m.services.cfg),
 		Hidden:      h.m.settings.Cache.Hidden(),
 		DefaultTool: h.m.settings.Cache.Value(uisettings.DefaultToolSetting),
-		Session:     session,
-		List:        list,
+		Session:     tables[0],
+		List:        tables[1],
 		UpdateReady: h.m.release.Latest != "",
 	}
 }
@@ -646,16 +646,20 @@ func (h settingsSaveHost) Update(staged bool) tea.Cmd {
 	return h.m.release.Apply()
 }
 
-// SaveKeys re-applies the saved tables to the sessions already running.
-func (h settingsSaveHost) SaveKeys(list, session keybind.Table, listChanged, sessionChanged bool) tea.Cmd {
+// SaveKeys puts the committed tables to work and re-applies a session table
+// to the sessions already running.
+func (h settingsSaveHost) SaveKeys(tables []keybind.Table) tea.Cmd {
 	m := h.m
-	if listChanged {
-		m.services.listKeys = list
+	var refresh tea.Cmd
+	for _, table := range tables {
+		switch table.Scope() {
+		case keybind.ScopeList:
+			m.services.listKeys = table
+		case keybind.ScopeSession:
+			m.services.keys = table
+			m.services.tmux.SetSessionKeys(table)
+			refresh = func() tea.Msg { return m.refreshExistingSessionUX() }
+		}
 	}
-	if sessionChanged {
-		m.services.keys = session
-		m.services.tmux.SetSessionKeys(session)
-		return func() tea.Msg { return m.refreshExistingSessionUX() }
-	}
-	return nil
+	return refresh
 }
