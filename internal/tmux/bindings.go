@@ -199,6 +199,7 @@ func (d *Driver) ensureBindingsIn(id string) error {
 	bind(keys.Binding(keybind.Review), d.requestAction(id, RequestReview))
 	bind(keys.Binding(keybind.Editor), d.requestAction(id, RequestEditor))
 	commands = append(commands, promptHeadBinding(d.promptHeadCheck())...)
+	commands = append(commands, d.attachSizeHook()...)
 	commands = append(commands, recordRootBindings(bound)...)
 	// Restore the standard fallback when the prefix shadows a direct binding.
 	commands = append(commands, append([]string{"bind-key", "-T", "prefix", "d"}, bindingAction("detach-client")...))

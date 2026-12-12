@@ -223,10 +223,10 @@ func (m *Model) resizeSessions() {
 	// The session open full screen is pinned to the whole body by
 	// PinFullFocus, not to the preview box; matching it to the box here would
 	// shrink its height and clear its scrollback mid-focus.
-	fullFocusID := ""
+	fullFocusID, fullFocusWidth, fullFocusHeight := "", 0, 0
 	if m.fullFocus() {
 		if sess, ok := m.selected(); ok {
-			fullFocusID = sess.ID
+			fullFocusID, fullFocusWidth, fullFocusHeight = sess.ID, m.layout.width, m.listBodyHeight()
 		}
 	}
 	sessions := make([]uigeometrypanes.Session, 0, len(m.workspace.sessions))
@@ -239,9 +239,11 @@ func (m *Model) resizeSessions() {
 		})
 	}
 	m.layout.panes.QueueAll(paneSizing{m}, uigeometrypanes.Box{
-		Width:       width,
-		Height:      height,
-		FullFocusID: fullFocusID,
+		Width:           width,
+		Height:          height,
+		FullFocusID:     fullFocusID,
+		FullFocusWidth:  fullFocusWidth,
+		FullFocusHeight: fullFocusHeight,
 	}, sessions, m.workspace.panes)
 }
 

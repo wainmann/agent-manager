@@ -321,6 +321,20 @@ func TestPsmuxPromptWithQuotesStaysOneArgument(t *testing.T) {
 	}
 }
 
+func TestPsmuxAttachSizeHookIsNilAndListPanesWrapsError(t *testing.T) {
+	where, err := exec.LookPath("where.exe")
+	if err != nil {
+		t.Skip(err)
+	}
+	driver := &Driver{bin: where, socket: testSocket}
+	if got := driver.attachSizeHook(); got != nil {
+		t.Fatalf("attachSizeHook() = %v, want nil", got)
+	}
+	if _, _, _, err := driver.listPanes(); err == nil || !strings.Contains(err.Error(), "tmux list-panes:") {
+		t.Fatalf("listPanes() error = %v, want wrapped tmux list-panes failure", err)
+	}
+}
+
 func TestParsePsmuxVersion(t *testing.T) {
 	cases := []struct {
 		name    string

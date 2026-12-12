@@ -22,6 +22,28 @@ func TestParsePanesKeepsPathSpacesButNotLineEndings(t *testing.T) {
 	}
 }
 
+func TestMarkAutoSizedWindowsOnlyMarksFirstWindowNonManual(t *testing.T) {
+	panes := map[string]Pane{
+		"latest":  {PID: 1},
+		"largest": {PID: 2},
+		"manual":  {PID: 3},
+	}
+	out := strings.Join([]string{
+		"am_latest 1 latest",
+		"am_largest 1 largest",
+		"am_manual 1 manual",
+		"am_manual 0 latest",
+		"other 1 latest",
+	}, "\n")
+	markAutoSizedWindows(panes, out)
+	if !panes["latest"].AutoSized || !panes["largest"].AutoSized {
+		t.Fatalf("latest/largest should be AutoSized: %+v", panes)
+	}
+	if panes["manual"].AutoSized {
+		t.Fatalf("manual first window should not be AutoSized even when a second window is latest: %+v", panes["manual"])
+	}
+}
+
 // An agent that changes directory mid-session, as Claude Code's /cd and
 // EnterWorktree do, is a child of the launch script, and tmux reports the
 // directory of the pane's foreground process group.
