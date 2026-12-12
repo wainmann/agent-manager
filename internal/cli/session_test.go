@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -56,7 +55,7 @@ func gpuMove(t *testing.T, local *fakeSessions, answer func(words []string) ([]b
 	t.Helper()
 	var calls [][]string
 	profile := t.TempDir()
-	t.Cleanup(func() { os.RemoveAll(remote.ControlDir(profile)) })
+	testenv.RemoveIfNew(t, remote.ControlDir(profile))
 	client := remote.New(profile, remote.WithRunner(func(_ context.Context, argv []string) ([]byte, []byte, error) {
 		words, err := remotetest.Words(argv)
 		if err != nil || words[0] != "agent-manager" {

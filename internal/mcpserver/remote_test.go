@@ -110,7 +110,7 @@ func newRemoteFixture(t *testing.T, sessionID string, answer func(destination st
 		connections: []store.Connection{{Name: "gpu", Destination: "me@gpu"}},
 	}
 	f.profile = t.TempDir()
-	t.Cleanup(func() { os.RemoveAll(remote.ControlDir(f.profile)) })
+	testenv.RemoveIfNew(t, remote.ControlDir(f.profile))
 	f.withStore = storeAt(f.profile)
 	f.session = f.connect(t, sessionID)
 	return f

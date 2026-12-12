@@ -4,6 +4,7 @@ package testenv
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"runtime"
@@ -40,6 +41,16 @@ func GitOutput(t testing.TB, dir string, args ...string) string {
 		t.Fatalf("git %v: %v", args, err)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// RemoveIfNew removes dir when the test ends, unless it already existed:
+// a path derived from a short hash can belong to a live process.
+func RemoveIfNew(t testing.TB, dir string) {
+	t.Helper()
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
 }
 
 // IsolateGit unsets the variables that bind git to one repository, as a

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -14,6 +13,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/remote/remotetest"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 	uiconnections "github.com/YoanWai/agent-manager/internal/ui/connections"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
@@ -86,7 +86,7 @@ func newClient(t *testing.T, fake *ssh) *remote.Client {
 func testClient(t *testing.T, opts ...remote.Option) *remote.Client {
 	t.Helper()
 	profile := t.TempDir()
-	t.Cleanup(func() { os.RemoveAll(remote.ControlDir(profile)) })
+	testenv.RemoveIfNew(t, remote.ControlDir(profile))
 	return remote.New(profile, opts...)
 }
 

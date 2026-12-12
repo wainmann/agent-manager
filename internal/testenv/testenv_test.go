@@ -1,6 +1,8 @@
 package testenv
 
 import (
+	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -75,5 +77,21 @@ func TestWaitForGivesUpAfterTheTimeout(t *testing.T) {
 	}
 	if waited := time.Since(start); waited < 50*time.Millisecond {
 		t.Fatalf("WaitFor gave up after %v, before its timeout", waited)
+	}
+}
+
+func TestRemoveIfNewKeepsADirectoryThatAlreadyExisted(t *testing.T) {
+	existing := t.TempDir()
+	created := filepath.Join(t.TempDir(), "created")
+	t.Run("register", func(t *testing.T) {
+		RemoveIfNew(t, existing)
+		RemoveIfNew(t, created)
+		Must(t, os.Mkdir(created, 0o700))
+	})
+	if _, err := os.Stat(existing); err != nil {
+		t.Fatalf("a directory that existed before was removed: %v", err)
+	}
+	if _, err := os.Stat(created); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a directory the test created was left behind: %v", err)
 	}
 }

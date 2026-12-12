@@ -20,7 +20,6 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -981,7 +980,7 @@ func hostState(m *Model, host string) uiconnections.Host {
 func testRemoteClient(t *testing.T, opts ...remote.Option) *remote.Client {
 	t.Helper()
 	profile := t.TempDir()
-	t.Cleanup(func() { os.RemoveAll(remote.ControlDir(profile)) })
+	testenv.RemoveIfNew(t, remote.ControlDir(profile))
 	return remote.New(profile, opts...)
 }
 
