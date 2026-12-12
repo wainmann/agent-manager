@@ -18,6 +18,10 @@ on:
       signing-policy-slug:
         type: string
         required: true
+    secrets:
+      # Optional so forks and unconfigured repositories still skip signing.
+      SIGNPATH_API_TOKEN:
+        required: false
     outputs:
       signed:
         value: ${{ jobs.sign.outputs.signed }}
