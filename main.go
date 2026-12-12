@@ -61,6 +61,43 @@ func resolveVersion(embedded string, info *debug.BuildInfo, ok bool) string {
 	return strings.TrimPrefix(info.Main.Version, "v")
 }
 
+// backdropColor names the color the manager asks the terminal to paint its
+// backdrop with. An explicit `background_color` setting wins over the theme,
+// so a terminal profile set to true black is not overwritten by the palette's
+// own backdrop; when it is unset or not a hex color the theme decides.
+func backdropColor(override, theme string) string {
+	if hex := normalizeHexColor(override); hex != "" {
+		return hex
+	}
+	return theme
+}
+
+// normalizeHexColor reduces a #rgb or #rrggbb setting to #rrggbb, and answers
+// empty for anything else so the caller can fall back to the theme.
+func normalizeHexColor(color string) string {
+	color = strings.TrimSpace(color)
+	if !strings.HasPrefix(color, "#") {
+		return ""
+	}
+	digits := color[1:]
+	if len(digits) == 3 {
+		expanded := make([]byte, 0, 6)
+		for _, digit := range []byte(digits) {
+			expanded = append(expanded, digit, digit)
+		}
+		digits = string(expanded)
+	}
+	if len(digits) != 6 {
+		return ""
+	}
+	for _, digit := range []byte(digits) {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", rune(digit)) {
+			return ""
+		}
+	}
+	return "#" + strings.ToLower(digits)
+}
+
 func main() {
 	info, hasInfo := debug.ReadBuildInfo()
 	version = resolveVersion(version, info, hasInfo)
