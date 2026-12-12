@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
@@ -183,5 +184,36 @@ func TestRemoteErrorTextIsCleaned(t *testing.T) {
 	}
 	if got := (&Error{Host: "g\x1b]0;x\x07pu", Err: context.Canceled}).Error(); got != "gpu: context canceled" {
 		t.Fatalf("Error() = %q", got)
+	}
+}
+
+func TestSnapshotSanitizesToolsAndPreservesNilVsEmpty(t *testing.T) {
+	ctx := context.Background()
+
+	c, _ := recorder(t, `{"version":1,"sessions":[],"terminals":[],"groups":[],"tools":["\u001b[31mhermes\u001b[0m","  ","hermes","codex\u0007"],"default_tool":"\u001b[32mhermes\u001b[0m"}`)
+	got, err := c.Snapshot(ctx, "gpu")
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if !slices.Equal(got.Tools, []string{"hermes", "codex"}) || got.DefaultTool != "hermes" {
+		t.Fatalf("tools = %q default = %q, want [hermes codex] / hermes", got.Tools, got.DefaultTool)
+	}
+
+	c, _ = recorder(t, `{"version":1,"sessions":[],"terminals":[],"groups":[],"tools":[]}`)
+	got, err = c.Snapshot(ctx, "gpu")
+	if err != nil {
+		t.Fatalf("Snapshot empty tools: %v", err)
+	}
+	if got.Tools == nil || len(got.Tools) != 0 {
+		t.Fatalf("explicit empty tools = %#v, want non-nil empty slice", got.Tools)
+	}
+
+	c, _ = recorder(t, `{"version":1,"sessions":[],"terminals":[],"groups":[]}`)
+	got, err = c.Snapshot(ctx, "gpu")
+	if err != nil {
+		t.Fatalf("Snapshot legacy host: %v", err)
+	}
+	if got.Tools != nil {
+		t.Fatalf("omitted tools = %#v, want nil for legacy host fallback", got.Tools)
 	}
 }

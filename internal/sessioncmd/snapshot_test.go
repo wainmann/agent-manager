@@ -120,9 +120,64 @@ func TestSnapshotWithNoCallerReportsAnAwakeManager(t *testing.T) {
 	if string(keys["terminals"]) != "[]" {
 		t.Fatalf("no terminals should encode as an empty list, got %s", keys["terminals"])
 	}
-	for _, key := range []string{"version", "manager_awake", "sessions", "terminals", "groups"} {
+	for _, key := range []string{"version", "manager_awake", "sessions", "terminals", "groups", "tools"} {
 		if _, ok := keys[key]; !ok {
 			t.Fatalf("envelope lacks %q: %s", key, raw)
 		}
+	}
+}
+
+func TestSnapshotReportsEnabledToolsAndDefault(t *testing.T) {
+	h := newSessionHarness(t)
+	initial, err := h.sessions.Snapshot("")
+	if err != nil {
+		t.Fatalf("initial Snapshot: %v", err)
+	}
+	all := initial.Tools
+	if len(all) < 2 {
+		t.Fatalf("need at least two configured agent tools, got %v", all)
+	}
+	if err := h.store.SetHiddenTools(map[string]bool{all[0]: true}); err != nil {
+		t.Fatalf("SetHiddenTools: %v", err)
+	}
+	wantDefault := all[len(all)-1]
+	if err := h.store.SetDefaultTool(wantDefault); err != nil {
+		t.Fatalf("SetDefaultTool: %v", err)
+	}
+	snapshot, err := h.sessions.Snapshot("")
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if !slices.Equal(snapshot.Tools, all[1:]) || snapshot.DefaultTool != wantDefault {
+		t.Fatalf("tools = %v default = %q, want %v / %q", snapshot.Tools, snapshot.DefaultTool, all[1:], wantDefault)
+	}
+
+	every := make(map[string]bool, len(all))
+	for _, name := range all {
+		every[name] = true
+	}
+	if err := h.store.SetHiddenTools(every); err != nil {
+		t.Fatalf("SetHiddenTools all: %v", err)
+	}
+	snapshot, err = h.sessions.Snapshot("")
+	if err != nil {
+		t.Fatalf("Snapshot with all hidden: %v", err)
+	}
+	if snapshot.Tools == nil || len(snapshot.Tools) != 0 || snapshot.DefaultTool != "" {
+		t.Fatalf("all-hidden snapshot tools = %#v default = %q, want empty non-nil slice and empty default", snapshot.Tools, snapshot.DefaultTool)
+	}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		t.Fatal(err)
+	}
+	if string(keys["tools"]) != "[]" {
+		t.Fatalf("all-hidden tools encoded as %s, want []", keys["tools"])
+	}
+	if _, ok := keys["default_tool"]; ok {
+		t.Fatalf("empty default_tool should be omitted: %s", raw)
 	}
 }

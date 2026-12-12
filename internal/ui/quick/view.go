@@ -94,7 +94,11 @@ func (q *Bar) statusRow(h Host, facts Facts, left string, width, line int) strin
 		}
 		return st.Value.Render(value)
 	}
-	segments := []segment{{st.Value.Render(toolName), ClickTool}}
+	toolLabel := st.Value.Render(toolName)
+	if toolName == "" {
+		toolLabel = st.Subtle.Render("no CLIs")
+	}
+	segments := []segment{{toolLabel, ClickTool}}
 	caps := h.ChoiceCaps(toolName)
 	switch note, listed := spawn.ModelNote(h, toolName, st); {
 	case listed:

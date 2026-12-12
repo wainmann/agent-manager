@@ -113,6 +113,20 @@ func cleanSnapshot(snapshot sessioncmd.Snapshot) sessioncmd.Snapshot {
 	for i, group := range snapshot.Groups {
 		snapshot.Groups[i] = cleanGroup(group)
 	}
+	if snapshot.Tools != nil {
+		tools := make([]string, 0, len(snapshot.Tools))
+		seen := make(map[string]bool, len(snapshot.Tools))
+		for _, tool := range snapshot.Tools {
+			tool = strings.TrimSpace(cleanText(tool))
+			if tool == "" || seen[tool] {
+				continue
+			}
+			seen[tool] = true
+			tools = append(tools, tool)
+		}
+		snapshot.Tools = tools
+	}
+	snapshot.DefaultTool = strings.TrimSpace(cleanText(snapshot.DefaultTool))
 	snapshot.Sessions, snapshot.Terminals = sessions, terminals
 	return snapshot
 }

@@ -330,3 +330,26 @@ type exitStatus int
 
 func (e exitStatus) Error() string { return "exit status" }
 func (e exitStatus) ExitCode() int { return int(e) }
+
+func TestFactsCopiesToolsAndPreservesNilVsEmpty(t *testing.T) {
+	populated := Facts(remote.HostState{
+		OK:       true,
+		Snapshot: sessioncmd.Snapshot{Tools: []string{"hermes", "codex"}, DefaultTool: "hermes"},
+	})
+	if !slices.Equal(populated.Tools, []string{"hermes", "codex"}) || populated.DefaultTool != "hermes" {
+		t.Fatalf("populated = %#v %q", populated.Tools, populated.DefaultTool)
+	}
+
+	empty := Facts(remote.HostState{
+		OK:       true,
+		Snapshot: sessioncmd.Snapshot{Tools: []string{}},
+	})
+	if empty.Tools == nil || len(empty.Tools) != 0 {
+		t.Fatalf("empty tools = %#v, want non-nil empty slice", empty.Tools)
+	}
+
+	legacy := Facts(remote.HostState{OK: true})
+	if legacy.Tools != nil {
+		t.Fatalf("legacy tools = %#v, want nil", legacy.Tools)
+	}
+}

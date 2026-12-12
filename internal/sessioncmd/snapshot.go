@@ -7,14 +7,16 @@ import "time"
 const SnapshotVersion = 1
 
 // Snapshot is one host's inventory as another manager sees it: every row
-// in list order, its groups, and whether a manager is awake to deliver
-// queued messages there.
+// in list order, its groups, its enabled agent CLIs, and whether a manager
+// is awake to deliver queued messages there.
 type Snapshot struct {
 	Version      int        `json:"version"`
 	ManagerAwake bool       `json:"manager_awake"`
 	Sessions     []Session  `json:"sessions"`
 	Terminals    []Terminal `json:"terminals"`
 	Groups       []Group    `json:"groups"`
+	Tools        []string   `json:"tools"`
+	DefaultTool  string     `json:"default_tool,omitempty"`
 }
 
 // Snapshot lists this host's sessions and terminals, archived ones too, from
@@ -45,6 +47,14 @@ func (s *Sessions) Snapshot(sessionID string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
+	hidden, err := runtime.store.HiddenTools()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	chosen, err := runtime.store.DefaultTool()
+	if err != nil {
+		return Snapshot{}, err
+	}
 	names := make(map[string]string, len(stored))
 	for _, sess := range stored {
 		names[sess.ID] = sess.Name
@@ -55,6 +65,8 @@ func (s *Sessions) Snapshot(sessionID string) (Snapshot, error) {
 		Sessions:     make([]Session, 0),
 		Terminals:    make([]Terminal, 0),
 		Groups:       runtime.groupRows(groups, stored),
+		Tools:        runtime.cfg.EnabledAgentTools(hidden),
+		DefaultTool:  runtime.cfg.DefaultAgentTool(chosen, hidden),
 	}
 	for _, sess := range stored {
 		pane, running := panes[sess.ID]

@@ -20,7 +20,7 @@ The protocol is the remote host's own CLI, run over SSH as `agent-manager <comma
 
 | Need | Remote command |
 |---|---|
-| Inventory | `snapshot --json`: sessions, terminals, groups, and whether a manager is awake |
+| Inventory | `snapshot --json`: sessions, terminals, groups, enabled CLIs (and default CLI), and whether a manager is awake |
 | Start the manager | `serve --background` |
 | Read a screen | `read <id> --styled --json`, `terminal read <id> --styled --json`, keeping only its color sequences on this side; a host that predates `--styled` is read again without it |
 | Message an agent | `send --from=<sender> --json -- <id> <text>` |

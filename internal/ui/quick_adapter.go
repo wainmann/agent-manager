@@ -30,9 +30,10 @@ func (m *Model) openQuickModeWithReader(reader uipersist.Reader) tea.Cmd {
 	if m.rail.ShowArchived() {
 		return nil
 	}
-	names, index := m.cachedDefaultToolSelection()
+	target, _ := m.remoteTarget()
+	names, index, remoteEmpty := m.toolSelectionForHost(target.host)
 	if len(names) == 0 {
-		m.reportErr("no CLIs enabled: open settings (s), then CLIs, to turn some on")
+		m.reportErr(noCLIsEnabledMessage(target.host, remoteEmpty))
 		return nil
 	}
 	input := textarea.New()
@@ -71,13 +72,38 @@ func (m *Model) openQuickModeWithReader(reader uipersist.Reader) tea.Cmd {
 func (m *Model) applyCachedQuickDefaults() tea.Cmd {
 	q := m.quick()
 	before := q.Tool()
-	q.SetTools(m.cachedDefaultToolSelection())
+	names, index, remoteEmpty := m.toolSelectionForHost(q.Aim.Host)
+	if len(names) > 0 || remoteEmpty {
+		q.SetTools(names, index)
+	}
 	q.DefaultWorktree(m.cachedSpawnWorktreeDefault(m.quickTargetGroup()))
 	toolName := q.Tool()
-	if toolName == before || toolName == "" {
+	if toolName == before {
 		return nil
 	}
 	q.RestartChoice(m.spawnHost())
+	if toolName == "" {
+		return nil
+	}
+	return m.ensureCatalog(toolName)
+}
+
+// syncQuickHostTools switches the quick bar's enabled CLIs and choice when
+// the cursor moves between this machine and an SSH connection (or between
+// two connections).
+func (m *Model) syncQuickHostTools() tea.Cmd {
+	q := m.quick()
+	if q == nil {
+		return nil
+	}
+	q.ClosePick(m.quickBarHost())
+	names, index, _ := m.toolSelectionForHost(q.Aim.Host)
+	q.SetTools(names, index)
+	q.RestartChoice(m.spawnHost())
+	toolName := q.Tool()
+	if toolName == "" {
+		return nil
+	}
 	return m.ensureCatalog(toolName)
 }
 

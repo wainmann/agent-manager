@@ -141,9 +141,30 @@ func (m *Model) routeConnectionMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return routed(m, m.handleConnectionDialog(save))
 	}
 	if cmd, ok := m.ssh.Route(linkRoot{m}, msg); ok {
+		if refresh, isRefresh := msg.(uilink.RefreshMsg); isRefresh && refresh.Gen == m.ssh.Gen() {
+			cmd = tea.Batch(cmd, m.syncRemoteTools(refresh.Host))
+		}
 		return routed(m, cmd)
 	}
 	return nil, nil, false
+}
+
+// syncRemoteTools refreshes an open New Session form or quick bar aimed at
+// host once its snapshot arrives with enabled CLIs, unless the user already
+// picked a tool or worktree choice.
+func (m *Model) syncRemoteTools(host string) tea.Cmd {
+	var cmds []tea.Cmd
+	if f := m.form(); f != nil && f.Remote.Host == host && !f.DefaultsTouched() {
+		if cmd := m.applyCachedFormDefaults(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	if q := m.quick(); q != nil && q.Aim.Host == host && !q.DefaultsTouched() {
+		if cmd := m.applyCachedQuickDefaults(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	return tea.Batch(cmds...)
 }
 
 // handleConnectionDialog runs what the card asked: a cancel clears the

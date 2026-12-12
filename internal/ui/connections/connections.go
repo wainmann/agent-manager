@@ -26,6 +26,10 @@ type Host struct {
 	Groups       []Group
 	Sessions     []Session
 	Terminals    []Session
+	// Tools is nil when the host has not reported enabled CLIs (older
+	// version or not yet refreshed), and non-nil (possibly empty) once it has.
+	Tools       []string
+	DefaultTool string
 }
 
 type Group struct {

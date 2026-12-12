@@ -122,6 +122,14 @@ func (q *Bar) SetTools(names []string, index int) {
 
 func (q *Bar) RestartChoice(h spawn.ChoiceHost) { q.choice = spawn.NewChoice(h, q.Tool()) }
 
+// ClosePick closes an open model or effort sheet and returns focus to the
+// prompt when the bar moves to another host.
+func (q *Bar) ClosePick(h Host) {
+	if q.picking != PickNone {
+		q.closePick(h)
+	}
+}
+
 func (q *Bar) Choice() *spawn.Choice { return &q.choice }
 
 // Env is the environment profile a spawn launches under.
@@ -281,7 +289,11 @@ func (q *Bar) Submit(h Host) Request {
 func (q *Bar) SpawnRequest(h spawn.ChoiceHost, group, prompt string) (spawn.Request, bool) {
 	toolName := q.Tool()
 	if toolName == "" {
-		h.ReportErr("no tools configured")
+		if host := h.ChoiceRemoteHost(); host != "" {
+			h.ReportErr("no CLIs enabled on " + host + ": open settings (s), then CLIs, there to turn some on")
+		} else {
+			h.ReportErr("no tools configured")
+		}
 		return spawn.Request{}, false
 	}
 	picked, err := q.choice.Launch(h, toolName, "")

@@ -28,9 +28,10 @@ func (m *Model) openForm() tea.Cmd {
 }
 
 func (m *Model) openFormWithReader(reader uipersist.Reader) tea.Cmd {
-	tools, toolIndex := m.cachedDefaultToolSelection()
+	target, isRemote := m.remoteTarget()
+	tools, toolIndex, remoteEmpty := m.toolSelectionForHost(target.host)
 	if len(tools) == 0 {
-		m.reportErr("no CLIs enabled: open settings (s), then CLIs, to turn some on")
+		m.reportErr(noCLIsEnabledMessage(target.host, remoteEmpty))
 		return nil
 	}
 	prompt := promptField()
@@ -44,7 +45,7 @@ func (m *Model) openFormWithReader(reader uipersist.Reader) tea.Cmd {
 	f.SetDir(m.capturedGroupDefaultDir(m.selectedGroupPath()))
 	f.SeedWorktree(m.cachedSpawnWorktreeDefault(m.selectedGroupPath()))
 	f.Env().Seed(m.workspace.envProfiles, m.groupEnv(m.selectedGroupPath()))
-	if target, ok := m.remoteTarget(); ok {
+	if isRemote {
 		f.AimRemote(spawn.Remote{Host: target.host, Group: target.group})
 		f.Env().Seed(nil, "")
 		f.RestartChoice(m.spawnHost())
@@ -303,8 +304,11 @@ func (m *Model) handleCatalog(msg uilaunch.CatalogMsg) tea.Cmd {
 }
 
 // catalogToolActive reports whether the form or the quick bar shows the CLI
-// whose answer this is, which is what earns the update dialog.
+// whose answer this is on this machine, which is what earns the update dialog.
 func (m *Model) catalogToolActive(tool string) bool {
+	if m.spawnHost().ChoiceRemoteHost() != "" {
+		return false
+	}
 	return (m.form() != nil && m.formTool() == tool) || (m.quick() != nil && m.quickTool() == tool)
 }
 

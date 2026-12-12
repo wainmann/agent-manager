@@ -3,6 +3,7 @@ package link
 import (
 	"context"
 	"os/exec"
+	"slices"
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/remote"
@@ -126,6 +127,8 @@ func Facts(state remote.HostState) uiconnections.Host {
 	host := uiconnections.Host{
 		OK: state.OK, Failures: state.Failures, Attempted: state.Attempted,
 		ManagerAwake: state.Snapshot.ManagerAwake,
+		Tools:        slices.Clone(state.Snapshot.Tools),
+		DefaultTool:  state.Snapshot.DefaultTool,
 	}
 	if state.Err != nil {
 		host.Err, host.Trouble = state.Err.Error(), remote.TroubleOf(state.Err)

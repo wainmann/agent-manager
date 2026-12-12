@@ -195,6 +195,35 @@ func (m *Model) cachedDefaultToolSelection() ([]string, int) {
 	return m.cachedToolSelection(m.cachedHiddenTools(), "")
 }
 
+// toolSelectionForHost returns the enabled CLIs and default index for host
+// ("" for this machine). A connection whose snapshot reported its enabled CLIs
+// uses those instead of this machine's hidden_tools; an older or unrefreshed
+// connection falls back to this machine's list.
+func (m *Model) toolSelectionForHost(host string) (tools []string, index int, remoteEmpty bool) {
+	if host != "" {
+		if state, seen := m.ssh.Host(host); seen && state.Tools != nil {
+			if len(state.Tools) == 0 {
+				return nil, 0, true
+			}
+			names := slices.Clone(state.Tools)
+			index = slices.Index(names, state.DefaultTool)
+			if index < 0 {
+				index = 0
+			}
+			return names, index, false
+		}
+	}
+	names, idx := m.cachedDefaultToolSelection()
+	return names, idx, false
+}
+
+func noCLIsEnabledMessage(host string, remoteEmpty bool) string {
+	if remoteEmpty && host != "" {
+		return "no CLIs enabled on " + host + ": open settings (s), then CLIs, there to turn some on"
+	}
+	return "no CLIs enabled: open settings (s), then CLIs, to turn some on"
+}
+
 func (m *Model) cachedSpawnWorktreeDefault(group string) bool {
 	for g := group; g != ""; g = uirail.ParentGroup(g) {
 		switch m.workspace.groupWorktrees[g] {
@@ -386,7 +415,10 @@ func (m *Model) groupEffectivelyArchived(path string) bool {
 func (m *Model) applyCachedFormDefaults() tea.Cmd {
 	f := m.form()
 	before := f.Tool()
-	f.SetTools(m.cachedDefaultToolSelection())
+	tools, toolIndex, _ := m.toolSelectionForHost(f.Remote.Host)
+	if len(tools) > 0 {
+		f.SetTools(tools, toolIndex)
+	}
 	f.DefaultWorktree(m.cachedSpawnWorktreeDefault(m.selectedGroupPath()))
 	toolName := f.Tool()
 	if toolName == before || toolName == "" {
