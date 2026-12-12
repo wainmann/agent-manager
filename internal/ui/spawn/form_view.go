@@ -14,16 +14,36 @@ type fieldLine struct {
 	entry int
 }
 
-// LabelColumn is the columns before a field value: marker (2), label (13),
-// separator space (1).
-const LabelColumn = 16
+const (
+	fieldLabelWidth  = 13
+	fieldLabelChrome = 3
+)
+
+// FormLayout is the available body width of a form card.
+type FormLayout int
+
+func (l FormLayout) column(label string) int {
+	width := fieldLabelWidth
+	if int(l) < fieldLabelWidth+fieldLabelChrome+8 {
+		width = min(ansi.StringWidth(label), max(0, int(l)-fieldLabelChrome-5))
+	}
+	return width + fieldLabelChrome
+}
+
+func (l FormLayout) ValueWidth(label string) int {
+	return max(1, int(l)-l.column(label))
+}
+
+func (l FormLayout) InputWidth(label string) int {
+	return l.ValueWidth(label) - 3 // The input's prompt and cursor.
+}
 
 const savedListRows = 6
 
 // FormFacts are the root facts the form paints: the width a value has,
 // what the chosen directory allows, and the group picker the root holds.
 type FormFacts struct {
-	Width                          int
+	Layout                         FormLayout
 	WorktreeKnown, WorktreeCapable bool
 	// NoRepo is the worktree row of a directory that cannot host one.
 	NoRepo string
@@ -58,7 +78,7 @@ func (d *Form) View(h FormHost, facts FormFacts) (string, [][2]string) {
 		lines.Show(at, strings.Count(text, "\n"))
 	}
 	field := func(label, value string, id Field) {
-		add(FormField(st, label, value, d.focus == id), fieldLine{field: id, entry: -1})
+		add(facts.Layout.Field(st, label, value, d.focus == id), fieldLine{field: id, entry: -1})
 	}
 	field("name", st.Input(d.name), FieldName)
 
@@ -72,11 +92,11 @@ func (d *Form) View(h FormHost, facts FormFacts) (string, [][2]string) {
 		field("profile", value, FieldProfile)
 	}
 	if note, listed := ModelNote(h, toolName, st); !listed {
-		field("model", ansi.Wrap(note, facts.Width, ""), FieldModel)
+		field("model", ansi.Wrap(note, facts.Layout.ValueWidth("model"), ""), FieldModel)
 	} else {
 		field("model", ch.FilterView(st), FieldModel)
 		if d.focus == FieldModel && ch.sugg.open {
-			lines, entries := ch.ViewSuggestions(h, toolName, LabelColumn, facts.Width, ModelListRows, st)
+			lines, entries := ch.ViewSuggestions(h, toolName, facts.Layout.column("model"), facts.Layout.ValueWidth("model"), ModelListRows, st)
 			for i, line := range lines {
 				add(line+"\n", fieldLine{field: FieldModel, entry: entries[i]})
 			}
@@ -170,7 +190,7 @@ func (d *Form) savedRow(facts FormFacts) (string, bool) {
 	case d.savedLoading:
 		return "loading… (optional)", true
 	case d.savedErr != "":
-		return ansi.Wrap(d.savedErr, max(1, facts.Width), ""), true
+		return ansi.Wrap(d.savedErr, facts.Layout.ValueWidth("saved prompts"), ""), true
 	case len(d.saved) == 0:
 		return "", false
 	}
@@ -188,10 +208,11 @@ func (d *Form) savedDetails(facts FormFacts, room int) (string, presentation.Lin
 	if room <= 0 {
 		return "", lines
 	}
-	indent := strings.Repeat(" ", LabelColumn)
+	indent := strings.Repeat(" ", facts.Layout.column("saved prompts"))
+	width := facts.Layout.ValueWidth("saved prompts")
 	if d.savedList.Open() {
 		var b strings.Builder
-		for i, line := range d.savedList.Lines(facts.Width, min(savedListRows, room), facts.Styles) {
+		for i, line := range d.savedList.Lines(width, min(savedListRows, room), facts.Styles) {
 			b.WriteString(indent + line + "\n")
 			lines.Show(fieldLine{field: FieldSaved, entry: i}, 1)
 		}
@@ -202,13 +223,15 @@ func (d *Form) savedDetails(facts FormFacts, room int) (string, presentation.Lin
 		return "", lines
 	}
 	label := "Instructions: "
-	preview := SavedPreview(text, facts.Width-ansi.StringWidth(label))
-	line := facts.Styles.Subtle.Render(ansi.Truncate(label+preview, max(1, facts.Width), "…"))
+	preview := SavedPreview(text, width-ansi.StringWidth(label))
+	line := facts.Styles.Subtle.Render(ansi.Truncate(label+preview, width, "…"))
 	lines.Show(fieldLine{field: FieldSaved, entry: -1}, 1)
 	return indent + line + "\n", lines
 }
 
-func FormField(st Styles, label, value string, focused bool) string {
+func (l FormLayout) Field(st Styles, label, value string, focused bool) string {
+	column := l.column(label)
+	labelWidth := column - fieldLabelChrome
 	marker := "  "
 	style := st.Label
 	if focused {
@@ -217,9 +240,9 @@ func FormField(st Styles, label, value string, focused bool) string {
 	}
 	lines := strings.Split(value, "\n")
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("%s%s %s\n", marker, style.Width(LabelColumn-3).Render(label), lines[0]))
+	b.WriteString(fmt.Sprintf("%s%s %s\n", marker, style.Width(labelWidth).Render(ansi.Truncate(label, labelWidth, "…")), lines[0]))
 	for _, line := range lines[1:] {
-		b.WriteString(strings.Repeat(" ", LabelColumn) + line + "\n")
+		b.WriteString(strings.Repeat(" ", column) + line + "\n")
 	}
 	return b.String()
 }

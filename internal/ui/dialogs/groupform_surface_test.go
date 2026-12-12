@@ -19,6 +19,8 @@ type fakeRoot struct {
 
 func (r *fakeRoot) CardWidth(int) int { return r.width }
 
+func (r *fakeRoot) InnerWidth(width int) int { return CardInnerWidth(width) }
+
 func (r *fakeRoot) ReportErr(text string) { r.err = text }
 
 func (r *fakeRoot) EnvProfiles() []string { return nil }
