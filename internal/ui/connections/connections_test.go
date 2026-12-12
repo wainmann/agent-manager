@@ -109,3 +109,14 @@ func TestAQuietHostStaysSlowAcrossAListChange(t *testing.T) {
 		t.Fatal("a quiet host was polled on every pass after the list changed")
 	}
 }
+
+func TestAnUnevenPassStillPollsAChangedHostOnTheNextOne(t *testing.T) {
+	var c Connections
+	c.SetList([]remote.Connection{box})
+	start := time.Now()
+	c.StartPoll("box", start.Add(600*time.Millisecond))
+	c.Refreshed("box", c.Gen(), Host{OK: true})
+	if !c.StartPoll("box", start.Add(2100*time.Millisecond)) {
+		t.Fatal("a pass 1.5s after the last poll skipped a host whose rows changed")
+	}
+}

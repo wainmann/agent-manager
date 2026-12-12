@@ -45,8 +45,9 @@ type Session struct {
 const (
 	pollEvery   = 2 * time.Second
 	slowestPoll = 8 * time.Second
-	// pollSlack lets the workspace pass that arrives a moment early count.
-	pollSlack = 250 * time.Millisecond
+	// pollSlack lets a workspace pass that lands early count. Passes vary
+	// by hundreds of milliseconds, and one missed costs a whole pass.
+	pollSlack = pollEvery / 2
 )
 
 // poll is when a host's last refresh started and how long the host rests
