@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -54,7 +55,9 @@ func (e exitStatus) ExitCode() int { return int(e) }
 func gpuMove(t *testing.T, local *fakeSessions, answer func(words []string) ([]byte, []byte, error)) (moveLayer, *[][]string) {
 	t.Helper()
 	var calls [][]string
-	client := remote.New(t.TempDir(), remote.WithRunner(func(_ context.Context, argv []string) ([]byte, []byte, error) {
+	profile := t.TempDir()
+	t.Cleanup(func() { os.RemoveAll(remote.ControlDir(profile)) })
+	client := remote.New(profile, remote.WithRunner(func(_ context.Context, argv []string) ([]byte, []byte, error) {
 		words, err := remotetest.Words(argv)
 		if err != nil || words[0] != "agent-manager" {
 			t.Fatalf("remote command %q: %v", argv, err)

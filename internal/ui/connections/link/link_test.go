@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -77,7 +78,16 @@ func (f *ssh) taken() [][]string {
 
 func newClient(t *testing.T, fake *ssh) *remote.Client {
 	t.Helper()
-	return remote.New(t.TempDir(), remote.WithRunner(fake.run))
+	return testClient(t, remote.WithRunner(fake.run))
+}
+
+// testClient makes a client on a throwaway profile and removes the control
+// directory the first call creates under /tmp.
+func testClient(t *testing.T, opts ...remote.Option) *remote.Client {
+	t.Helper()
+	profile := t.TempDir()
+	t.Cleanup(func() { os.RemoveAll(remote.ControlDir(profile)) })
+	return remote.New(profile, opts...)
 }
 
 func listedState(t *testing.T, fake *ssh) State {
