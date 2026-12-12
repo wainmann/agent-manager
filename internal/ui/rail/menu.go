@@ -112,6 +112,7 @@ func (m Model) rowMenuItems(row treeRow) []menuItem {
 		}
 		return remoteMenuItems(row, create, connection, copyEntry, m.showArchived)
 	}
+	manage = append(manage, m.reorderMenuItems(row)...)
 	if m.showArchived {
 		return menuSections(manage, copyEntry, []menuItem{{label: "Restore", action: Restore}, remove})
 	}
@@ -196,6 +197,19 @@ func remoteMenuItems(row treeRow, create []menuItem, connection menuItem, copyEn
 	)
 }
 
+// reorderMenuItems offers the K and J steps the row can take from where it
+// stands; openMenu has already put the cursor on it.
+func (m Model) reorderMenuItems(row treeRow) []menuItem {
+	var items []menuItem
+	if _, ok := m.visibleReorderTarget(row, -1); ok {
+		items = append(items, menuItem{label: "Move up", action: MoveUp})
+	}
+	if _, ok := m.visibleReorderTarget(row, 1); ok {
+		items = append(items, menuItem{label: "Move down", action: MoveDown})
+	}
+	return items
+}
+
 func menuSections(sections ...[]menuItem) []menuItem {
 	var items []menuItem
 	for _, section := range sections {
@@ -260,6 +274,15 @@ func (m *Model) runMenuItem(index int) Decision {
 	m.cursor = rowIndex
 	selected := m.rows[rowIndex].selection()
 	decision := previewSelectionDecision(previous != rowIndex, selected)
+	if item.action == MoveUp || item.action == MoveDown {
+		delta := 1
+		if item.action == MoveUp {
+			delta = -1
+		}
+		reorder := m.requestReorder(delta)
+		reorder.SelectionChanged, reorder.SelectionEffect, reorder.Selection = decision.SelectionChanged, decision.SelectionEffect, selected
+		return reorder
+	}
 	decision.Intent = Intent{Kind: item.action, Target: selected, Copy: item.copy}
 	return decision
 }
@@ -335,6 +358,10 @@ func actionKind(action string) ActionKind {
 		return OpenReview
 	case keybind.CancelEnd:
 		return CancelEnd
+	case keybind.ReorderUp:
+		return MoveUp
+	case keybind.ReorderDown:
+		return MoveDown
 	default:
 		return NoAction
 	}

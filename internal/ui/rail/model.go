@@ -175,6 +175,8 @@ type Model struct {
 	listClickAt     time.Time
 	listClickKey    string
 	clickFocusKey   string
+	pressKey        string
+	doubleKey       string
 	showArchived    bool
 	hideEmptyGroups bool
 	filter          statusFilter
