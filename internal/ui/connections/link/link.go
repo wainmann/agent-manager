@@ -180,20 +180,27 @@ func (s *State) PollHost(host string) tea.Cmd {
 	if !s.StartRefresh(host, time.Now()) {
 		return nil
 	}
+	return s.refresh(host)
+}
+
+// Poll refreshes every connection whose own wait has passed. The workspace
+// poll calls it on every pass, off the update path.
+func (s *State) Poll() tea.Cmd {
+	var commands []tea.Cmd
+	now := time.Now()
+	for _, conn := range s.List() {
+		if s.StartPoll(conn.Name, now) {
+			commands = append(commands, s.refresh(conn.Name))
+		}
+	}
+	return tea.Batch(commands...)
+}
+
+func (s *State) refresh(host string) tea.Cmd {
 	client, gen := s.Client, s.Gen()
 	return func() tea.Msg {
 		return RefreshMsg{Host: host, Gen: gen, State: Facts(client.Refresh(context.Background(), host))}
 	}
-}
-
-// Poll refreshes every connection that has no refresh in flight. It rides
-// the workspace poll, off the update path.
-func (s *State) Poll() tea.Cmd {
-	var commands []tea.Cmd
-	for _, conn := range s.List() {
-		commands = append(commands, s.PollHost(conn.Name))
-	}
-	return tea.Batch(commands...)
 }
 
 // Follow tracks the selected row: a remote session or terminal it has not
@@ -244,7 +251,11 @@ func (s *State) Route(root Root, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		root.RebuildRows()
-		return root.SyncPreview(), true
+		var owed tea.Cmd
+		if s.TakeOwed(msg.Host) {
+			owed = s.PollHost(msg.Host)
+		}
+		return tea.Batch(root.SyncPreview(), owed), true
 
 	case PreviewMsg:
 		s.Preview.Apply(msg.Read, msg.Text, msg.Err)
