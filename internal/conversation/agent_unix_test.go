@@ -3,11 +3,14 @@
 package conversation
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/YoanWai/agent-manager/internal/tmux"
 
@@ -48,5 +51,25 @@ func TestReadAgentSeesTheEndedMark(t *testing.T) {
 	}
 	if running, err := agent.Running(); err != nil || running {
 		t.Fatalf("an ended agent runs = %v, %v", running, err)
+	}
+}
+
+// When an exited agent's PID is recycled to another user's process (such as a
+// system daemon or another Android app UID), kill(pid, 0) returns EPERM. That
+// process cannot be the launched agent, so Alive and Running must report false
+// without failing on an unreadable /proc/<pid>/stat or proc_pidinfo.
+func TestRunningTreatsAnotherUsersRecycledPIDAsNotRunning(t *testing.T) {
+	if err := syscall.Kill(1, 0); !errors.Is(err, syscall.EPERM) {
+		t.Skipf("PID 1 signal precondition not met (kill(1, 0) = %v, want EPERM)", err)
+	}
+	if Alive(1) {
+		t.Fatal("Alive(1) = true for another user's process, want false")
+	}
+	agent := Agent{PID: 1, Launch: 7, Recorded: time.Now()}
+	if running, err := agent.Running(); err != nil || running {
+		t.Fatalf("Running() for another user's PID = %v, %v; want false, nil", running, err)
+	}
+	if id, err := heldConversation(agent, antigravityConversation); err != nil || id != "" {
+		t.Fatalf("heldConversation() for another user's PID = %q, %v; want empty, nil", id, err)
 	}
 }
