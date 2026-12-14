@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // settings list prints the specs in this order; users and tests read it.
@@ -114,5 +115,16 @@ func TestAgentIconsRowWaitsForNerdFontSymbols(t *testing.T) {
 		if s.Key(key("down"), ctx); s.Field != want || shown != (want == FieldAgentIcons) {
 			t.Errorf("%s: row shown %v, down from symbols landed on %d, want %d", mode, shown, s.Field, want)
 		}
+	}
+}
+
+func TestSymbolsRowTakesTheCursorFromAHiddenAgentIconsRow(t *testing.T) {
+	s := openState(testContext())
+	s.GlyphMode, s.Field = presentation.GlyphModeAdvanced, FieldAgentIcons
+	view := viewContext()
+	view.InnerWidth = 80
+	body := s.View(view).Body
+	if want := presentation.GlyphsFor(view.GlyphMode).SelectionGlyph + " symbols"; !strings.Contains(ansi.Strip(body), want) {
+		t.Fatalf("no row reads %q:\n%s", want, body)
 	}
 }

@@ -122,6 +122,10 @@ func (s *State) View(ctx ViewContext) Frame {
 	if s.GlyphMode == presentation.GlyphModeNerd {
 		glyphLabel = "Nerd Font"
 	}
+	// A failed save can put the symbols back under the cursor.
+	if s.Field == FieldAgentIcons && s.hidden(FieldAgentIcons) {
+		s.Field = FieldGlyphs
+	}
 	palette := uitheme.Palettes[s.ThemeIndex]
 	symbolsRow := row(FieldGlyphs, label(FieldGlyphs), glyphLabel) + "  " + g.WorkingGlyph + " " + g.WaitingGlyph + " " + g.ReorderGrip + " " + g.BranchGlyph + " " + g.InboxGlyph
 	statusMarks := g.StatusGlyph("errored") + " " + g.StatusGlyph("dead")
@@ -141,10 +145,6 @@ func (s *State) View(ctx ViewContext) Frame {
 	s.envsHidden = len(ctx.Envs) == 0
 	if s.envsHidden && s.Field == FieldEnvs {
 		s.Field = FieldSetup
-	}
-	// A failed save can put the symbols back under the cursor.
-	if s.Field == FieldAgentIcons && s.hidden(FieldAgentIcons) {
-		s.Field = FieldGlyphs
 	}
 	fields := make([]int, 0, FieldCount)
 	lines := make([]string, 0, FieldCount)
