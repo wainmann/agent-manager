@@ -501,5 +501,5 @@ func (m *Model) contextGroup() string {
 // formField paints a labelled row of the New Session card, which the fork
 // dialog reads too.
 func (m *Model) formField(label, value string, focused bool) string {
-	return spawn.FormField(m.spawnStyles(), label, value, focused)
+	return m.formLayout().Field(m.spawnStyles(), label, value, focused)
 }

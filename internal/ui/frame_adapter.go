@@ -277,7 +277,8 @@ func (m *Model) CardSized(width int, title, body string, hint [][2]string) strin
 	box, hits := uiframe.Box(m.dialogRenderContext(), uiframe.LiveChrome(m.prefs.glyphMode), width, title, body, hint, uitheme.Paint)
 	frame := m.centerOnBackdrop(box)
 	card := &m.layout.card
-	card.bodyTop, card.bodyLeft, card.bodyWidth = card.top+uiframe.CardBodyRow, card.left+uiframe.CardBodyColumn, uiframe.CardInnerWidth(width)
+	width = card.right - card.left
+	card.bodyTop, card.bodyLeft, card.bodyWidth = card.top+uiframe.CardBodyRow, card.left+uiframe.CardBodyColumn(width), uiframe.CardInnerWidth(width)
 	m.placeKeys(hits, card.left, card.top)
 	return frame
 }

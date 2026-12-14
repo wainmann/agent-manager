@@ -4,7 +4,7 @@ import (
 	"errors"
 
 	remote "github.com/YoanWai/agent-manager/internal/remote/value"
-	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
+	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	"github.com/YoanWai/agent-manager/internal/ui/surface"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -22,8 +22,9 @@ type Surface struct {
 // Root is what the card reaches on the root beyond surface.Host: the tones
 // it paints from, its width, and the save and status line only the root runs.
 type Root interface {
-	Look() DialogView
+	Look(spawn.FormLayout) DialogView
 	CardWidth(cols int) int
+	InnerWidth(width int) int
 	// Save queues the write of a connection the dialog validated: it adds
 	// one when editing names none, else updates the one it names.
 	Save(gen uint64, editing string, next remote.Connection) tea.Cmd
@@ -73,8 +74,9 @@ func (s *Surface) Wheel(surface.Host, tea.KeyMsg) tea.Cmd { return nil }
 func (s *Surface) View(h surface.Host, _ string) string {
 	cols, _ := h.Size()
 	width := s.root.CardWidth(cols)
-	s.dialog.SyncWidths(uidialogs.FieldWidth(width))
-	card := s.dialog.View(s.root.Look())
+	layout := spawn.FormLayout(s.root.InnerWidth(width))
+	s.dialog.SyncWidths(layout)
+	card := s.dialog.View(s.root.Look(layout))
 	return h.CardSized(width, card.Title, card.Body, card.Hints)
 }
 

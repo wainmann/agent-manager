@@ -197,13 +197,12 @@ func (d *Form) savedKey(msg tea.KeyMsg) tea.Cmd {
 	return cmd
 }
 
-// SyncWidths fits the field widgets to the card so long values scroll
-// instead of clipping at the card edge. Inputs reserve 3 columns: their
-// "> " prompt plus the cursor cell that renders past the last character.
-func (d *Form) SyncWidths(inner int) {
-	presentation.FitInput(&d.name, inner-3)
-	presentation.FitInput(&d.dir, inner-3)
-	presentation.FitInput(&d.choice.filter, inner-3)
+// SyncWidths fits input scroll windows to the columns their labels leave.
+func (d *Form) SyncWidths(layout FormLayout) {
+	presentation.FitInput(&d.name, layout.InputWidth("name"))
+	presentation.FitInput(&d.dir, layout.InputWidth("dir"))
+	presentation.FitInput(&d.choice.filter, layout.InputWidth("model"))
+	presentation.FitInput(&d.choice.typedEffort, layout.InputWidth("effort"))
 }
 
 func (d *Form) Tool() string {

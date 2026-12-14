@@ -228,7 +228,7 @@ func (m *Model) viewFork(form *uidialogs.Fork) string {
 // syncForkFieldWidth fits an open fork card's name field to the card.
 func (m *Model) syncForkFieldWidth() {
 	if s, ok := surfaceOf[*uidialogs.ForkSurface](m); ok {
-		s.SetWidth(m.formValueWidth() - 3)
+		s.SetWidth(m.formLayout().InputWidth("name"))
 	}
 }
 

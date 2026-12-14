@@ -15,7 +15,7 @@ func TestCompatibleFormChoicesKeepValuesAndClickRows(t *testing.T) {
 	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {
 		st := savedStyles()
 		st.GlyphMode = mode
-		body, _ := d.View(h, FormFacts{Width: 80, Height: 40, Styles: st, Chrome: func([][2]string) int { return 6 }, WorktreeKnown: true, WorktreeCapable: true})
+		body, _ := d.View(h, FormFacts{Layout: 96, Height: 40, Styles: st, Chrome: func([][2]string) int { return 6 }, WorktreeKnown: true, WorktreeCapable: true})
 		plain := ansi.Strip(body)
 		left, right := "<", ">"
 		if mode == presentation.GlyphModeAdvanced {

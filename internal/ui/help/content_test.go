@@ -152,7 +152,7 @@ func TestContentFollowsCustomBindingLabels(t *testing.T) {
 
 func TestCardWidthPreservesCurrentPolicy(t *testing.T) {
 	for _, test := range []struct{ terminal, want int }{
-		{20, 92},
+		{27, 27},
 		{28, 24},
 		{60, 56},
 		{120, 92},

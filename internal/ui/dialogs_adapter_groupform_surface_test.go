@@ -1,13 +1,14 @@
 package ui
 
 import (
-	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	"strings"
 	"testing"
 
 	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
+	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	uisurface "github.com/YoanWai/agent-manager/internal/ui/surface"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // groupSurface is the open New Group card; a test that reads it without one
@@ -64,6 +65,30 @@ func TestGroupFormOpensFromTheNewGroupKey(t *testing.T) {
 	}
 	if !strings.Contains(preparedView(m), "New Group") {
 		t.Fatal("the frame does not show the card")
+	}
+}
+
+func TestGroupFormShowsItsDraftInANarrowCard(t *testing.T) {
+	m := openGroupFormModel(t)
+	m.groupSurface().SetDir("/src")
+	for _, width := range []int{27, 24, 28} {
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 34})
+		m.groupSurface().SetName("")
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("XYZ")})
+		view := ansi.Strip(preparedView(m))
+		for _, value := range []string{"name > XYZ", "path > /src", "parent root"} {
+			if !strings.Contains(view, value) {
+				t.Errorf("at %d columns, group form lost %q:\n%s", width, value, view)
+			}
+		}
+	}
+	m.Update(tea.WindowSizeMsg{Width: 1, Height: 34})
+	if view := ansi.Strip(preparedView(m)); !strings.Contains(view, "│") {
+		t.Errorf("one-column group dialog is invisible: %q", view)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 24, Height: 34})
+	if view := ansi.Strip(preparedView(m)); !strings.Contains(view, "> XYZ") {
+		t.Errorf("resizing lost the draft: %q", view)
 	}
 }
 

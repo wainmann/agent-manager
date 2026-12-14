@@ -6,6 +6,7 @@ import (
 	remote "github.com/YoanWai/agent-manager/internal/remote/value"
 	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
+	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -57,10 +58,10 @@ func field(placeholder string, limit int, value string) textinput.Model {
 func (d *Dialog) Gen() uint64 { return d.gen }
 
 // SyncWidths fits the fields to the card, so a long value scrolls.
-func (d *Dialog) SyncWidths(width int) {
-	presentation.FitInput(&d.name, width)
-	presentation.FitInput(&d.destination, width)
-	presentation.FitInput(&d.binary, width)
+func (d *Dialog) SyncWidths(layout spawn.FormLayout) {
+	presentation.FitInput(&d.name, layout.InputWidth("name"))
+	presentation.FitInput(&d.destination, layout.InputWidth("ssh to"))
+	presentation.FitInput(&d.binary, layout.InputWidth("binary"))
 }
 
 func (d *Dialog) Focus() int { return d.focus }

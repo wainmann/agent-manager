@@ -11,23 +11,29 @@ import (
 const (
 	CardPaddingX = 3
 	CardChromeX  = 2
-	// These place a card's body inside it: under the title edge and the blank
-	// row after it, past the left edge and the padding.
-	CardBodyRow    = 2
-	CardBodyColumn = 1 + CardPaddingX
+	CardBodyRow  = 2
+
+	cardMarginThreshold = 28
+	cardMarginX         = 4
+	minCardInnerWidth   = cardMarginThreshold - cardMarginX - CardChromeX - 2*CardPaddingX
 )
 
 type Fill func(s string, width int, bg string) string
 
 func CardWidthFor(cols int) int {
-	width := 64
-	if cols >= 28 && width > cols-4 {
-		width = cols - 4
+	if cols < cardMarginThreshold {
+		return cols
 	}
-	return width
+	return min(64, cols-cardMarginX)
 }
 
-func CardInnerWidth(width int) int { return width - CardChromeX - 2*CardPaddingX }
+func cardPadding(width int) int {
+	return min(CardPaddingX, max(0, (width-CardChromeX-minCardInnerWidth)/2))
+}
+
+func CardBodyColumn(width int) int { return 1 + cardPadding(width) }
+
+func CardInnerWidth(width int) int { return max(0, width-CardChromeX-2*cardPadding(width)) }
 
 // ChromeRows is the rows a card spends around its body: the title edge and
 // the blank under it, the blank above the hint, the hint's rule and its
@@ -63,9 +69,16 @@ type Chrome struct {
 // Box is a card's own lines, before the backdrop surrounds them, and the keys
 // its foot paints, from the card's own first row and column.
 func Box(ctx Context, chrome Chrome, width int, title, body string, hint [][2]string, fill Fill) ([]string, KeyHits) {
-	inner := CardInnerWidth(width)
-	pad := strings.Repeat(" ", CardPaddingX)
+	width = min(width, ctx.Width)
+	if width < 1 {
+		return nil, nil
+	}
 	edge := chrome.Border.Render("│")
+	if width == 1 {
+		return []string{fill(edge, width, chrome.Block)}, nil
+	}
+	inner := CardInnerWidth(width)
+	pad := strings.Repeat(" ", cardPadding(width))
 
 	row := func(line string) string {
 		return fill(edge+pad+presentation.PadRight(line, inner)+pad+edge, width, chrome.Block)
@@ -90,7 +103,13 @@ func Box(ctx Context, chrome Chrome, width int, title, body string, hint [][2]st
 	if len(hint) > 0 {
 		lines = append(lines, rule("├", "┤"))
 		foot := PaintInline(hint, inner, chrome.Cap)
-		hits = foot.Hits.Moved(CardBodyColumn, len(lines))
+		for _, hit := range foot.Hits {
+			if hit.X0 < inner {
+				hit.X1 = min(hit.X1, inner)
+				hits = append(hits, hit)
+			}
+		}
+		hits = hits.Moved(CardBodyColumn(width), len(lines))
 		for _, line := range strings.Split(foot.Text, "\n") {
 			lines = append(lines, row(line))
 		}
@@ -103,12 +122,12 @@ func Box(ctx Context, chrome Chrome, width int, title, body string, hint [][2]st
 // titleRow sets the title into the top edge, so the frame names the dialog
 // instead of spending a content row on it.
 func titleRow(width int, title string, chrome Chrome, fill Fill) string {
-	label := " " + chrome.Title.Render(title) + " "
-	dashes := width - 4 - lipgloss.Width(label)
-	if dashes < 0 {
-		dashes = 0
-	}
 	g := presentation.ChromeFor(chrome.Mode)
+	if width <= 6 {
+		return fill(chrome.Border.Render(g.TopLeftGlyph+strings.Repeat("─", width-CardChromeX)+g.TopRightGlyph), width, chrome.Block)
+	}
+	label := " " + chrome.Title.Render(ansi.Truncate(title, width-6, "…")) + " "
+	dashes := width - 4 - lipgloss.Width(label)
 	head := chrome.Border.Render(g.TopLeftGlyph+"──") + label + chrome.Border.Render(strings.Repeat("─", dashes)+g.TopRightGlyph)
 	return fill(head, width, chrome.Block)
 }

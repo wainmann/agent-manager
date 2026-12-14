@@ -42,6 +42,7 @@ type Lend struct{ Dir, Base, Env string }
 
 type GroupFormRoot interface {
 	CardWidth(cols int) int
+	InnerWidth(width int) int
 	ReportErr(text string)
 	// EnvProfiles are the defined environment profiles, in picker order.
 	EnvProfiles() []string
@@ -99,13 +100,8 @@ func NewGroupFormSurface(root GroupFormRoot, opts FormOptions) *GroupFormSurface
 	if s.remote.on() {
 		s.AimRemote(s.remote.Host)
 	}
-	s.SyncWidths(FieldWidth(root.CardWidth(opts.Cols)))
+	s.SyncWidths(spawn.FormLayout(root.InnerWidth(root.CardWidth(opts.Cols))).InputWidth("name"))
 	return s
-}
-
-// FieldWidth is the columns a text field scrolls in on a card of cardWidth.
-func FieldWidth(cardWidth int) int {
-	return CardInnerWidth(cardWidth) - spawn.LabelColumn - 3
 }
 
 func (s *GroupFormSurface) Parents() []spawn.GroupOption { return s.parents }
@@ -216,12 +212,14 @@ func (s *GroupFormSurface) apply() tea.Cmd {
 
 func (s *GroupFormSurface) View(h surface.Host, _ string) string {
 	cols, _ := h.Size()
-	s.SyncWidths(FieldWidth(s.root.CardWidth(cols)))
+	width := s.root.CardWidth(cols)
+	layout := spawn.FormLayout(s.root.InnerWidth(width))
+	s.SyncWidths(layout.InputWidth("name"))
 	parent := s.ParentPath()
 	view := GroupFormView{
 		GlyphMode: s.styles.GlyphMode,
 		Field: func(label, value string, focused bool) string {
-			return spawn.FormField(s.styles, label, value, focused)
+			return layout.Field(s.styles, label, value, focused)
 		},
 		Input:     s.styles.Input,
 		Badge:     groupBadge(s.styles),
@@ -238,7 +236,7 @@ func (s *GroupFormSurface) View(h surface.Host, _ string) string {
 		view.SuggestHints = pathSuggestHints(s.pc.Chosen, s.submitVerb(), s.styles.GlyphMode)
 	}
 	card := s.GroupForm.View(view)
-	return h.CardSized(s.root.CardWidth(cols), card.Title, card.Body, card.Hints)
+	return h.CardSized(width, card.Title, card.Body, card.Hints)
 }
 
 // Footer is empty: the card paints its own hints.

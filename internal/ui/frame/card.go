@@ -20,6 +20,9 @@ func CardChrome(width int, hint [][2]string, cap Cap, status bool) int {
 // status block the card would paint, empty when it paints none.
 func FlexCardWidth(cols int, title, body string, hint [][2]string, status string, cap Cap) int {
 	need := CardWidthFor(cols)
+	if cols < cardMarginThreshold {
+		return need
+	}
 	measure := func(s string) {
 		for _, line := range strings.Split(s, "\n") {
 			if w := lipgloss.Width(line) + CardChromeX + 2*CardPaddingX; w > need {
@@ -33,10 +36,7 @@ func FlexCardWidth(cols int, title, body string, hint [][2]string, status string
 	if status != "" {
 		measure(status)
 	}
-	if cols >= 28 && need > cols-4 {
-		need = cols - 4
-	}
-	return need
+	return min(need, cols-cardMarginX)
 }
 
 // Centered floats a block of pre-painted lines in the middle of a frame

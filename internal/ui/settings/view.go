@@ -78,16 +78,31 @@ func (s *State) View(ctx ViewContext) Frame {
 	if len(s.ToolNames) > 0 {
 		toolValue = s.ToolNames[s.ToolIndex]
 	}
-	lead := func(field int, name string) string {
+	compact := ctx.InnerWidth > 0 && ctx.InnerWidth < 28
+	labelWidth := 18
+	if compact {
+		labelWidth = max(0, ctx.InnerWidth-10)
+	}
+	leadWithWidth := func(field int, name string, labelStyle lipgloss.Style, width int) string {
 		marker := "  "
-		labelStyle := st.Value
 		if s.Field == field {
 			marker = st.Marker.Render(presentation.GlyphsFor(ctx.GlyphMode).SelectionGlyph + " ")
 			labelStyle = st.Focused
 		}
-		return marker + presentation.PadRight(labelStyle.Render(name), 18)
+		return marker + presentation.PadRight(labelStyle.Render(name), width)
+	}
+	lead := func(field int, name string) string {
+		return leadWithWidth(field, name, st.Value, labelWidth)
 	}
 	row := func(field int, name, value string) string {
+		if compact {
+			available := max(0, ctx.InnerWidth-3) // Focus marker and separator.
+			nameWidth := ansi.StringWidth(name)
+			valueWidth := min(ansi.StringWidth(value), max(available*2/3, available-nameWidth))
+			width := min(nameWidth, available-valueWidth)
+			return leadWithWidth(field, name, st.Value, width) + " " +
+				st.Value.Render(compactChoice(value, available-width))
+		}
 		return lead(field, name) + st.Subtle.Render(chrome.ChoiceLeftGlyph+" ") + st.Value.Render(value) + st.Subtle.Render(" "+chrome.ChoiceRightGlyph)
 	}
 	// An action row: enter runs it, so it carries no picker arrows.
@@ -96,22 +111,13 @@ func (s *State) View(ctx ViewContext) Frame {
 	}
 	// Report and suggest stay accent-colored even when unfocused so the
 	// actions read as a call-to-action among the picker rows above them.
-	ctaLead := func(field int, name string) string {
-		marker := "  "
-		labelStyle := st.Action
-		if s.Field == field {
-			marker = st.Marker.Render(presentation.GlyphsFor(ctx.GlyphMode).SelectionGlyph + " ")
-			labelStyle = st.Focused
-		}
-		return marker + presentation.PadRight(labelStyle.Render(name), 18)
-	}
 	ctaRow := func(field int, name, action string) string {
-		return ctaLead(field, name) + st.Key.Render(presentation.KeyLabel(ctx.GlyphMode, "↵")) + " " + st.ActionText.Render(action)
+		return leadWithWidth(field, name, st.Action, labelWidth) + st.Key.Render(presentation.KeyLabel(ctx.GlyphMode, "↵")) + " " + st.ActionText.Render(action)
 	}
 	label := func(field int) string { return byField[field].Row }
 	editorLine := row(FieldEditor, label(FieldEditor), s.Editor.Label())
 	if s.Editor.typing {
-		presentation.FitInput(&s.Editor.input, ctx.InnerWidth-21)
+		presentation.FitInput(&s.Editor.input, ctx.InnerWidth-labelWidth-3)
 		editorLine = lead(FieldEditor, label(FieldEditor)) + ctx.TextInput(s.Editor.input)
 	}
 	g := presentation.GlyphsFor(s.GlyphMode)
@@ -120,13 +126,16 @@ func (s *State) View(ctx ViewContext) Frame {
 		glyphLabel = "Advanced"
 	}
 	palette := uitheme.Palettes[s.ThemeIndex]
-	symbolsRow := row(FieldGlyphs, label(FieldGlyphs), glyphLabel) + "  " + g.WorkingGlyph + " " + g.WaitingGlyph + " " + g.ReorderGrip + " " + g.BranchGlyph
+	symbolsRow := row(FieldGlyphs, label(FieldGlyphs), glyphLabel)
+	if !compact {
+		symbolsRow += "  " + g.WorkingGlyph + " " + g.WaitingGlyph + " " + g.ReorderGrip + " " + g.BranchGlyph
+	}
 	statusMarks := g.StatusGlyph("errored") + " " + g.StatusGlyph("dead")
-	if ansi.StringWidth(symbolsRow+"  "+statusMarks) <= ctx.InnerWidth {
+	if !compact && ansi.StringWidth(symbolsRow+"  "+statusMarks) <= ctx.InnerWidth {
 		statusMark := lipgloss.NewStyle().Foreground(lipgloss.Color(palette.Errored))
 		symbolsRow += "  " + statusMark.Render(statusMarks)
 	}
-	if ctx.InnerWidth < 36 {
+	if !compact && ctx.InnerWidth < 36 {
 		style := st.Value
 		if s.Field == FieldGlyphs {
 			style = st.Key
@@ -150,7 +159,11 @@ func (s *State) View(ctx ViewContext) Frame {
 		case FieldTool:
 			lines = append(lines, row(FieldTool, label(FieldTool), toolValue))
 		case FieldTheme:
-			lines = append(lines, row(FieldTheme, label(FieldTheme), palette.Name)+"  "+themeSwatch(palette))
+			themeRow := row(FieldTheme, label(FieldTheme), palette.Name)
+			if !compact {
+				themeRow += "  " + themeSwatch(palette)
+			}
+			lines = append(lines, themeRow)
 		case FieldGlyphs:
 			lines = append(lines, symbolsRow)
 		case FieldReviewScope:
@@ -228,6 +241,16 @@ func (s *State) View(ctx ViewContext) Frame {
 		}
 	}
 	return Frame{Card: Flex, Title: presentation.GlyphsFor(ctx.GlyphMode).SettingsGlyph + " Settings", Body: s.fitRows(ctx, fields, lines, hint), Hints: hint}
+}
+
+// Keep suffixes that distinguish choices such as light and dark palettes.
+func compactChoice(value string, width int) string {
+	cells := ansi.StringWidth(value)
+	if cells <= width || width <= 1 {
+		return ansi.Truncate(value, width, "…")
+	}
+	tail := (width + 1) / 2
+	return ansi.Truncate(value, width-tail-1, "") + "…" + ansi.TruncateLeft(value, cells-tail, "")
 }
 
 // fitRows windows the rows that fit, held still while the focused row stays
