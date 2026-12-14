@@ -117,6 +117,7 @@ rules = [
 # so the model, the MCP config and the session id reach it only through a
 # private server
 command = "opencode --standalone"
+icon = "\U000F0A14"
 session_report = "opencode"
 # opencode mints its own session id; capture it after launch and resume it
 session_store = "opencode"
@@ -279,6 +280,7 @@ rules = [
 
 [tools.grok]
 command = "grok"
+icon = "\uEB72"
 session_report = "grok"
 # runs inline while the manager's control client is attached, and keeps its
 # scrollback through a height shrink
@@ -330,6 +332,7 @@ rules = [
 
 [tools.gemini]
 command = "gemini"
+icon = "\uF51B"
 session_report = "gemini"
 # revive (v) launches a new session with this id, so it can later resume
 # that exact conversation regardless of what else ran in the directory
@@ -388,6 +391,7 @@ rules = [
 # Antigravity CLI (agy), Google's successor to Gemini CLI
 [tools.antigravity]
 command = "agy"
+icon = "\U000F0C50"
 # 1.3.4 is the first agy that takes a model's base id without --effort.
 minimum_version = "1.3.4"
 session_report = "antigravity"
@@ -578,6 +582,7 @@ rules = [
 
 [tools.command-code]
 command = "cmd"
+icon = "\U000F0633"
 session_report = "command-code"
 # command-code mints its own session id; capture it after launch and resume it
 session_store = "command-code"
@@ -655,6 +660,7 @@ rules = [
 
 [tools.kiro]
 command = "kiro-cli chat"
+icon = "\uEEFE"
 # 3.x runs the V3 terminal UI these rules read.
 minimum_version = "3.1.0"
 session_report = "none"
