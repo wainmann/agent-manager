@@ -641,6 +641,7 @@ rules = [
 
 [tools.cursor]
 command = "cursor-agent"
+icon = "\uEC5C"
 session_report = "none"
 # Cursor mints the chat id after launch. The capturer reads meta.json.
 session_store = "cursor"

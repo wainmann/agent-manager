@@ -51,8 +51,8 @@ func TestGlyphHandleGeometry(t *testing.T) {
 }
 
 func TestAgentIconsLeadTheNameAndLeaveNoGapWithoutOne(t *testing.T) {
-	icons := map[string]string{"claude": "\uEC82", "cursor": ""}
-	for tool, want := range map[string]string{"claude": "\uEC82 notes", "cursor": "notes"} {
+	icons := map[string]string{"claude": "\uEC82", "muse": ""}
+	for tool, want := range map[string]string{"claude": "\uEC82 notes", "muse": "notes"} {
 		row := treeRow{kind: SessionRow, sess: Session{ID: "one", Name: "notes", Tool: tool, Status: "idle"}}
 		for _, shown := range []map[string]string{icons, nil} {
 			r := renderer{model: Model{rows: []treeRow{row}}, ctx: RenderContext{GlyphMode: presentation.GlyphModeNerd, AgentIcons: shown, Width: 60, Theme: theme.Palettes[0]}, palette: newPalette(theme.Palettes[0]), frame: Frame{Handles: map[string]int{}}}
