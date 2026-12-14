@@ -93,7 +93,8 @@ func TestSettingsTogglesListDensity(t *testing.T) {
 	if m.settingsCard().State().ComfortableRows {
 		t.Fatal("settings should open on compact by default")
 	}
-	for i := 0; i < uisettings.FieldDensity; i++ {
+	// The agent icons row waits for the Nerd Font symbols.
+	for range uisettings.FieldDensity - 1 {
 		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
 	}
 	if m.settingsCard().State().Field != uisettings.FieldDensity {

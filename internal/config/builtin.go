@@ -21,6 +21,7 @@ const builtinTools = `# Rules are matched top-down against the visible pane text
 
 [tools.claude]
 command = "claude"
+icon = "\uEC82"
 session_report = "claude"
 # revive (v) launches a new session with this id, so it can later resume
 # that exact conversation regardless of what else ran in the directory
@@ -186,6 +187,7 @@ rules = [
 
 [tools.codex]
 command = "codex"
+icon = "\uEC81"
 session_report = "codex"
 # codex mints its own session id; capture it after launch and resume it
 session_store = "codex"
@@ -431,6 +433,7 @@ rules = [
 [tools.hermes]
 # The classic REPL exposes stable prompt markers for status and prompt delivery.
 command = "hermes --cli"
+icon = "\U000F0702"
 session_report = "hermes"
 # Hermes creates its session id on first input and records it in state.db.
 session_store = "hermes"
@@ -486,6 +489,7 @@ input_prefix = "(?m)^\\s*(?:(?:\\S+\\s+){0,3}[❯>$#›»→%➜]|PS [^\\n>]*>)\
 
 [tools.pi]
 command = "pi"
+icon = "\uE22C"
 # 0.84.3 is the first pi whose set_model stays in the session. Earlier
 # releases save every model the catalog asks about as the user's default.
 minimum_version = "0.84.3"
@@ -680,6 +684,7 @@ rules = [
 
 [tools.copilot]
 command = "copilot"
+icon = "\uEC1E"
 # 1.0.51 is the first release whose --session-id starts a new session under
 # the id it is given.
 minimum_version = "1.0.51"

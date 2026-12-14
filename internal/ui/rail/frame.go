@@ -50,7 +50,9 @@ type Rect struct {
 }
 
 type RenderContext struct {
-	GlyphMode       presentation.GlyphMode
+	GlyphMode presentation.GlyphMode
+	// AgentIcons is each tool's icon, nil when rows paint none.
+	AgentIcons      map[string]string
 	Width           int
 	Height          int
 	TerminalWidth   int
