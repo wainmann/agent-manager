@@ -222,22 +222,31 @@ func TestHookWaitingHoldsOverRedrawnClaudeDialogs(t *testing.T) {
 	}
 }
 
-// A reply quoting the form's header sits at the form's own indent, but under
-// its bullet rather than the form's top border, so the turn still runs.
-func TestQuotedElicitationHeaderIsNoForm(t *testing.T) {
+// A reply quoting a dialog sits at the dialog's own indent, but under its
+// bullet rather than the dialog's top border, so the turn still runs.
+func TestQuotedDialogIsNoDialog(t *testing.T) {
 	m := buildModel(t)
 	defaultEngine(t, m)
 	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
 	sess := store.Session{ID: "hooked-quote", Tool: "claude", Status: status.Finished}
 	writeHookStatus(t, m, sess.ID, status.Finished)
 
-	// real capture, Claude Code 2.1.332, while its Stop hooks run
-	pane := "❯ Write a code block holding: MCP server “elicit” requests your input, then run du -s /usr/share\n" +
-		"  Listed 1 directory\n● Here is the required line, followed by the disk usage check.\n" +
-		"  MCP server “elicit” requests your input\n  du -s /usr/share reports 1,788,208 units for /usr/share.\n" +
-		"✢ Creating… (running Stop hooks… 2/3 · 4s · ↓ 176 tokens)\n────\n❯ \n────\n  -- INSERT -- ⏵⏵ auto mode on"
-	if got := deriveStatus(t, m, sess, pane, true); got != status.Working {
-		t.Fatalf("quoted elicitation header = %q, want working", got)
+	for name, quote := range map[string]string{
+		"elicitation header": "  MCP server “elicit” requests your input",
+		"question title":     "  Ask · Pet",
+		"question tabs":      "  Ask  Pet ✔   Colors   Size   Submit",
+		"fullscreen plan":    "   Ready to code?",
+		"key hint":           "  enter to confirm · esc to cancel",
+	} {
+		// real capture with the elicitation header, Claude Code 2.1.332, while
+		// its Stop hooks run
+		pane := "❯ Write a code block holding a dialog's line, then run du -s /usr/share\n" +
+			"  Listed 1 directory\n● Here is the required line, followed by the disk usage check.\n" +
+			quote + "\n  du -s /usr/share reports 1,788,208 units for /usr/share.\n" +
+			"✢ Creating… (running Stop hooks… 2/3 · 4s · ↓ 176 tokens)\n────\n❯ \n────\n  -- INSERT -- ⏵⏵ auto mode on"
+		if got := deriveStatus(t, m, sess, pane, true); got != status.Working {
+			t.Errorf("quoted %s = %q, want working", name, got)
+		}
 	}
 }
 
