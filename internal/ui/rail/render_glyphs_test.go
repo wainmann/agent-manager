@@ -154,7 +154,7 @@ func TestPortableGlyphsPreserveUserTextAndSpinnerGeometry(t *testing.T) {
 					} else if nameX != x || handleX != handle {
 						t.Fatal("spinner moved name or handle")
 					}
-					if !strings.Contains(head, g.InboxGlyph+"12") {
+					if !strings.Contains(head, g.InboxGlyph+" 12") {
 						t.Fatal("inbox glyph missing")
 					}
 				}

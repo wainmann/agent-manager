@@ -108,7 +108,7 @@ func markHelpRows(list keybind.Table, glyphs Glyphs) [][2]string {
 		{g.StatusGlyph("errored") + " errored", "the tool reported an error"},
 		{g.StatusGlyph("dead") + " dead", "the tmux session is gone"},
 		{g.StartingGlyph + " starting", "the pane is still launching; its row mark spins"},
-		{g.InboxGlyph + "N", "messages from another agent, held until this one is at rest"},
+		{g.InboxGlyph + " N", "messages from another agent, held until this one is at rest"},
 		{g.ReorderGrip, "drag handle; click, then use arrows to move, enter to drop"},
 		{g.BranchGlyph, "worktree branch or conversation fork"},
 		{g.GroupClosedGlyph + " / " + g.GroupOpenGlyph, "collapsed / expanded group"},

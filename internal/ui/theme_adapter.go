@@ -112,7 +112,7 @@ func padRight(s string, width int) string {
 // inboxBadge marks a session another agent has messages waiting for, in
 // the manager's own accent so it cannot be read as a state the agent is in.
 func inboxBadge(g presentation.GlyphSet, count int) string {
-	return uitheme.InboxBadgeStyle().Render(g.InboxGlyph + strconv.Itoa(count))
+	return uitheme.InboxBadgeStyle().Render(g.InboxGlyph + " " + strconv.Itoa(count))
 }
 
 // afterTurnGlyph makes a requested archive or kill visible while the agent

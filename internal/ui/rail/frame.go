@@ -194,7 +194,7 @@ func (p palette) keyCap(key, label string) string {
 }
 
 func (p palette) inbox(g presentation.GlyphSet, count int) string {
-	return p.inboxBadge.Render(g.InboxGlyph + strconv.Itoa(count))
+	return p.inboxBadge.Render(g.InboxGlyph + " " + strconv.Itoa(count))
 }
 
 func paint(text string, width int, bg string) string {
