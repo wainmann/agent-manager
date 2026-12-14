@@ -92,6 +92,7 @@ func IsolateAgentHome() (cleanup func(), err error) {
 	for _, key := range []string{
 		"CLAUDE_CONFIG_DIR", "CODEX_HOME", "CURSOR_CONFIG_DIR", "GEMINI_CLI_HOME", "GROK_HOME",
 		"HERMES_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR",
+		"XDG_CONFIG_HOME", "XDG_DATA_HOME",
 	} {
 		os.Unsetenv(key)
 	}
