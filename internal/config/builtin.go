@@ -258,6 +258,7 @@ rules = [
 
 [tools.muse]
 command = "muse"
+icon = "\U000F0387"
 session_report = "muse"
 session_store = "muse"
 resume_by_id_command = "muse resume {id}"
@@ -545,6 +546,7 @@ rules = [
 
 [tools.omp]
 command = "omp"
+icon = "\uE22C"
 session_report = "omp"
 # omp mints its own UUIDv7 and writes the session file once the first
 # reply lands; capture it from ~/.omp/agent/sessions and resume it
