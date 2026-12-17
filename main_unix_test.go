@@ -108,7 +108,7 @@ func TestStderrStaysOffTheScreenWhileTheUIRuns(t *testing.T) {
 		go func() {
 			time.Sleep(2 * time.Second)
 			child := exec.Command("sh", "-c", "echo stray-child-line >&2")
-			child.Stderr = os.NewFile(2, "stderr")
+			child.Stderr = os.Stderr
 			if err := child.Run(); err != nil {
 				panic(err)
 			}
