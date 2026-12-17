@@ -174,11 +174,20 @@ type Pane struct {
 	Height    int
 	Panes     int
 	AltScreen bool
+	// Attached is true when a non-control interactive client is attached to
+	// the session, so the preview resizer leaves its window to that client.
+	Attached bool
+	// AutoSized is true when the agent window's window-size is not manual
+	// (e.g. latest or largest), which distinguishes an external attach+detach
+	// between polls from manual resize-window drift that Seed preserves.
+	AutoSized bool
 	// TTY is the pane's tty device ("/dev/pts/3"), which omp keys the
 	// session it runs by.
 	TTY  string
 	Path string
 }
+
+const panesFormat = "#{session_name} #{pane_index} #{pane_pid} #{pane_width} #{pane_height} #{window_panes} #{alternate_on} #{pane_tty} #{pane_current_path}"
 
 // Panes returns every managed session's agent pane in a single tmux call,
 // which doubles as a liveness check: a session absent from the map is gone.
@@ -189,16 +198,42 @@ type Pane struct {
 // first pane 0 of a session is the one in its first window, since panes
 // list in window order.
 func (d *Driver) Panes() (map[string]Pane, error) {
-	out, err := d.command("list-panes", "-a", "-F", "#{session_name} #{pane_index} #{pane_pid} #{pane_width} #{pane_height} #{window_panes} #{alternate_on} #{pane_tty} #{pane_current_path}").CombinedOutput()
+	panesOut, clientsOut, windowsOut, err := d.listPanes()
 	if err != nil {
-		// A server with no session in it, as the startup list-keys leaves
-		// for a moment, answers "no current target".
-		if noServer(string(out)) || strings.Contains(string(out), "no current target") {
-			return map[string]Pane{}, nil
-		}
-		return nil, fmt.Errorf("tmux list-panes: %w: %s", err, strings.TrimSpace(string(out)))
+		return nil, err
 	}
-	return parsePanes(string(out)), nil
+	panes := parsePanes(panesOut)
+	markInteractiveClients(panes, clientsOut)
+	markAutoSizedWindows(panes, windowsOut)
+	return panes, nil
+}
+
+func markInteractiveClients(panes map[string]Pane, out string) {
+	for _, line := range strings.Split(out, "\n") {
+		name, control, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok || !strings.HasPrefix(name, prefix) || control != "0" {
+			continue
+		}
+		id := strings.TrimPrefix(name, prefix)
+		if pane, ok := panes[id]; ok {
+			pane.Attached = true
+			panes[id] = pane
+		}
+	}
+}
+
+func markAutoSizedWindows(panes map[string]Pane, out string) {
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 3 || !strings.HasPrefix(fields[0], prefix) || fields[1] != "1" || fields[2] == "manual" {
+			continue
+		}
+		id := strings.TrimPrefix(fields[0], prefix)
+		if pane, ok := panes[id]; ok {
+			pane.AutoSized = true
+			panes[id] = pane
+		}
+	}
 }
 
 func parsePanes(out string) map[string]Pane {

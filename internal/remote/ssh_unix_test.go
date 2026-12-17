@@ -129,3 +129,85 @@ func TestAttachScriptTakesBackTheHostsRequest(t *testing.T) {
 		}
 	}
 }
+
+// attachScript restores automatic window sizing before attaching (falling back
+// from latest to largest for tmux 3.0 servers) so a manual size left by the
+// host's preview or focus does not constrain the remote terminal. Expected
+// latest rejections stay quiet, while a fallback failure is reported before
+// attach-session runs and keeps its exit status.
+func TestAttachScriptRestoresWindowSizeBeforeAttach(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "calls")
+	fake := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$*\" >> \"$LOG\"\n" +
+		"case \"$*\" in\n" +
+		"*\"window-size latest\"*) [ \"$REJECT_LATEST\" = 1 ] && { echo 'unknown value: latest' >&2; exit 1; } ;;\n" +
+		"*\"window-size largest\"*) [ \"$REJECT_LARGEST\" = 1 ] && { echo 'largest failed' >&2; exit 1; } ;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name          string
+		rejectLatest  string
+		rejectLargest string
+		wantPrefix    []string
+		wantStderr    string
+	}{
+		{
+			name:          "latest",
+			rejectLatest:  "0",
+			rejectLargest: "0",
+			wantPrefix: []string{
+				"-u -L agentmgr set-window-option -t am_ab12 window-size latest",
+				"-u -L agentmgr attach-session -t am_ab12",
+			},
+		},
+		{
+			name:          "largest fallback",
+			rejectLatest:  "1",
+			rejectLargest: "0",
+			wantPrefix: []string{
+				"-u -L agentmgr set-window-option -t am_ab12 window-size latest",
+				"-u -L agentmgr set-window-option -t am_ab12 window-size largest",
+				"-u -L agentmgr attach-session -t am_ab12",
+			},
+		},
+		{
+			name:          "largest failure reported",
+			rejectLatest:  "1",
+			rejectLargest: "1",
+			wantPrefix: []string{
+				"-u -L agentmgr set-window-option -t am_ab12 window-size latest",
+				"-u -L agentmgr set-window-option -t am_ab12 window-size largest",
+				"-u -L agentmgr attach-session -t am_ab12",
+			},
+			wantStderr: "largest failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			os.Remove(logPath)
+			cmd := exec.Command("sh", "-c", attachScript("ab12"))
+			cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "LOG="+logPath, "REJECT_LATEST="+tc.rejectLatest, "REJECT_LARGEST="+tc.rejectLargest)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("attachScript: %v: %s", err, out)
+			}
+			if tc.wantStderr == "" && len(out) != 0 {
+				t.Fatalf("unexpected output: %q", out)
+			}
+			if tc.wantStderr != "" && (!strings.Contains(string(out), tc.wantStderr) || strings.Contains(string(out), "unknown value: latest")) {
+				t.Fatalf("output = %q, want %q without latest rejection", out, tc.wantStderr)
+			}
+			raw, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := strings.Split(strings.TrimSpace(string(raw)), "\n")
+			if len(calls) < len(tc.wantPrefix) || !slices.Equal(calls[:len(tc.wantPrefix)], tc.wantPrefix) {
+				t.Fatalf("calls = %q, want prefix %q", calls, tc.wantPrefix)
+			}
+		})
+	}
+}

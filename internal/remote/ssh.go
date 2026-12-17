@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -202,17 +203,22 @@ const (
 	exitAttachEditor = 121
 )
 
-// attachScript attaches to the session on the host's tmux server. The host's
-// in-session review and editor keys leave their request on that server and
-// detach, and the host's own manager would carry it out the next time one
-// of its attaches ends there, so the script takes it back and reports it in
-// its exit status instead.
+// attachScript restores automatic window sizing before attaching to the
+// session on the host's tmux server, so a window the host's manager pinned to
+// manual for preview or focus fills the remote terminal (matching
+// tmux.Driver.PrepareAttach). The host's in-session review and editor keys
+// leave their request on that server and detach, and the host's own manager
+// would carry it out the next time one of its attaches ends there, so the
+// script takes it back and reports it in its exit status instead.
 func attachScript(id string) string {
 	tmux := []string{"tmux", "-u", "-L", "agentmgr"}
-	attach := quoteWords(append(tmux, "attach-session", "-t", "am_"+id))
-	show := quoteWords(append(tmux, "show-options", "-gqv", "@am_request"))
-	unset := quoteWords(append(tmux, "set-option", "-gu", "@am_request"))
-	return attach + `; s=$?; r=$(` + show + ` 2>/dev/null); [ -n "$r" ] && ` + unset + ` 2>/dev/null; ` +
+	session := "am_" + id
+	latest := quoteWords(append(slices.Clone(tmux), "set-window-option", "-t", session, "window-size", "latest"))
+	largest := quoteWords(append(slices.Clone(tmux), "set-window-option", "-t", session, "window-size", "largest"))
+	attach := quoteWords(append(slices.Clone(tmux), "attach-session", "-t", session))
+	show := quoteWords(append(slices.Clone(tmux), "show-options", "-gqv", "@am_request"))
+	unset := quoteWords(append(slices.Clone(tmux), "set-option", "-gu", "@am_request"))
+	return latest + ` 2>/dev/null || ` + largest + `; ` + attach + `; s=$?; r=$(` + show + ` 2>/dev/null); [ -n "$r" ] && ` + unset + ` 2>/dev/null; ` +
 		`case "$r" in review) exit ` + strconv.Itoa(exitAttachReview) + `;; editor) exit ` + strconv.Itoa(exitAttachEditor) + `;; esac; exit $s`
 }
 

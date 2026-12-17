@@ -1,11 +1,16 @@
 package tmux
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
-	"strconv"
 	"strings"
 )
+
+// ErrClientAttached is returned by Resize when an interactive client is
+// attached to the session, so callers do not record the skipped size as
+// applied in their geometry cache.
+var ErrClientAttached = errors.New("session has an interactive client attached")
 
 func (d *Driver) AttachCommand(id string) *exec.Cmd {
 	return d.command("attach-session", "-t", sessionName(id))
@@ -14,15 +19,23 @@ func (d *Driver) AttachCommand(id string) *exec.Cmd {
 // Resize pins a detached session's window to the given dimensions so its
 // preview capture fits the manager's preview panel. resize-window forces
 // window-size to manual, which is what keeps the detached window fixed;
-// PrepareAttach flips it back to auto before a client attaches so the
-// window fills the terminal instead of leaving a dotted overlay gap.
+// PrepareAttach and the client-attached hook flip it back to auto when an
+// interactive client attaches, and Resize skips sessions while one is attached
+// so host previews never pull a live remote or local attach back to manual.
 func (d *Driver) Resize(id string, width, height int) error {
 	if width <= 0 || height <= 0 {
 		return nil
 	}
-	panes, windowWidth, windowHeight, paneWidth, paneHeight, err := d.geometry(id)
+	panes, windowWidth, windowHeight, paneWidth, paneHeight, attached, err := d.geometry(id)
 	if err != nil {
 		return err
+	}
+	interactive, err := d.hasInteractiveClient(id, attached)
+	if err != nil {
+		return err
+	}
+	if interactive {
+		return ErrClientAttached
 	}
 	// A window the agent split shares its geometry with the teammate panes,
 	// so pinning it to the box leaves the pane the preview draws at a
@@ -40,32 +53,23 @@ func (d *Driver) Resize(id string, width, height int) error {
 	} else {
 		windowWidth, windowHeight = width, height
 	}
-	if _, err := d.run("resize-window", "-t", windowTarget(id),
-		"-x", strconv.Itoa(windowWidth), "-y", strconv.Itoa(windowHeight)); err != nil {
-		return err
-	}
-	if !split {
-		return nil
-	}
-	_, err = d.run("resize-pane", "-t", PaneTarget(id), "-x", strconv.Itoa(width), "-y", strconv.Itoa(height))
-	return err
+	return d.resizeWindow(id, windowWidth, windowHeight, width, height, split)
 }
 
 // geometry reports how many panes share the agent's window, the window's
-// size and the agent pane's own, which is what a resize needs to tell the
-// teammates' share of the window from the pane the preview draws.
-func (d *Driver) geometry(id string) (panes, windowWidth, windowHeight, paneWidth, paneHeight int, err error) {
-	out, err := d.run("display-message", "-p", "-t", PaneTarget(id),
-		"#{window_panes} #{window_width} #{window_height} #{pane_width} #{pane_height}")
+// size, the agent pane's own, and how many clients are attached to the
+// session.
+func (d *Driver) geometry(id string) (panes, windowWidth, windowHeight, paneWidth, paneHeight, attached int, err error) {
+	out, err := d.run("display-message", "-p", "-t", PaneTarget(id), geometryFormat)
 	if err != nil {
-		return 0, 0, 0, 0, 0, err
+		return 0, 0, 0, 0, 0, 0, err
 	}
 	line := strings.TrimSpace(out)
-	if _, err := fmt.Sscanf(line, "%d %d %d %d %d",
-		&panes, &windowWidth, &windowHeight, &paneWidth, &paneHeight); err != nil {
-		return 0, 0, 0, 0, 0, fmt.Errorf("tmux geometry %q for session %s: %w", line, id, err)
+	if _, err := fmt.Sscanf(line, "%d %d %d %d %d %d",
+		&panes, &windowWidth, &windowHeight, &paneWidth, &paneHeight, &attached); err != nil {
+		return 0, 0, 0, 0, 0, 0, fmt.Errorf("tmux geometry %q for session %s: %w", line, id, err)
 	}
-	return panes, windowWidth, windowHeight, paneWidth, paneHeight, nil
+	return panes, windowWidth, windowHeight, paneWidth, paneHeight, attached, nil
 }
 
 // PrepareAttach restores automatic window sizing so the session fills the
