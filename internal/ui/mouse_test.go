@@ -1984,6 +1984,10 @@ func TestBackdropClickClosesACardTheWayEscDoes(t *testing.T) {
 		{"help", func(m *Model) { m.openHelp() }},
 		{"messages", func(m *Model) { m.openNotices("") }},
 		{"settings", func(m *Model) { m.applyCmd(t, m.openSettings()) }},
+		{"settings section", func(m *Model) {
+			m.applyCmd(t, m.openSettings())
+			m.settingsCard().State().Show(uisettings.FieldLayout)
+		}},
 		{"confirm", func(m *Model) {
 			m.openConfirm(confirmTarget{prompt: uidialogs.Confirm{Action: uidialogs.ConfirmKill, Label: "kill alpha? frees its RAM."}, lifecycle: uilifecycle.Target{Action: uilifecycle.Action(uidialogs.ConfirmKill)}})
 		}},
@@ -2002,6 +2006,26 @@ func TestBackdropClickClosesACardTheWayEscDoes(t *testing.T) {
 		}
 		if confirmOpen(m) {
 			t.Errorf("%s: a backdrop click on a confirm is its cancel, target = %+v", tc.name, pendingConfirm(m))
+		}
+	}
+}
+
+// A picker takes the click as its own esc, so its section stays open under it.
+func TestBackdropClickOverAPickerReturnsToItsSection(t *testing.T) {
+	t.Parallel()
+	for _, field := range []int{uisettings.FieldKeybindings, uisettings.FieldCLIs} {
+		m := settingsModel(t)
+		m.settingsCard().State().Show(field)
+		pressSettings(m, key("enter"))
+		if d := m.settingsCard().State(); !d.KeyPicker && !d.CLIPicker {
+			t.Fatalf("test setup: enter on field %d opened no picker", field)
+		}
+		m = clickBackdrop(t, m)
+		if !m.settingsOpen() {
+			t.Fatalf("a backdrop click over field %d's picker closed Settings", field)
+		}
+		if d := m.settingsCard().State(); d.KeyPicker || d.CLIPicker || !d.SectionOpen || d.Field != field {
+			t.Errorf("field %d: key picker %v CLI picker %v section open %v on field %d", field, d.KeyPicker, d.CLIPicker, d.SectionOpen, d.Field)
 		}
 	}
 }
