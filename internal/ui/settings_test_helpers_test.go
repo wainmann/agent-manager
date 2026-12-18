@@ -2,6 +2,7 @@ package ui
 
 import (
 	"sync"
+	"testing"
 
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 	tea "github.com/charmbracelet/bubbletea"
@@ -48,4 +49,25 @@ func (m *Model) viewSettings() string {
 func (m *Model) closeSettings() (tea.Model, tea.Cmd) {
 	m.Pop()
 	return m, m.nextEffectCmd()
+}
+
+// walkToSetting reaches field from the section list by the keys alone.
+func (m *Model) walkToSetting(t *testing.T, field int) {
+	t.Helper()
+	for range uisettings.FieldCount {
+		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+		first := m.settingsCard().State().Field
+		for {
+			if m.settingsCard().State().Field == field {
+				return
+			}
+			m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
+			if m.settingsCard().State().Field == first {
+				break
+			}
+		}
+		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEsc})
+		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
+	}
+	t.Fatalf("no section holds field %d", field)
 }

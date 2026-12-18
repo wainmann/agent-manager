@@ -2278,11 +2278,34 @@ func TestSettingsWheelReachesSymbolsAndDocsInShortWindows(t *testing.T) {
 			m := buildModel(t)
 			m.layout.width, m.layout.height = size[0], size[1]
 			m.runBatch(t, m.openSettings())
-			if paints(m, "symbols") {
-				t.Fatal("symbols should start below this viewport")
+			toAbout := func() {
+				t.Helper()
+				for range 5 {
+					m = wheelOnCard(m, tea.MouseButtonWheelDown)
+				}
+				if !paints(m, "About / help") {
+					t.Fatal("wheel did not reveal the last section")
+				}
 			}
-			for range uisettings.FieldGlyphs {
+			if paints(m, "About / help") {
+				t.Fatal("the last section should start below this viewport")
+			}
+			toAbout()
+			for range 5 {
+				m = wheelOnCard(m, tea.MouseButtonWheelUp)
+			}
+			m, _ = clickBody(t, m, "Theme / appearance")
+			if paints(m, "computer stats") {
+				t.Fatal("computer stats should start below this viewport")
+			}
+			for range 7 {
 				m = wheelOnCard(m, tea.MouseButtonWheelDown)
+			}
+			if m.settingsCard().State().Field != uisettings.FieldStats || !paints(m, "computer stats") || paints(m, "symbols") {
+				t.Fatal("wheel did not scroll to computer stats")
+			}
+			for range 5 {
+				m = wheelOnCard(m, tea.MouseButtonWheelUp)
 			}
 			if m.settingsCard().State().Field != uisettings.FieldGlyphs || !paints(m, "symbols") {
 				t.Fatal("wheel did not reveal symbols")
@@ -2290,10 +2313,19 @@ func TestSettingsWheelReachesSymbolsAndDocsInShortWindows(t *testing.T) {
 			if m, _ = clickBody(t, m, "symbols"); m.prefs.glyphMode != presentation.GlyphModeBasic {
 				t.Fatal("revealed symbols row was not clickable")
 			}
-			// The agent icons and environments rows between them are hidden.
-			for range uisettings.FieldDocs - uisettings.FieldGlyphs - 2 {
+			for range 3 {
 				m = wheelOnCard(m, tea.MouseButtonWheelDown)
 			}
+			for range 3 {
+				m = wheelOnCard(m, tea.MouseButtonWheelUp)
+			}
+			if m.settingsCard().State().Field != uisettings.FieldGlyphs || !paints(m, "symbols") {
+				t.Fatal("wheel up did not return to symbols")
+			}
+			m.handleSettingsKey(key("esc"))
+			toAbout()
+			m, _ = clickBody(t, m, "About / help")
+			m = wheelOnCard(m, tea.MouseButtonWheelDown)
 			if m.settingsCard().State().Field != uisettings.FieldDocs || !paints(m, "docs") {
 				t.Fatal("wheel did not reveal docs")
 			}
@@ -2304,13 +2336,6 @@ func TestSettingsWheelReachesSymbolsAndDocsInShortWindows(t *testing.T) {
 			m.runBatch(t, docs)
 			if opened != docsURL {
 				t.Fatal("docs click did not follow the scrolled row")
-			}
-			// The agent icons and environments rows between them are hidden.
-			for range uisettings.FieldDocs - uisettings.FieldGlyphs - 2 {
-				m = wheelOnCard(m, tea.MouseButtonWheelUp)
-			}
-			if m.settingsCard().State().Field != uisettings.FieldGlyphs || !paints(m, "symbols") {
-				t.Fatal("wheel up did not return to symbols")
 			}
 		})
 	}
@@ -2323,13 +2348,13 @@ func TestSettingsWheelLeavesSubpanelsAlone(t *testing.T) {
 			m.runBatch(t, m.openSettings())
 			switch panel {
 			case "CLIs":
-				m.settingsCard().State().Field = uisettings.FieldCLIs
+				m.settingsCard().State().Show(uisettings.FieldCLIs)
 				m.handleSettingsKey(key("enter"))
 			case "keys":
-				m.settingsCard().State().Field = uisettings.FieldKeybindings
+				m.settingsCard().State().Show(uisettings.FieldKeybindings)
 				m.handleSettingsKey(key("enter"))
 			case "editor":
-				m.settingsCard().State().Field = uisettings.FieldEditor
+				m.settingsCard().State().Show(uisettings.FieldEditor)
 				m.settingsCard().State().Editor = uisettings.NewEditorRow("custom --test", nil)
 				m.handleSettingsKey(key("enter"))
 			}

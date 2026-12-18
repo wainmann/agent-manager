@@ -187,9 +187,7 @@ func TestSettingsFetchOnSpawnTurnsTheFetchOff(t *testing.T) {
 	cached := testenv.GitOutput(t, clone, "rev-parse", "origin/main")
 
 	m.openSettings()
-	for m.settingsCard().State().Field != uisettings.FieldBaseFetch {
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
-	}
+	m.walkToSetting(t, uisettings.FieldBaseFetch)
 	if !strings.Contains(ansi.Strip(m.viewSettings()), "fetch on spawn") {
 		t.Fatalf("settings do not show the fetch row:\n%s", ansi.Strip(m.viewSettings()))
 	}
@@ -725,7 +723,7 @@ func TestSettingsSaveOutranksAPendingPickerSave(t *testing.T) {
 
 	m.openSettings()
 	d := m.settingsCard().State()
-	d.Field = uisettings.FieldTool
+	d.Show(uisettings.FieldTool)
 	m.cycleSetting(1)
 	chosen := d.ToolNames[d.ToolIndex]
 	if chosen == "opencode" {

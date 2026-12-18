@@ -571,7 +571,7 @@ func (h settingsLoadHost) RebuildSettings(result uipersist.LoadResult, generatio
 		return uipersist.LoadOutcome{}
 	}
 	m.settings.Take(result)
-	field := card.State().Field
+	before := *card.State()
 	card.SetState(m.settings.FromCache(m.services.cfg, uitheme.Current().Name))
 	var follow tea.Cmd
 	// A manual theme the shell changed meanwhile repaints here, so esc
@@ -583,7 +583,7 @@ func (h settingsLoadHost) RebuildSettings(result uipersist.LoadResult, generatio
 		follow = m.syncPaneTheme()
 	}
 	card.State().MarkBaseline()
-	card.State().Field = field
+	card.State().StayAt(before)
 	return uipersist.LoadOutcome{Built: true, Follow: follow}
 }
 

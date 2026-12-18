@@ -30,7 +30,7 @@ func (m *Model) openForm() tea.Cmd {
 func (m *Model) openFormWithReader(reader uipersist.Reader) tea.Cmd {
 	tools, toolIndex := m.cachedDefaultToolSelection()
 	if len(tools) == 0 {
-		m.reportErr("no CLIs enabled: open settings (s), then CLIs, to turn some on")
+		m.reportErr("no CLIs enabled: open settings (s), then Sessions > CLIs, to turn some on")
 		return nil
 	}
 	prompt := promptField()

@@ -145,9 +145,7 @@ func TestColorlessTerminalLeavesTheFrameAsDrawn(t *testing.T) {
 func TestBackgroundSettingAppliesLiveAndPersists(t *testing.T) {
 	m := buildModel(t)
 	m.openSettings()
-	for m.settingsCard().State().Field != uisettings.FieldBackground {
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
-	}
+	m.walkToSetting(t, uisettings.FieldBackground)
 	if row := settingsRow(t, m, "background"); !strings.Contains(row, "theme") {
 		t.Fatalf("background should default to the theme's: %q", row)
 	}
@@ -166,7 +164,7 @@ func TestBackgroundSettingAppliesLiveAndPersists(t *testing.T) {
 	}
 
 	m.openSettings()
-	m.settingsCard().State().Field = uisettings.FieldBackground
+	m.settingsCard().State().Show(uisettings.FieldBackground)
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyLeft})
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
 	m.drainEffects(t)

@@ -41,9 +41,7 @@ func TestSettingsTogglesSessionLayout(t *testing.T) {
 	if m.settingsCard().State().FullLayout {
 		t.Fatal("settings should open on split by default")
 	}
-	for m.settingsCard().State().Field != uisettings.FieldSessionLayout {
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
-	}
+	m.walkToSetting(t, uisettings.FieldSessionLayout)
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
 	m.drainEffects(t)
@@ -71,15 +69,12 @@ func TestSettingsToggleChromeIndependently(t *testing.T) {
 			if m.settingsCard().State().HideHeader || m.settingsCard().State().HideStats {
 				t.Fatal("header and stats should show by default")
 			}
+			m.walkToSetting(t, tc.field)
 			settings := ansi.Strip(m.viewSettings())
 			for _, want := range []string{"header", "computer stats"} {
 				if !strings.Contains(settings, want) {
 					t.Fatalf("settings missing %q:\n%s", want, settings)
 				}
-			}
-
-			for m.settingsCard().State().Field != tc.field {
-				m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
 			}
 			m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
 			settings = ansi.Strip(m.viewSettings())

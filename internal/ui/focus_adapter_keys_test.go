@@ -172,13 +172,10 @@ func TestSettingsSwapsFocusKey(t *testing.T) {
 	if !m.settingsCard().State().EnterFocuses {
 		t.Fatal("settings should open with enter focusing")
 	}
+	m.walkToSetting(t, uisettings.FieldFocusKey)
 	card := ansi.Strip(m.viewSettings())
 	if !strings.Contains(card, "session keys") {
 		t.Fatalf("settings card has no session keys row:\n%s", card)
-	}
-	// The agent icons row waits for the Nerd Font symbols.
-	for range uisettings.FieldFocusKey - 1 {
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
 	}
 	if m.settingsCard().State().Field != uisettings.FieldFocusKey {
 		t.Fatalf("stepping down should reach the session keys field, got %d", m.settingsCard().State().Field)
@@ -212,7 +209,7 @@ func TestSwappedKeysRouteActions(t *testing.T) {
 
 	// Swap through the settings screen, the same path a user takes.
 	m.openSettings()
-	m.settingsCard().State().Field = uisettings.FieldFocusKey
+	m.settingsCard().State().Show(uisettings.FieldFocusKey)
 	m.cycleSetting(1)
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
 	m.drainEffects(t)
@@ -1308,7 +1305,7 @@ func TestArrowStepSettingDisablesThePair(t *testing.T) {
 	m.selectSessionRow(t, "optout")
 
 	m.openSettings()
-	m.settingsCard().State().Field = uisettings.FieldArrowStep
+	m.settingsCard().State().Show(uisettings.FieldArrowStep)
 	m.cycleSetting(-1)
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
 	m.drainEffects(t)
@@ -1367,7 +1364,7 @@ func TestArrowStepSettingAttachBindsLeftInTheSession(t *testing.T) {
 	save := func(step int, want string) {
 		t.Helper()
 		m.openSettings()
-		m.settingsCard().State().Field = uisettings.FieldArrowStep
+		m.settingsCard().State().Show(uisettings.FieldArrowStep)
 		m.cycleSetting(step)
 		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
 		m.drainEffects(t)

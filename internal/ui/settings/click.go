@@ -19,6 +19,8 @@ func (s *State) Click(col, line int, ctx Context) Result {
 		return s.clickCLI(line, ctx)
 	case s.KeyPicker:
 		return s.clickKey(line)
+	case !s.SectionOpen:
+		return s.clickSection(line)
 	}
 	return s.clickRow(col, line, ctx)
 }
@@ -36,7 +38,7 @@ func (s *State) Wheel(step int, ctx Context) Result {
 	return s.Key(tea.KeyMsg{Type: tea.KeyDown}, ctx)
 }
 
-// clickRow is a press on the main dialog. The docs and saved prompts rows
+// clickRow is a press on a section page. The docs and saved prompts rows
 // open at once. The symbols row steps at once where it paints its preview.
 // Any other row takes the first click as the cursor, and the next one runs
 // it the way ↵ runs an action row and → steps a value.

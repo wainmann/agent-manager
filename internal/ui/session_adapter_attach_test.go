@@ -822,7 +822,7 @@ func TestOpenEditorWithoutAnyEditorExplainsItself(t *testing.T) {
 	if len(*launched) != 0 {
 		t.Fatalf("nothing should launch without an editor, got %v", *launched)
 	}
-	if !strings.Contains(m.errBar.text, "Settings > editor") {
+	if !strings.Contains(m.errBar.text, "Settings > Sessions > editor") {
 		t.Fatalf("status line should point at the setting, got %q", m.errBar.text)
 	}
 }
