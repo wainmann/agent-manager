@@ -192,7 +192,7 @@ func TestSettingsFetchOnSpawnTurnsTheFetchOff(t *testing.T) {
 		t.Fatalf("settings do not show the fetch row:\n%s", ansi.Strip(m.viewSettings()))
 	}
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
-	_, cmd := m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := m.escSettings()
 	m.applyCmd(t, cmd)
 	if chosen, err := m.services.store.Setting(uisettings.BaseFetchSetting); err != nil || chosen != "off" {
 		t.Fatalf("want stored off, got %q err %v", chosen, err)

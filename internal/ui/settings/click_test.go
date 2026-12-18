@@ -28,8 +28,7 @@ func clickText(t *testing.T, s *State, ctx Context, view ViewContext, text strin
 	return s.Click(col, line, ctx)
 }
 
-// The first click on a row moves the cursor there; the second runs it the
-// way ↵ runs an action row and → steps a value.
+// The first click on a row moves the cursor there; the second is ↵.
 func TestClickMovesThenRunsTheRow(t *testing.T) {
 	ctx, view := testContext(), viewContext()
 	s := openState(ctx)
@@ -76,8 +75,7 @@ func TestClickOnTheButtonRowsRunsAtOnce(t *testing.T) {
 	}
 }
 
-// With no release to take, the version row reads, and a click on it must
-// not save and close the way ↵ does there.
+// With no release to take, the version row only reads.
 func TestClickOnTheVersionRowUpdatesOnlyWhenOneIsReady(t *testing.T) {
 	ctx, view := testContext(), viewContext()
 	s := openState(ctx)

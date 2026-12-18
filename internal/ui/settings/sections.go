@@ -10,17 +10,18 @@ import (
 // section is one line of the list Settings opens on, and the rows its page
 // holds in the order they paint.
 type section struct {
-	label  string
-	fields []int
+	label   string
+	explain string
+	fields  []int
 }
 
 var sections = []section{
-	{"Theme / appearance", []int{FieldTheme, FieldThemeAuto, FieldGlyphs, FieldAgentIcons, FieldBackground, FieldDensity, FieldSessionLayout, FieldHeader, FieldStats}},
-	{"Review", []int{FieldLayout, FieldReviewScope}},
-	{"Input", []int{FieldFocusKey, FieldArrowStep, FieldScrollStep, FieldMouse, FieldKeybindings}},
-	{"Sessions", []int{FieldTool, FieldWorktree, FieldBaseFetch, FieldCoordination, FieldEditor, FieldCLIs, FieldPrompts, FieldEnvs}},
-	{"Notifications", []int{FieldNotify, FieldNotifyFinish}},
-	{"About / help", []int{FieldSetup, FieldDocs, FieldBugReport, FieldFeatureRequest, FieldUpdate, FieldCrashReports}},
+	{"Theme / appearance", "Colors, symbols, and how the session list looks.", []int{FieldTheme, FieldThemeAuto, FieldGlyphs, FieldAgentIcons, FieldBackground, FieldDensity, FieldSessionLayout, FieldHeader, FieldStats}},
+	{"Review", "How review opens the changes of a session.", []int{FieldLayout, FieldReviewScope}},
+	{"Input", "Keys, the wheel and the mouse.", []int{FieldFocusKey, FieldArrowStep, FieldScrollStep, FieldMouse, FieldKeybindings}},
+	{"Sessions", "What new sessions start with, and the editor.", []int{FieldTool, FieldWorktree, FieldBaseFetch, FieldCoordination, FieldEditor, FieldCLIs, FieldPrompts, FieldEnvs}},
+	{"Notifications", "When a session may call for your attention.", []int{FieldNotify, FieldNotifyFinish}},
+	{"About / help", "The setup, docs, feedback, updates and crash reports.", []int{FieldSetup, FieldDocs, FieldBugReport, FieldFeatureRequest, FieldUpdate, FieldCrashReports}},
 }
 
 // Show opens the page that holds field, with the cursor on it.
@@ -40,7 +41,7 @@ func (s *State) LeaveSection() {
 
 // StayAt keeps the place from was at, for a dialog rebuilt under the user.
 func (s *State) StayAt(from State) {
-	s.Section, s.SectionOpen, s.Field = from.Section, from.SectionOpen, from.Field
+	s.Section, s.SectionOpen, s.Field, s.Explain = from.Section, from.SectionOpen, from.Field, from.Explain
 }
 
 // hidden reports a row the dialog leaves out: environments without a profile,
@@ -93,17 +94,25 @@ func (s *State) clickSection(line int) Result {
 	return Result{}
 }
 
+// pageMark follows the name of a row that opens a page of its own.
+func pageMark(mode presentation.GlyphMode) string {
+	return " " + presentation.GlyphsFor(mode).GroupClosedGlyph
+}
+
+var explainHint = [2]string{"?", "explain"}
+
 func (s *State) viewSections(ctx ViewContext) Frame {
 	st := ctx.Styles
 	glyphs := presentation.GlyphsFor(ctx.GlyphMode)
 	ids, lines := make([]int, len(sections)), make([]string, len(sections))
 	for i, sec := range sections {
 		ids[i] = i
-		lines[i] = "  " + st.Value.Render(sec.label)
+		label := sec.label + pageMark(ctx.GlyphMode)
+		lines[i] = "  " + st.Value.Render(label)
 		if i == s.Section {
-			lines[i] = st.Marker.Render(glyphs.SelectionGlyph+" ") + st.Focused.Render(sec.label)
+			lines[i] = st.Marker.Render(glyphs.SelectionGlyph+" ") + st.Focused.Render(label)
 		}
 	}
-	hint := [][2]string{{presentation.NavigationLabel(ctx.GlyphMode, "↑↓"), "section"}, {"↵", "open"}, {"esc", "save and close"}}
+	hint := [][2]string{{presentation.NavigationLabel(ctx.GlyphMode, "↑↓"), "section"}, {"↵", "open"}, explainHint, {"esc", "save and close"}}
 	return Frame{Card: Flex, Title: glyphs.SettingsGlyph + " Settings", Body: s.fitRows(ctx, ids, lines, s.Section, hint), Hints: hint}
 }

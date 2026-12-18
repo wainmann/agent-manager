@@ -207,7 +207,9 @@ func helpSections(ctx Context) []helpSection {
 			{presentation.NavigationLabel(mode, "←→"), "change the value, including the set of symbols"},
 			{"click", "pick a field, click it again to change or run it"},
 			{"click once", "a section, the docs, saved prompts and the symbols preview"},
-			{"↵", "open a section, or run the field's action"},
+			{"↵", "open a section, change the field or run its action"},
+			{presentation.GlyphsFor(mode).GroupClosedGlyph, "after a name: it opens a page of its own"},
+			{"?", "explain the selected line, and again to stop"},
 			{"esc", "back to the sections, then save and close"},
 		}},
 		{title: "saved prompts", rows: [][2]string{

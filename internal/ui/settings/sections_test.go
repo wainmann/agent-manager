@@ -33,12 +33,12 @@ func TestSectionsHoldEveryRowOnce(t *testing.T) {
 	}
 	var seen []int
 	for i, sec := range want {
-		mark := "  "
+		want := "  " + sec.label + " ▸"
 		if i == 0 {
-			mark = "❯ "
+			want = "❯ " + sec.label + " ▸"
 		}
-		if lines[i] != mark+sec.label {
-			t.Errorf("section line %d = %q, want %q", i, lines[i], mark+sec.label)
+		if lines[i] != want {
+			t.Errorf("section line %d = %q, want %q", i, lines[i], want)
 		}
 		press(&s, ctx, "enter")
 		if page := s.View(view); page.Title != "⚙ "+sec.label {
@@ -146,7 +146,7 @@ func TestPageHintsSendEscBack(t *testing.T) {
 	view.Envs = []Env{{Name: "work"}}
 	s := openState(ctx)
 	s.GlyphMode = presentation.GlyphModeNerd
-	want := [][2]string{{"↑↓", "section"}, {"↵", "open"}, {"esc", "save and close"}}
+	want := [][2]string{{"↑↓", "section"}, {"↵", "open"}, {"?", "explain"}, {"esc", "save and close"}}
 	if hints := s.View(view).Hints; !slices.Equal(hints, want) {
 		t.Fatalf("section list hints = %v, want %v", hints, want)
 	}
@@ -162,13 +162,12 @@ func TestPageHintsSendEscBack(t *testing.T) {
 			}
 		}
 	}
-	saves := map[int]bool{FieldEnvs: true, FieldUpdate: true, FieldEditor: true}
 	for field := range FieldCount {
 		s.Show(field)
 		check(sections[s.Section].label)
-		value := saves[field] || byField[field] != nil && field != FieldCLIs
-		if got := slices.Contains(s.View(view).Hints, [2]string{"↵", "save and close"}); got != value {
-			t.Errorf("field %d: ↵ save hint %v, want %v", field, got, value)
+		value := byField[field] != nil && field != FieldCLIs
+		if got := slices.ContainsFunc(s.View(view).Hints, func(hint [2]string) bool { return strings.HasPrefix(hint[0], "←→/↵") }); got != value {
+			t.Errorf("field %d: ↵ change hint %v, want %v", field, got, value)
 		}
 	}
 	s.Show(FieldUpdate)
@@ -179,4 +178,62 @@ func TestPageHintsSendEscBack(t *testing.T) {
 	s.Show(FieldEditor)
 	press(&s, ctx, "left")
 	check("a custom editor")
+}
+
+// The rows that open a page of their own carry the same mark as the sections,
+// in every set of symbols.
+func TestRowsThatOpenAPageAreMarked(t *testing.T) {
+	ctx, view := testContext(), viewContext()
+	for mode, mark := range map[presentation.GlyphMode]string{
+		presentation.GlyphModeBasic: ">", presentation.GlyphModeAdvanced: "▸", presentation.GlyphModeNerd: "\U000F0142",
+	} {
+		s := openState(ctx)
+		s.GlyphMode, view.GlyphMode = mode, mode
+		paintedAt(t, &s, view, "Review "+mark)
+		for field, name := range map[int]string{FieldKeybindings: "keybindings", FieldCLIs: "CLIs", FieldPrompts: "saved prompts"} {
+			s.Show(field)
+			paintedAt(t, &s, view, name+" "+mark)
+		}
+	}
+}
+
+func TestExplainFollowsTheCursorOnEveryRow(t *testing.T) {
+	ctx, view := testContext(), viewContext()
+	view.Envs = []Env{{Name: "work"}}
+	view.InnerWidth = 56
+	s := openState(ctx)
+	s.GlyphMode = presentation.GlyphModeNerd
+	plain := func() string { return strings.Join(strings.Fields(ansi.Strip(s.View(view).Body)), " ") }
+	if strings.Contains(plain(), sections[0].explain) {
+		t.Fatal("an explanation shows before ? is pressed")
+	}
+	press(&s, ctx, "?")
+	for i, sec := range sections {
+		s.Section, s.SectionOpen = i, false
+		if sec.explain == "" || !strings.HasSuffix(plain(), sec.explain) {
+			t.Errorf("section %s does not explain itself:\n%s", sec.label, plain())
+		}
+	}
+	for field := range FieldCount {
+		s.Show(field)
+		if text := explanations[field]; text == "" || !strings.HasSuffix(plain(), text) {
+			t.Errorf("field %d does not explain itself:\n%s", field, plain())
+		}
+	}
+	for height := 12; height >= 6; height-- {
+		view.Height = height
+		room := max(height-view.Chrome(nil), 1)
+		if lines := strings.Split(s.View(view).Body, "\n"); len(lines) > room {
+			t.Errorf("height %d: %d body lines for %d rows of room", height, len(lines), room)
+		}
+		paintedAt(t, &s, view, "❯ ")
+	}
+	if press(&s, ctx, "?"); s.Explain || s.Dirty {
+		t.Fatalf("a second ? left it on: explain %v dirty %v", s.Explain, s.Dirty)
+	}
+	s.Show(FieldEditor)
+	press(&s, ctx, "left", "enter", "?")
+	if s.Explain || s.Editor.input.Value() != "?" {
+		t.Fatalf("a typed ? went to the hint, the editor line holds %q", s.Editor.input.Value())
+	}
 }

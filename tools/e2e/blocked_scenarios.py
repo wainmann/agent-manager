@@ -176,7 +176,8 @@ def settings_blocked(sandbox, binary):
     key(sandbox, 'Right')
     frame(sandbox, 'settings-density-edited', 'comfortable')
     with store_lock(sandbox):
-        key(sandbox, 'Enter')
+        leave_section(sandbox, FOREGROUND_BUDGET)
+        key(sandbox, 'Escape')
         settings_closed(sandbox, 'settings-save-accepted', FOREGROUND_BUDGET)
         key(sandbox, 's')
         frame(sandbox, 'settings-open-while-save-blocked', 'Settings')
@@ -210,7 +211,8 @@ def focus_blocked(sandbox, binary):
     key(sandbox, 'Right')
     frame(sandbox, 'focus-settings-edited', 'comfortable')
     with store_lock(sandbox):
-        key(sandbox, 'Enter')
+        leave_section(sandbox, FOREGROUND_BUDGET)
+        key(sandbox, 'Escape')
         settings_closed(sandbox, 'focus-save-blocked', FOREGROUND_BUDGET)
         key(sandbox, 'Enter')
         key(sandbox, '?')

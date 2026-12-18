@@ -40,8 +40,7 @@ func (s *State) Wheel(step int, ctx Context) Result {
 
 // clickRow is a press on a section page. The docs and saved prompts rows
 // open at once. The symbols row steps at once where it paints its preview.
-// Any other row takes the first click as the cursor, and the next one runs
-// it the way ↵ runs an action row and → steps a value.
+// Any other row takes the first click as the cursor, and the next one is ↵.
 func (s *State) clickRow(col, line int, ctx Context) Result {
 	field, ok := s.lines.At(line)
 	switch {
@@ -56,20 +55,7 @@ func (s *State) clickRow(col, line int, ctx Context) Result {
 	case !presentation.ClickRow(&s.Field, field):
 		return Result{}
 	}
-	switch field {
-	case FieldKeybindings, FieldCLIs, FieldSetup, FieldBugReport, FieldFeatureRequest:
-		return s.Key(enterKey, ctx)
-	case FieldUpdate:
-		if ctx.UpdateReady {
-			return s.Key(enterKey, ctx)
-		}
-		return Result{}
-	case FieldEditor:
-		if s.Editor.custom {
-			return s.Key(enterKey, ctx)
-		}
-	}
-	return s.Cycle(1)
+	return s.Key(enterKey, ctx)
 }
 
 // The editor's two fields, as the panel's focus names them.

@@ -113,7 +113,8 @@ def settings_partial_save(sandbox, binary):
     open_section(sandbox, 'Input', '❯')
     select_setting(sandbox, 'session keys', '❯')
     key(sandbox, 'Right')
-    key(sandbox, 'Enter')
+    leave_section(sandbox)
+    key(sandbox, 'Escape')
     frame(sandbox, 'save-failed', 'committed 2 of 3')
     assert setting_value(sandbox, 'list_density') == 'comfortable', 'earlier density write was lost'
     assert setting_value(sandbox, 'focus_key') == 'attach', 'earlier focus preference was lost'
@@ -136,7 +137,8 @@ def settings_partial_save(sandbox, binary):
     select_setting(sandbox, 'sessions layout', '❯')
     key(sandbox, 'Right')
     frame(sandbox, 'settings-layout-retried', 'full')
-    key(sandbox, 'Enter')
+    leave_section(sandbox)
+    key(sandbox, 'Escape')
     sandbox.wait('settings-retry', lambda: setting_value(sandbox, 'layout'), lambda value: value == 'full')
 
 

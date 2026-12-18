@@ -13,6 +13,7 @@ import (
 	uirailpersist "github.com/YoanWai/agent-manager/internal/ui/rail/persist"
 	uireviewsource "github.com/YoanWai/agent-manager/internal/ui/review/source"
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
+	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -124,6 +125,9 @@ func (m *Model) requestQuit() (tea.Model, tea.Cmd) {
 		return m, m.effects.Abandon(effectName)
 	}
 	m.prepareSplitForQuit()
+	if card, open := surfaceOf[*uisettings.Surface](m); open && card.State().Busy() {
+		m.leaveSettings(card.State())
+	}
 	m.effects.Quitting = true
 	if awaited, ok := m.effects.FirstUnfinished(); ok {
 		m.reportErr("finishing " + effectName(awaited.Request) + " before quitting; press the quit key again to leave without waiting")

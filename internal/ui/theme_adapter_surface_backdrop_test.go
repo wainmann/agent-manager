@@ -157,7 +157,7 @@ func TestBackgroundSettingAppliesLiveAndPersists(t *testing.T) {
 	if !m.prefs.terminalBackground {
 		t.Fatal("the terminal background should apply while the picker is open")
 	}
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 	if !m.storedTerminalBackground() {
 		t.Fatal("terminal background not persisted")
@@ -166,7 +166,7 @@ func TestBackgroundSettingAppliesLiveAndPersists(t *testing.T) {
 	m.openSettings()
 	m.settingsCard().State().Show(uisettings.FieldBackground)
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyLeft})
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 	if m.prefs.terminalBackground || m.storedTerminalBackground() {
 		t.Fatal("stepping back should return to the theme's background")

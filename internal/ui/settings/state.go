@@ -106,9 +106,11 @@ type State struct {
 	ThemeIndex int
 	// Section is the cursor on the section list. SectionOpen says its page
 	// is up, where Field is the cursor.
-	Section         int
-	SectionOpen     bool
-	Field           int
+	Section     int
+	SectionOpen bool
+	Field       int
+	// Explain paints what the selected row does under the rows.
+	Explain         bool
 	LayoutSplit     bool
 	ReviewScope     string
 	ScrollStep      string

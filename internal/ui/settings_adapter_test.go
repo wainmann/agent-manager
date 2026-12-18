@@ -49,7 +49,7 @@ func TestSettingsTogglesReviewLayout(t *testing.T) {
 		t.Fatalf("the second section should open on the layout field, got %d", m.settingsCard().State().Field)
 	}
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyLeft})
-	_, cmd := m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := m.escSettings()
 	m.applyCmd(t, cmd)
 	if got := m.defaultSplitLayout(); got {
 		t.Fatal("layout should persist as unified after toggle")
@@ -61,7 +61,7 @@ func TestSettingsWorktreeDefaultPersists(t *testing.T) {
 	m.openSettings()
 	m.walkToSetting(t, uisettings.FieldWorktree)
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
-	_, cmd := m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := m.escSettings()
 	m.applyCmd(t, cmd)
 	if chosen, err := m.services.store.Setting(uisettings.WorktreeSetting); err != nil || chosen != "on" {
 		t.Fatalf("want stored on, got %q err %v", chosen, err)
@@ -82,7 +82,7 @@ func TestSettingsCoordinationBriefsTheNextSpawn(t *testing.T) {
 	if !strings.Contains(ansi.Strip(m.viewSettings()), "proactive") {
 		t.Fatalf("the stepped row does not read proactive:\n%s", ansi.Strip(m.viewSettings()))
 	}
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 	if proactive, err := m.services.store.ProactiveCoordination(); err != nil || !proactive {
 		t.Fatalf("want proactive stored, got %v err %v", proactive, err)
@@ -113,7 +113,7 @@ func TestSettingsNotificationsPersist(t *testing.T) {
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 	if chosen, err := m.services.store.Setting(uisettings.NotificationsSetting); err != nil || chosen != "off" {
 		t.Fatalf("want stored off, got %q err %v", chosen, err)
@@ -131,7 +131,7 @@ func TestSettingsMouseTogglePersists(t *testing.T) {
 	}
 	m.walkToSetting(t, uisettings.FieldMouse)
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyLeft})
-	_, cmd := m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := m.escSettings()
 	m.applyCmd(t, cmd)
 	if chosen, err := m.services.store.Setting(uisettings.MouseSetting); err != nil || chosen != "off" {
 		t.Fatalf("want stored off, got %q err %v", chosen, err)
@@ -160,8 +160,8 @@ func TestSettingsShowsVersion(t *testing.T) {
 	}
 	m.settingsCard().State().Show(uisettings.FieldUpdate)
 	out = m.viewSettings()
-	if !strings.Contains(out, uitheme.KeyCap("↵", "save and close")) {
-		t.Errorf("current version row should hint save, not update: %q", out)
+	if strings.Contains(out, uitheme.KeyCap("↵", "update")) || !strings.Contains(out, uitheme.KeyCap("esc", "back")) {
+		t.Errorf("current version row should hint the way back, not an update: %q", out)
 	}
 	m.settingsCard().State().Show(uisettings.FieldSetup)
 	m.release.Latest = "v0.9.1"
@@ -263,6 +263,59 @@ func TestSettingsBugReportRowOpensIssue(t *testing.T) {
 	m.handleSettingsKey(key("esc"))
 	if m.settingsOpen() {
 		t.Fatal("esc should still save and close")
+	}
+}
+
+// ctrl+c over the list quits past the open card, so it saves what the card
+// holds first. With nothing changed there is nothing to wait for.
+func TestCtrlCOverTheListSavesSettingsBeforeQuitting(t *testing.T) {
+	m := settingsModel(t)
+	m.walkToSetting(t, uisettings.FieldLayout)
+	pressSettings(m, key("enter"))
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	m.drainEffects(t)
+	if got, err := m.services.store.Setting(uisettings.DiffLayoutSetting); err != nil || got != "unified" || !m.effects.Quitting {
+		t.Fatalf("diff_layout = %q, %v, quitting %v; want unified saved on the way out", got, err, m.effects.Quitting)
+	}
+
+	picker := keyPickerModel(t)
+	picker.pressInPicker(t, key("down"))
+	picker.pressInPicker(t, key("d"))
+	want := picker.settingsCard().State().Tables[0]
+	picker.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	picker.drainEffects(t)
+	if got := storedSessionKeys(t, picker); !got.Equal(want) || got.Equal(keybind.DefaultSession()) {
+		t.Fatalf("ctrl+c over the key picker stored %v, want %v", got, want)
+	}
+
+	idle := settingsModel(t)
+	pending := idle.settings.Pending
+	idle.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if idle.settings.Pending != pending {
+		t.Fatal("quitting with nothing changed queued a save")
+	}
+}
+
+// The footer's ? shows the explanation by mouse, and the rows stay where
+// they are as the cursor moves over shorter and longer texts.
+func TestClickOnExplainShowsTheSelectedRow(t *testing.T) {
+	m := settingsModel(t)
+	m.layout.width, m.layout.height = 80, 24
+	m.settingsCard().State().Show(uisettings.FieldTheme)
+	preparedView(m)
+	if m = clickLabel(t, m, "explain"); !paints(m, "The color palette") {
+		t.Fatalf("no explanation after a click on the hint:\n%s", ansi.Strip(m.viewSettings()))
+	}
+	card := m.layout.card
+	for range 9 {
+		pressSettings(m, key("down"))
+		preparedView(m)
+		if m.layout.card.bodyTop != card.bodyTop {
+			t.Fatalf("the card moved from row %d to %d under the cursor", card.bodyTop, m.layout.card.bodyTop)
+		}
+	}
+	if m = clickLabel(t, m, "explain"); paints(m, "The color palette") {
+		t.Fatal("a second click left the explanation up")
 	}
 }
 
@@ -546,8 +599,8 @@ func TestSettingsUpdateRowIdleWhenCurrent(t *testing.T) {
 	if called || m.release.Applying {
 		t.Fatal("enter on version when up to date must not start an update")
 	}
-	if m.settingsOpen() {
-		t.Fatal("enter with no update should still save and close")
+	if !m.settingsOpen() {
+		t.Fatal("enter with no update closed settings")
 	}
 }
 
@@ -678,7 +731,7 @@ func TestSettingsSaveKeepsOtherWritersKeys(t *testing.T) {
 			if tc.applyLoad {
 				m.applyTestMsg(t, load())
 			}
-			_, save := m.handleSettingsKey(key("enter"))
+			_, save := m.escSettings()
 			m.applyCmd(t, save)
 
 			if got, err := m.services.store.Setting(uisettings.WorktreeSetting); err != nil || got != "on" {
@@ -748,16 +801,16 @@ func (w *settingsScriptWriter) Setting(key string) (string, error) {
 
 // Stage 1 red: saving the dialog must not write the store on the update
 // path; the accepted effect writes the captured choices on completion.
-func TestSettingsEnterDefersStoreWrites(t *testing.T) {
+func TestSettingsEscDefersStoreWrites(t *testing.T) {
 	m := buildModel(t)
 	m.openSettings()
 	m.settingsCard().State().Show(uisettings.FieldTheme)
 	m.cycleThemeSettled(t)
 	staged := uitheme.Palettes[m.settingsCard().State().ThemeIndex].Name
 
-	_, cmd := m.handleSettingsKey(key("enter"))
+	_, cmd := m.escSettings()
 	if m.settingsOpen() {
-		t.Fatalf("enter should close the dialog, screen = %v", m.screenID())
+		t.Fatalf("esc should close the dialog, screen = %v", m.screenID())
 	}
 	got, err := m.services.store.Setting(uisettings.ThemeSetting)
 	testenv.Must(t, err)
@@ -809,7 +862,7 @@ func TestSettingsSaveKeepsCapturedChoices(t *testing.T) {
 	m.settingsCard().State().Show(uisettings.FieldTheme)
 	m.cycleThemeSettled(t)
 	captured := uitheme.Palettes[m.settingsCard().State().ThemeIndex].Name
-	_, cmd := m.handleSettingsKey(key("enter"))
+	_, cmd := m.escSettings()
 
 	m.openSettings()
 	m.settingsCard().State().Show(uisettings.FieldTheme)
@@ -1113,7 +1166,7 @@ func TestSettingsSaveDoesNotBlockWindowUpdate(t *testing.T) {
 	m.settingsCard().State().Show(uisettings.FieldTheme)
 	m.cycleThemeSettled(t)
 	staged := uitheme.Palettes[m.settingsCard().State().ThemeIndex].Name
-	_, command := m.handleSettingsKey(key("enter"))
+	_, command := m.escSettings()
 	// The staged theme's pane push runs first on the lane; the save is next.
 	if active := m.effects.Main.Active; command == nil && active != nil {
 		_, _ = m.Update(active.Command())
@@ -1122,7 +1175,7 @@ func TestSettingsSaveDoesNotBlockWindowUpdate(t *testing.T) {
 		}
 	}
 	if command == nil {
-		t.Fatal("enter queued no save")
+		t.Fatal("esc queued no save")
 	}
 
 	completed := make(chan tea.Msg, 1)
@@ -1561,6 +1614,7 @@ func TestSymbolsMouseSaveUsesPaintedRows(t *testing.T) {
 		if !paints(m, "Compatible") {
 			t.Fatal("symbols label did not update")
 		}
+		m = clickLabel(t, m, "back")
 		x, y := paintedCell(t, m, "save and close")
 		m, save := leftClickCmd(m, x, y)
 		m.applyCmd(t, save)
@@ -1768,7 +1822,7 @@ func TestSettingsReopenUsesOptimisticPendingSave(t *testing.T) {
 	m.openSettings()
 	m.settingsCard().State().Show(uisettings.FieldWorktree)
 	m.cycleThemeSettled(t)
-	_, save := m.handleSettingsKey(key("enter"))
+	_, save := m.escSettings()
 	if save == nil {
 		t.Fatal("settings save was not queued")
 	}
@@ -1968,11 +2022,7 @@ func TestSettingsViewportKeepsFocusedFieldAndSaveVisible(t *testing.T) {
 				t.Fatalf("Settings exceeds height %d: %d", m.layout.height, len(lines))
 			}
 			want := map[int]string{uisettings.FieldGlyphs: "symbols", uisettings.FieldKeybindings: "keybindings", uisettings.FieldUpdate: "version"}[field]
-			enter := "save and close"
-			if field == uisettings.FieldKeybindings {
-				enter = "change the keys"
-			}
-			for _, text := range []string{want, enter, "esc", "back"} {
+			for _, text := range []string{want, "explain", "esc", "back"} {
 				if !strings.Contains(view, text) {
 					t.Fatalf("Settings %dx%d lost %q:\n%s", m.layout.width, m.layout.height, text, view)
 				}

@@ -104,7 +104,7 @@ func TestSettingsTogglesListDensity(t *testing.T) {
 	if card := ansi.Strip(m.viewSettings()); !strings.Contains(card, "comfortable") {
 		t.Fatalf("toggled card does not read comfortable:\n%s", card)
 	}
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 
 	if !m.prefs.comfortableRows {

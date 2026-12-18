@@ -76,6 +76,10 @@ func (s *State) Key(msg tea.KeyMsg, ctx Context) Result {
 	if s.Editor.typing {
 		return Result{Cmd: s.editorTypingKey(msg)}
 	}
+	if msg.String() == "?" {
+		s.Explain = !s.Explain
+		return Result{}
+	}
 	if !s.SectionOpen {
 		return s.sectionKey(msg)
 	}
@@ -112,9 +116,11 @@ func (s *State) Key(msg tea.KeyMsg, ctx Context) Result {
 				return Result{}
 			}
 		case FieldUpdate:
-			return Result{Exit: Update}
+			if ctx.UpdateReady {
+				return Result{Exit: Update}
+			}
 		}
-		return Result{Exit: Save}
+		return s.Cycle(1)
 	case "esc":
 		s.SectionOpen = false
 	}

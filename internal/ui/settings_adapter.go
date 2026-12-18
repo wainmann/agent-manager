@@ -86,16 +86,13 @@ func (m *Model) applySettingsResult(d *uisettings.State, result uisettings.Resul
 		if m.release.Applying {
 			return nil, false
 		}
-		if m.release.Latest != "" {
-			// A successful swap quits to exec the new build, so
-			// everything staged this visit must land first; the
-			// update command follows the save's completion.
-			m.release.Applying = true
-			m.applySettingsPrefs(d)
-			m.clearErr()
-			return m.captureSettingsSave(d, false, true), false
-		}
-		return nil, true
+		// A successful swap quits to exec the new build, so everything
+		// staged this visit must land first; the update command follows
+		// the save's completion.
+		m.release.Applying = true
+		m.applySettingsPrefs(d)
+		m.clearErr()
+		return m.captureSettingsSave(d, false, true), false
 	case uisettings.Save:
 		return nil, true
 	}
@@ -132,8 +129,11 @@ func (m *Model) runSettingsResult(d *uisettings.State, result uisettings.Result)
 }
 
 // leaveSettings saves what the card chose as it comes off the stack, by esc,
-// the save button or ctrl+c alike. Update starts the queued job.
+// the save hint or ctrl+c alike. Update starts the queued job.
 func (m *Model) leaveSettings(d *uisettings.State) {
+	if d.KeyPicker {
+		m.queueSettingsKeys(d)
+	}
 	m.applySettingsPrefs(d)
 	m.rebuildRows()
 	m.queueSettingsSave(d, true, false)
@@ -192,12 +192,19 @@ func (m *Model) captureHiddenSave(d *uisettings.State) tea.Cmd {
 // writes happen off the update path and a partial commit reconciles the
 // runtime to the store.
 func (m *Model) saveSettingsKeys(d *uisettings.State) tea.Cmd {
-	expectedSession, expectedList := m.settingsKeyTables()
-	request, ok := uipersist.KeysToSubmit(d.KeysToSave(expectedSession, expectedList))
-	if !ok {
+	if !m.queueSettingsKeys(d) {
 		return nil
 	}
-	return m.submitKeys(request)
+	return m.nextEffectCmd()
+}
+
+func (m *Model) queueSettingsKeys(d *uisettings.State) bool {
+	expectedSession, expectedList := m.settingsKeyTables()
+	request, ok := uipersist.KeysToSubmit(d.KeysToSave(expectedSession, expectedList))
+	if ok {
+		m.enqueueEffect(request, 0, false)
+	}
+	return ok
 }
 
 func (m *Model) settingsKeyTables() (keybind.Table, keybind.Table) {
@@ -221,11 +228,6 @@ func (m *Model) queuedKeys() []uipersist.KeysRequest {
 }
 
 func (m *Model) submitSettings(request uipersist.SaveRequest) tea.Cmd {
-	m.enqueueEffect(request, 0, false)
-	return m.nextEffectCmd()
-}
-
-func (m *Model) submitKeys(request uipersist.KeysRequest) tea.Cmd {
 	m.enqueueEffect(request, 0, false)
 	return m.nextEffectCmd()
 }

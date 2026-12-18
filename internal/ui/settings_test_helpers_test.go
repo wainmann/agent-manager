@@ -51,6 +51,13 @@ func (m *Model) closeSettings() (tea.Model, tea.Cmd) {
 	return m, m.nextEffectCmd()
 }
 
+// escSettings leaves from a section page the way a user does, saving on the
+// second esc.
+func (m *Model) escSettings() (tea.Model, tea.Cmd) {
+	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEsc})
+	return m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEsc})
+}
+
 // walkToSetting reaches field from the section list by the keys alone.
 func (m *Model) walkToSetting(t *testing.T, field int) {
 	t.Helper()

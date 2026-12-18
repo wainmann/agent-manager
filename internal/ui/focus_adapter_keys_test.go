@@ -184,7 +184,7 @@ func TestSettingsSwapsFocusKey(t *testing.T) {
 	if !strings.Contains(ansi.Strip(m.viewSettings()), "attach") {
 		t.Fatal("swapped card does not read attach on enter")
 	}
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	if m.enterFocuses() {
 		t.Fatal("swapped choice did not persist")
 	}
@@ -211,7 +211,7 @@ func TestSwappedKeysRouteActions(t *testing.T) {
 	m.openSettings()
 	m.settingsCard().State().Show(uisettings.FieldFocusKey)
 	m.cycleSetting(1)
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 	if chosen, err := m.services.store.Setting(uisettings.FocusKeySetting); err != nil || chosen != "attach" {
 		t.Fatalf("swap did not persist, chosen = %q, err = %v", chosen, err)
@@ -1307,7 +1307,7 @@ func TestArrowStepSettingDisablesThePair(t *testing.T) {
 	m.openSettings()
 	m.settingsCard().State().Show(uisettings.FieldArrowStep)
 	m.cycleSetting(-1)
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 	if chosen, err := m.services.store.Setting(uisettings.ArrowStepSetting); err != nil || chosen != "off" {
 		t.Fatalf("toggle did not persist, chosen = %q, err = %v", chosen, err)
@@ -1366,7 +1366,7 @@ func TestArrowStepSettingAttachBindsLeftInTheSession(t *testing.T) {
 		m.openSettings()
 		m.settingsCard().State().Show(uisettings.FieldArrowStep)
 		m.cycleSetting(step)
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+		m.escSettings()
 		m.drainEffects(t)
 		if chosen, err := m.services.store.Setting(uisettings.ArrowStepSetting); err != nil || chosen != want {
 			t.Fatalf("the row did not persist, chosen = %q, err = %v", chosen, err)

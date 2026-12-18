@@ -80,7 +80,16 @@ func TestKeysStepAndAskTheRoot(t *testing.T) {
 	if result := press(&s, ctx, "right"); !result.Background || !s.TerminalBackground || !s.Dirty {
 		t.Fatalf("background step = %+v, terminal %v dirty %v", result, s.TerminalBackground, s.Dirty)
 	}
+	s.Show(FieldMouse)
+	if result := press(&s, ctx, "enter"); result.Exit != Stay || !s.MouseDisabled {
+		t.Fatalf("enter on a value row = %+v, mouse off %v; want a step that stays open", result, s.MouseDisabled)
+	}
+	press(&s, ctx, "enter")
 	s.Show(FieldUpdate)
+	if result := press(&s, ctx, "enter"); result.Exit != Stay {
+		t.Fatalf("enter on the version row with no update = %v, want Stay", result.Exit)
+	}
+	ctx.UpdateReady = true
 	if result := press(&s, ctx, "enter"); result.Exit != Update {
 		t.Fatalf("enter on the version row = %v, want Update", result.Exit)
 	}

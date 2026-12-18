@@ -144,6 +144,7 @@ func (s *State) View(ctx ViewContext) Frame {
 		}
 		symbolsRow = style.Render(label(FieldGlyphs) + " <" + glyphLabel + ">")
 	}
+	mark := pageMark(ctx.GlyphMode)
 	fields := s.rows()
 	lines := make([]string, 0, len(fields))
 	for _, field := range fields {
@@ -165,11 +166,11 @@ func (s *State) View(ctx ViewContext) Frame {
 		case FieldEditor:
 			lines = append(lines, editorLine)
 		case FieldKeybindings:
-			lines = append(lines, actionRow(FieldKeybindings, "keybindings", keybindingsSummary(ctx.Session, ctx.List)))
+			lines = append(lines, actionRow(FieldKeybindings, "keybindings"+mark, keybindingsSummary(ctx.Session, ctx.List)))
 		case FieldCLIs:
-			lines = append(lines, actionRow(FieldCLIs, label(FieldCLIs), "show or hide for new sessions"))
+			lines = append(lines, actionRow(FieldCLIs, label(FieldCLIs)+mark, "show or hide for new sessions"))
 		case FieldPrompts:
-			lines = append(lines, actionRow(FieldPrompts, "saved prompts", "manage named instructions"))
+			lines = append(lines, actionRow(FieldPrompts, "saved prompts"+mark, "manage named instructions"))
 		case FieldEnvs:
 			lines = append(lines, lead(FieldEnvs, "environments")+st.Muted.Render(envSummary(ctx.Envs)))
 		case FieldSetup:
@@ -194,43 +195,37 @@ func (s *State) View(ctx ViewContext) Frame {
 		}
 	}
 	move := [2]string{presentation.NavigationLabel(ctx.GlyphMode, "↑↓"), "field"}
-	change := [2]string{presentation.NavigationLabel(ctx.GlyphMode, "←→"), "change"}
-	save := [2]string{"↵", "save and close"}
-	back := [2]string{"esc", "back"}
-	hint := [][2]string{move, change, save, back}
+	hint := [][2]string{move, {presentation.NavigationLabel(ctx.GlyphMode, "←→/↵"), "change"}}
 	switch s.Field {
 	case FieldGlyphs:
-		hint = [][2]string{move, {presentation.NavigationLabel(ctx.GlyphMode, "←→/click"), "symbols"}, save, back}
+		hint = [][2]string{move, {presentation.NavigationLabel(ctx.GlyphMode, "←→/↵/click"), "symbols"}}
 	case FieldSetup:
-		hint = [][2]string{move, {"↵", "open the setup"}, back}
+		hint = [][2]string{move, {"↵", "open the setup"}}
 	case FieldDocs:
-		hint = [][2]string{move, {"↵", "open the docs"}, back}
+		hint = [][2]string{move, {"↵", "open the docs"}}
 	case FieldBugReport, FieldFeatureRequest:
-		hint = [][2]string{move, {"↵", "open form"}, back}
+		hint = [][2]string{move, {"↵", "open form"}}
 	case FieldCLIs:
-		hint = [][2]string{move, {"↵", "manage CLIs"}, back}
+		hint = [][2]string{move, {"↵", "manage CLIs"}}
 	case FieldPrompts:
-		hint = [][2]string{move, {"↵", "saved prompts"}, back}
+		hint = [][2]string{move, {"↵", "saved prompts"}}
 	case FieldEnvs:
-		hint = [][2]string{move, save, back}
+		hint = [][2]string{move}
 	case FieldKeybindings:
-		hint = [][2]string{move, {"↵", "change the keys"}, back}
+		hint = [][2]string{move, {"↵", "change the keys"}}
 	case FieldEditor:
-		switch {
-		case s.Editor.typing:
-			hint = [][2]string{{"↵", "keep"}, {"esc", "cancel"}}
-		case s.Editor.custom:
-			hint = [][2]string{move, change, {"↵", "type the command"}, back}
+		if s.Editor.custom {
+			hint = [][2]string{move, {presentation.NavigationLabel(ctx.GlyphMode, "←→"), "change"}, {"↵", "type the command"}}
 		}
 	case FieldUpdate:
-		switch {
-		case ctx.Applying:
-			hint = [][2]string{move, back}
-		case ctx.Latest != "":
-			hint = [][2]string{move, {"↵", "update"}, back}
-		default:
-			hint = [][2]string{move, save, back}
+		hint = [][2]string{move}
+		if ctx.Latest != "" && !ctx.Applying {
+			hint = append(hint, [2]string{"↵", "update"})
 		}
+	}
+	hint = append(hint, explainHint, [2]string{"esc", "back"})
+	if s.Editor.typing {
+		hint = [][2]string{{"↵", "keep"}, {"esc", "cancel"}}
 	}
 	return Frame{Card: Flex, Title: presentation.GlyphsFor(ctx.GlyphMode).SettingsGlyph + " " + sections[s.Section].label, Body: s.fitRows(ctx, fields, lines, s.Field, hint), Hints: hint}
 }
@@ -240,6 +235,8 @@ func (s *State) View(ctx ViewContext) Frame {
 // or on the section list the section, each row paints.
 func (s *State) fitRows(ctx ViewContext, ids []int, rows []string, cursor int, hint [][2]string) string {
 	room := max(ctx.Height-ctx.Chrome(hint), 1)
+	explain := s.explain(ctx, ids, cursor, room)
+	room -= len(explain)
 	s.first = presentation.Follow(s.first, slices.Index(ids, cursor), len(rows), min(room, len(rows)))
 	rows = rows[s.first:min(s.first+room, len(rows))]
 	s.glyphWidth = 0
@@ -251,7 +248,7 @@ func (s *State) fitRows(ctx ViewContext, ids []int, rows []string, cursor int, h
 			s.glyphWidth = ansi.StringWidth(row)
 		}
 	}
-	return strings.Join(rows, "\n")
+	return strings.Join(append(rows, explain...), "\n")
 }
 
 // versionRow is the focusable version line: when a newer release is known
