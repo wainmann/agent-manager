@@ -67,3 +67,5 @@ func lockFileContext(ctx context.Context, what, path string, exclusive bool) (un
 	}
 	return func() { file.Close() }, nil
 }
+
+func serverSocketPath(socket string) string { return socketPathFromEnv(socket) }

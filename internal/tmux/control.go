@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -26,6 +27,10 @@ type Control struct {
 	// printedCapture is the server's answer to PrintedCaptureLeaks, shared
 	// with every other client its driver opens.
 	printedCapture *atomic.Int32
+	attachProbe    *atomic.Pointer[Control]
+	attachSafe     atomic.Bool
+	socketFile     string
+	socketInfo     os.FileInfo
 
 	// writeGate serializes stdin writes and, held across the queue append,
 	// keeps write order identical to waiter order. A channel rather than a
@@ -65,13 +70,16 @@ type reply struct {
 }
 
 // tmux before 3.7 crashes if a control client is notified mid-handshake
-// (tmux/tmux#4980). attachGate orders this process, and a lock file beside
-// the socket orders every agent-manager process on that server.
+// (tmux/tmux#4980). Until the server probe confirms the fix, attachGate orders
+// this process, and a lock file orders every process on that server.
 const attachGateSlots int64 = 1 << 20
 
 var attachGate = semaphore.NewWeighted(attachGateSlots)
 
-func enterGateContext(ctx context.Context, socket string, exclusive bool) (release func(), err error) {
+func enterGateContext(ctx context.Context, socket string, exclusive, notificationsSafe bool) (release func(), err error) {
+	if notificationsSafe {
+		return func() {}, ctx.Err()
+	}
 	weight := int64(1)
 	if exclusive {
 		weight = attachGateSlots
@@ -113,11 +121,13 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 	if err := controlUnavailable(); err != nil {
 		return nil, err
 	}
-	release, err := enterGateContext(ctx, d.socket, true)
+	release, err := enterGateContext(ctx, d.socket, true, d.attachProbe.Load().notificationsSafe())
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+	socketFile := serverSocketPath(d.socket)
+	socketInfo, _ := os.Stat(socketFile)
 	processCtx, cancelProcess := context.WithCancel(context.Background())
 	cmd := d.commandContext(processCtx, "-C", "attach-session", "-t", sessionName(id))
 	configureBoundedCommand(cmd)
@@ -139,7 +149,10 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 	control := newControl(stdin, stdout)
 	control.cmd = cmd
 	control.socket = d.socket
+	control.socketFile = socketFile
+	control.socketInfo = socketInfo
 	control.printedCapture = &d.printedCapture
+	control.attachProbe = &d.attachProbe
 	control.cancelProcess = cancelProcess
 	control.reaped = make(chan struct{})
 	go func() {
@@ -228,6 +241,7 @@ func newControl(stdin io.WriteCloser, stdout io.Reader) *Control {
 		reaped:    reaped,
 
 		printedCapture: new(atomic.Int32),
+		attachProbe:    new(atomic.Pointer[Control]),
 	}
 	control.writeGate <- struct{}{}
 	go control.readLoop(stdout)
@@ -274,8 +288,8 @@ func (c *Control) Command(command string) (string, error) {
 }
 
 // CommandContext bounds the shared attach gate, the write turn, the pipe
-// write, and the reply. A real control client holds the shared gate through
-// tmux's acknowledgement: its command can notify other control clients, so it
+// write, and the reply. On an unverified or older server it holds the gate
+// through tmux's acknowledgement: its command can notify other control clients, so it
 // must not overlap another process's exclusive attach handshake. Parser-only
 // controls have no subprocess or server and skip that gate.
 func (c *Control) CommandContext(ctx context.Context, command string) (string, error) {
@@ -287,7 +301,7 @@ func (c *Control) commandContext(ctx context.Context, command string, blocks int
 	var release func()
 	if c.cmd != nil {
 		var err error
-		release, err = enterGateContext(ctx, c.socket, false)
+		release, err = enterGateContext(ctx, c.socket, false, c.attachProbe.Load().notificationsSafe())
 		if err != nil {
 			return "", fmt.Errorf("control command gate: %w", err)
 		}
@@ -427,14 +441,14 @@ func (c *Control) CloseContext(ctx context.Context) error {
 	// the shared gate. Bypassing an exclusive attach handshake can crash tmux
 	// before 3.7, so a cleanup-gate failure leaves this client alive and
 	// returns the explicit error for a later close attempt.
-	release, gateErr := enterGateContext(ctx, c.socket, false)
+	release, gateErr := enterGateContext(ctx, c.socket, false, c.attachProbe.Load().notificationsSafe())
 	if gateErr != nil {
 		if ctx.Err() == nil {
 			return gateErr
 		}
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), CommandTimeout)
 		var cleanupErr error
-		release, cleanupErr = enterGateContext(cleanupCtx, c.socket, false)
+		release, cleanupErr = enterGateContext(cleanupCtx, c.socket, false, c.attachProbe.Load().notificationsSafe())
 		cleanupCancel()
 		if cleanupErr != nil {
 			return errors.Join(
@@ -624,4 +638,28 @@ func (c *Control) fail(err error) {
 	c.mu.Unlock()
 	_ = c.stdin.Close()
 	c.doneOnce.Do(func() { close(c.done) })
+}
+
+func attachNotificationsSafe(version string) bool {
+	if Binary != "tmux" {
+		return false
+	}
+	major, minor, ok := parseVersion(version)
+	return ok && (major > 3 || major == 3 && minor >= 7)
+}
+
+func (c *Control) notificationsSafe() bool {
+	if c == nil || !c.attachSafe.Load() || c.exited() {
+		return false
+	}
+	return c.sameSocket()
+}
+
+// A socket can be replaced before the old control client observes EOF.
+func (c *Control) sameSocket() bool {
+	if c.socketInfo == nil {
+		return false
+	}
+	current, err := os.Stat(c.socketFile)
+	return err == nil && os.SameFile(c.socketInfo, current)
 }
