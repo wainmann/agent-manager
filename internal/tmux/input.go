@@ -63,12 +63,40 @@ var ErrUnsubmitted = errors.New("the pasted text is still in the composer after 
 // the Enter after it, so the composer filling is taken as the echo and the
 // composer emptying as the submit.
 func (d *Driver) SubmitTextContext(ctx context.Context, id, text string, drafted func() (bool, error)) (SendResult, error) {
+	return d.submitTextContext(ctx, id, text, nil, drafted)
+}
+
+// ErrComposerDrafted reports a composer that already held text before the
+// paste, so nothing was pasted onto it.
+var ErrComposerDrafted = errors.New("the composer already holds text")
+
+// SubmitCheckedTextContext is SubmitTextContext for a send that must not
+// paste onto text already in the composer. occupied reads the composer
+// under the pane send lock, before anything is pasted: a composer it reports
+// occupied refuses the send with ErrComposerDrafted, and one it cannot read
+// refuses it with that read's error. Nothing has reached the pane then, so
+// the result stays in SendPhaseNotStarted. Once pasted, drafted follows the
+// paste as in SubmitTextContext.
+func (d *Driver) SubmitCheckedTextContext(ctx context.Context, id, text string, occupied, drafted func() (bool, error)) (SendResult, error) {
+	return d.submitTextContext(ctx, id, text, occupied, drafted)
+}
+
+func (d *Driver) submitTextContext(ctx context.Context, id, text string, occupied, drafted func() (bool, error)) (SendResult, error) {
 	target := PaneTarget(id)
 	release, err := enterPaneSendGate(ctx, d.socket, target)
 	if err != nil {
 		return SendResult{}, err
 	}
 	defer release()
+	if occupied != nil {
+		held, err := occupied()
+		if err != nil {
+			return SendResult{}, err
+		}
+		if held {
+			return SendResult{}, ErrComposerDrafted
+		}
+	}
 	return d.pasteAndEnterContext(ctx, id, text, drafted)
 }
 

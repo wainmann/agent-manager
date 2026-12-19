@@ -293,12 +293,7 @@ func (s effectServices) quickServices() uiquicksend.Services {
 	if exists == nil {
 		exists = func(driver *tmux.Driver, id string) (bool, error) { return driver.SessionExists(id) }
 	}
-	if sendText == nil {
-		sendText = func(driver *tmux.Driver, id, text string) (tmux.SendResult, error) {
-			return driver.SendTextResult(id, text)
-		}
-	}
-	return uiquicksend.Services{Store: s.store, Config: s.cfg, Driver: s.driver, SessionExists: exists, SendText: sendText}
+	return uiquicksend.Services{Store: s.store, Config: s.cfg, Driver: s.driver, Engine: s.engine, SessionExists: exists, SendText: sendText}
 }
 
 // quickRoot is the root as the bar's surface reaches it: the key the bar
