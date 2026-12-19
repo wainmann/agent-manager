@@ -209,6 +209,16 @@ While the `n` form or quick prompt mode is set to spawn a worktree, the manager 
 
 A branch that starts from a remote other than origin, such as the parent of a fork, keeps tracking it, so `git pull` brings in the parent's changes, and `git push` sends it to origin, your fork. A `remote.pushDefault` you set routes pushes instead.
 
+A fresh worktree holds only tracked files. To bring gitignored ones such as `.env` along, list them in a `.worktreeinclude` file at the root of the repo's main checkout, the [file Claude Code reads](https://code.claude.com/docs/en/worktrees) for its own worktrees:
+
+```text
+.env
+.env.local
+config/secrets.json
+```
+
+The patterns use `.gitignore` syntax. Each new worktree session, on this machine or over an SSH connection, gets a copy of every matching file from the main checkout, at the same path, before its agent starts. Only files git ignores in the new worktree are copied, so a tracked file never is, and neither is one that could end up in a commit by accident. A directory ignored as a whole is searched only when a pattern names it: `.env` leaves `node_modules` alone, and `vendor/**/config.json` looks inside `vendor`. The copies are the worktree's own, so a later change in the main checkout does not reach them. A listed file that cannot be read blocks the spawn with an error.
+
 A directory that is not a git repo cannot hold a worktree, so the field reads `unavailable (not a git repo)` and quick prompt mode's target row `⎇ no repo` in place of on/off, the toggle says why when pressed, and the session spawns in that directory as a plain session. This is what a group path sitting above several repos does: the umbrella itself is not a repo, so its sessions launch in it directly.
 
 Renaming a session (`r`, or the agent's own `agent-manager rename`) keeps its worktree directory at the spawn-time path and renames only its branch to `am/<new name>`. The directory keeps the slug it was given at spawn (for example `claude-7a72`) for as long as the worktree exists, even as the session name and `am/` branch change. The stable directory keeps the running agent's working path valid, while the branch still carries the name that appears in review and the eventual PR. A branch that already exists reports that and keeps the session on its old name. A worktree you have renamed or removed by hand, switched to another branch, or left detached mid-rebase is left alone and the session still takes the new name.
