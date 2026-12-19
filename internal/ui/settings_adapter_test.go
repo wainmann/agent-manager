@@ -300,6 +300,16 @@ func TestCtrlCOverTheListSavesSettingsBeforeQuitting(t *testing.T) {
 		t.Fatalf("the running session kept its old keys, %v:\n%s", err, bound)
 	}
 
+	failing := keyPickerModel(t)
+	failing.services.saveKeys = func(keybind.Table) error { return errors.New("scripted write failure") }
+	failing.pressInPicker(t, key("down"))
+	failing.pressInPicker(t, key("d"))
+	failing.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	failing.drainEffects(t)
+	if got := failing.UnsavedSettings(); len(got) != 1 || !strings.Contains(got[0], "scripted write failure") {
+		t.Fatalf("a save that failed during the quit left %q to print", got)
+	}
+
 	idle := settingsModel(t)
 	pending := idle.settings.Pending
 	idle.Update(tea.KeyMsg{Type: tea.KeyCtrlC})

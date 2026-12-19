@@ -462,6 +462,9 @@ func run(reporter *crashreport.Reporter) (resultErr error) {
 	if abandoned := model.AbandonedEffects(); len(abandoned) > 0 && runErr == nil {
 		runErr = fmt.Errorf("quit before these finished, so check their result: %s", strings.Join(abandoned, "; "))
 	}
+	if unsaved := model.UnsavedSettings(); len(unsaved) > 0 {
+		runErr = errors.Join(runErr, fmt.Errorf("some Settings changes were not saved: %s", strings.Join(unsaved, "; ")))
+	}
 	if runErr == nil {
 		if finished, ok := final.(*ui.Model); ok && finished.RestartPath() != "" {
 			// A self-update swapped the binary on disk; restart hands over
