@@ -19,7 +19,7 @@ const includeFile = ".worktreeinclude"
 
 // copyIncluded copies the untracked files the main checkout's
 // .worktreeinclude lists into the new worktree at dest. Only files the new
-// worktree ignores are copied, so none of them can end up in a commit.
+// worktree ignores are copied, so none of them shows as untracked there.
 func (d *Driver) copyIncluded(root, dest string) error {
 	main, err := d.mainCheckout(root)
 	if err != nil {
@@ -48,7 +48,11 @@ func (d *Driver) copyIncluded(root, dest string) error {
 	}
 	for _, file := range files {
 		name := filepath.FromSlash(file)
-		if err := copyNew(filepath.Join(main, name), filepath.Join(dest, name)); err != nil {
+		err := makeParents(main, dest, filepath.Dir(name))
+		if err == nil {
+			err = copyNew(filepath.Join(main, name), filepath.Join(dest, name))
+		}
+		if err != nil {
 			return fmt.Errorf("copy %s listed in %s: %w", file, includeFile, err)
 		}
 	}
@@ -63,7 +67,11 @@ func (d *Driver) mainCheckout(root string) (string, error) {
 		return "", err
 	}
 	main := worktrees[0].Root
-	if inside, err := d.run(main, "rev-parse", "--is-inside-work-tree"); err != nil || inside != "true" {
+	inside, err := d.run(main, "rev-parse", "--is-inside-work-tree")
+	if err != nil {
+		return "", err
+	}
+	if inside != "true" {
 		return root, nil
 	}
 	return main, nil
@@ -143,7 +151,8 @@ func leadsInto(parts, names []string) bool {
 }
 
 func matchName(pattern, name string) bool {
-	ok, err := path.Match(pattern, name)
+	// gitignore negates a bracket with ! where path.Match takes ^.
+	ok, err := path.Match(strings.ReplaceAll(pattern, "[!", "[^"), name)
 	return ok && err == nil
 }
 
@@ -177,12 +186,32 @@ func behindSymlink(dest, file string) bool {
 	return false
 }
 
+// makeParents creates dir in dest with the main checkout's permissions, so a
+// file kept private by its directory stays private.
+func makeParents(main, dest, dir string) error {
+	if dir == "." {
+		return nil
+	}
+	if err := makeParents(main, dest, filepath.Dir(dir)); err != nil {
+		return err
+	}
+	info, err := os.Stat(filepath.Join(main, dir))
+	if err != nil {
+		return err
+	}
+	err = os.Mkdir(filepath.Join(dest, dir), info.Mode().Perm()|0o700)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	return err
+}
+
 // copyNew copies one regular file with its permissions. A file already in
 // the worktree, such as one a post-checkout hook wrote, stays.
 func copyNew(source, target string) error {
 	info, err := os.Stat(source)
 	if errors.Is(err, fs.ErrNotExist) {
-		// A dangling symlink: there is no content to copy.
+		// A dangling symlink, or a file deleted since it was listed.
 		return nil
 	}
 	if err != nil || !info.Mode().IsRegular() {
@@ -193,9 +222,6 @@ func copyNew(source, target string) error {
 		return err
 	}
 	defer in.Close()
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return err
-	}
 	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 	if errors.Is(err, fs.ErrExist) {
 		return nil

@@ -37,22 +37,23 @@ func exists(t *testing.T, dir, name string) bool {
 
 func TestAddWorktreeCopiesIncludedFiles(t *testing.T) {
 	driver, dir := includeRepo(t,
-		".env*\nsecrets/\nnode_modules/\nvendor/\n.claude/\n",
-		"# local files\r\n.env*\r\n!.env.skip\r\nsecrets/*.json\r\n/vendor/**/config.json\r\n**/.claude/skills/*.md\r\nplain.txt\r\ntracked.txt\r\n")
+		".env*\nsecrets/\nnode_modules/\nvendor/\n.claude/\nbcache/\n",
+		"# local files\r\n.env*\r\n!.env.skip\r\nsecrets/*.json\r\n/vendor/**/config.json\r\n**/.claude/skills/*.md\r\n[!a]cache/*.json\r\nplain.txt\r\ntracked.txt\r\n")
 	write(t, dir, "tracked.txt", "committed")
 	commit(t, dir, "tracked")
 	write(t, dir, "tracked.txt", "edited in the main checkout")
 	for _, name := range []string{
 		".env", ".env.skip", "api/.env", "secrets/key.json", "secrets/note.txt", "vendor/a/config.json",
-		"tools/.claude/skills/x.md", "node_modules/pkg/.env", "plain.txt", "other.log",
+		"tools/.claude/skills/x.md", "bcache/c.json", "node_modules/pkg/.env", "plain.txt", "other.log",
 	} {
 		writeIn(t, dir, name, "from main: "+name)
 	}
 	testenv.Must(t, os.Chmod(filepath.Join(dir, ".env"), 0o600))
+	testenv.Must(t, os.Chmod(filepath.Join(dir, "secrets"), 0o700))
 
 	path, branch, err := driver.AddWorktree(dir, "feat", "")
 	testenv.Must(t, err)
-	for _, name := range []string{".env", "api/.env", "secrets/key.json", "vendor/a/config.json", "tools/.claude/skills/x.md"} {
+	for _, name := range []string{".env", "api/.env", "secrets/key.json", "vendor/a/config.json", "tools/.claude/skills/x.md", "bcache/c.json"} {
 		got, err := os.ReadFile(filepath.Join(path, name))
 		if err != nil || string(got) != "from main: "+name {
 			t.Errorf("%s = %q, %v; want the main checkout's copy", name, got, err)
@@ -67,10 +68,12 @@ func TestAddWorktreeCopiesIncludedFiles(t *testing.T) {
 		t.Errorf("tracked.txt = %q, %v; want the branch's version", got, err)
 	}
 	if runtime.GOOS != "windows" {
-		info, err := os.Stat(filepath.Join(path, ".env"))
-		testenv.Must(t, err)
-		if info.Mode().Perm() != 0o600 {
-			t.Errorf(".env mode = %v, want it kept private", info.Mode().Perm())
+		for name, want := range map[string]os.FileMode{".env": 0o600, "secrets": 0o700} {
+			info, err := os.Stat(filepath.Join(path, name))
+			testenv.Must(t, err)
+			if info.Mode().Perm() != want {
+				t.Errorf("%s mode = %v, want it kept private", name, info.Mode().Perm())
+			}
 		}
 	}
 
