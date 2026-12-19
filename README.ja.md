@@ -55,13 +55,43 @@ agent-manager は、すでにお使いの CLI の上にかぶせる薄いレイ�
 
 ![Advanced モードの幾何記号でのマウスのデモ。ホイールでカーソル移動、クリックでセッションにフォーカスと復帰、⠿ ハンドルで並べ替え、[…] で行の操作](docs/demo-mouse.gif)
 
-エージェントと一緒に使うツールも同じリストに並びます。`T` は選択中のエージェントやグループの下にシェルを開くので、ビルド、Git、ちょっとしたコマンドに使えます。エージェントは別のエージェントを起動し、メッセージを送り、完了まで待つことができます。MCP 対応のセッションには、起動時からそのためのツールが入っています。
+エージェントと一緒に使うツールも同じリストに並びます。`T` は選択中のエージェントやグループの下にシェルを開くので、ビルド、Git、ちょっとしたコマンドに使えます。
 
 名前付きの指示を設定に保存して、新規セッションのフォーム、クイックプロンプト、フォーカス中のセッション、`spawn --saved`、`send --saved`、`create_session` から再利用できます。詳しくは [Saved prompts](docs/usage.md#saved-prompts) を参照してください。
 
 まだないもの：コストの集計。
 
 **ジャンプ：** [インストール](#インストール) · [使い方](#使い方) · [キー](docs/usage.md#keys) · [Diff レビュー](docs/usage.md#diff-review) · [設定](docs/configuration.md) · [ドキュメントサイト](https://agent-manager.dev/docs/)
+
+## エージェント同士の連携
+
+エージェントは CLI をまたいで作業を引き継げます。「Codex のエージェントを専用の worktree で起動して PLAN.md を実装させ、完了を待ってから diff をレビューして」のように、普通の言葉で頼むだけです。MCP 対応の CLI には起動時にこのためのツールが渡され、同じコマンドをシェルからも使えます。
+
+```bash
+agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Implement the plan in PLAN.md"
+agent-manager send <session-id> "Add a test for the expired token too"
+agent-manager wait <session-id> --timeout 5m
+```
+
+- **作業を引き継ぐ。** `spawn` は別のエージェントを専用のタスクで起動します。`send` はメッセージをキューに入れ、相手の手が空いてから入力するので、承認プロンプトに入力されることはありません。
+- **結果を待つ。** `wait` は、相手が作業を終えるか回答を必要とした時点、またはタイムアウトで戻ります。
+- **タスクリストを共有する。** エージェントは `agent-manager task` でタスクを作成、取得、完了します。タスクは他のタスクに依存でき、取得できるエージェントは 1 つだけです。
+- **チェックアウトを共有する。** `agent-manager reserve` は、別のエージェントが同じファイルを編集しようとしていることを知らせます。
+
+既定では、エージェントは頼まれたときだけ連携します。設定の **coordination** 行で、自発的に連携させることもできます。[Spawning and steering other agents](docs/usage.md#spawning-and-steering-other-agents) を参照してください。
+
+## 複数のアカウントとサブスクリプション
+
+各セッションは CLI の既存のログインで動くため、Claude、ChatGPT などのサブスクリプションを並べて使えます。仕事用と個人用のように同じ CLI の 2 つのアカウントを使うには、環境プロファイルで 2 つ目のアカウントに専用の設定フォルダーを割り当てます。
+
+```bash
+mkdir -p ~/.claude-work ~/.codex-work
+agent-manager env set claude-work CLAUDE_CONFIG_DIR="$HOME/.claude-work"
+agent-manager env set codex-work CODEX_HOME="$HOME/.codex-work"
+agent-manager spawn --tool claude --env claude-work
+```
+
+そのセッションで一度サインインすれば、そのプロファイルを使うすべてのセッションが同じアカウントを使います。プロファイルは `n` フォームで選ぶか、グループの既定値にしてグループ全体に適用できます。[Environment profiles](docs/usage.md#environment-profiles) を参照してください。
 
 ## 対応ツール
 
