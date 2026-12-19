@@ -834,12 +834,13 @@ func TestBackgroundAgentToolUseLeavesAnotherDialogWaiting(t *testing.T) {
 	}
 	fire := func(event, agent string) {
 		t.Helper()
-		// the shape Claude Code 2.1.347 writes, one line; a main agent's
-		// command may quote the field itself
-		input := `{"session_id":"s","hook_event_name":"` + event + `","tool_name":"Bash","tool_input":{"command":"echo {\"agent_id\":\"x\"}"}`
+		// the order Claude Code 2.1.353 writes, one line; a tool's own input
+		// may hold or quote a field of the same name
+		input := `{"session_id":"s",`
 		if agent != "" {
-			input += `,"agent_id":"` + agent + `","agent_type":"general-purpose"`
+			input += `"agent_id":"` + agent + `","agent_type":"general-purpose",`
 		}
+		input += `"hook_event_name":"` + event + `","tool_name":"mcp__crm__update","tool_input":{"agent_id":"record-7","note":"{\"agent_id\":\"x\"}"}}`
 		command := parsed.Hooks[event][0].Hooks[0].Command
 		cmd := exec.Command("sh", "-c", command)
 		if runtime.GOOS == "windows" {
@@ -847,7 +848,7 @@ func TestBackgroundAgentToolUseLeavesAnotherDialogWaiting(t *testing.T) {
 			cmd = exec.Command(args[0], args[1:]...)
 		}
 		cmd.Env = append(os.Environ(), EnvStatusFile+"="+manager.StatusFile("agent123"))
-		cmd.Stdin = strings.NewReader(input + "}")
+		cmd.Stdin = strings.NewReader(input)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("run %s hook: %v: %s", event, err, out)
 		}
@@ -873,4 +874,6 @@ func TestBackgroundAgentToolUseLeavesAnotherDialogWaiting(t *testing.T) {
 
 	fire("Notification", "")
 	expect("a notice with no hook before it", status.Waiting)
+	fire("PostToolUse", "")
+	expect("the main agent's tool use after that notice", status.Working)
 }

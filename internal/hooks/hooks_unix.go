@@ -16,8 +16,9 @@ func statusCommand(state string) string {
 }
 
 // readAgent sets a to the agent_id of the hook's input, which Claude Code
-// writes on one line and only for a background agent.
-const readAgent = `a=$(sed -n 's/.*"agent_id" *: *"\([^"]*\)".*/\1/p'); `
+// writes on one line, only for a background agent and ahead of tool_input,
+// whose own fields may share the name.
+const readAgent = `a=$(sed -n 's/"tool_input".*//; s/.*"agent_id" *: *"\([^"]*\)".*/\1/p'); `
 
 // askCommand writes waiting, naming the background agent that asks.
 func askCommand() string {
