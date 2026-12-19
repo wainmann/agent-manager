@@ -3,15 +3,16 @@
 package conversation
 
 import (
-	"errors"
 	"os"
 	"syscall"
 )
 
-// Alive reports whether a process runs under pid.
+// Alive reports whether a process owned by this user runs under pid. EPERM
+// means the OS recycled pid to another user's process (for example a system
+// daemon or another Android app UID), which cannot be an agent this manager
+// launched.
 func Alive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return syscall.Kill(pid, 0) == nil
 }
 
 // lockFile takes an exclusive lock on file, held until it is closed.
