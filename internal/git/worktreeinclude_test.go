@@ -40,6 +40,9 @@ func TestAddWorktreeCopiesIncludedFiles(t *testing.T) {
 		".env*\nsecrets/\nnode_modules/\nvendor/\n.claude/\nbcache/\n",
 		"# local files\r\n.env*\r\n!.env.skip\r\nsecrets/*.json\r\n/vendor/**/config.json\r\n**/.claude/skills/*.md\r\n[!a]cache/*.json\r\nplain.txt\r\ntracked.txt\r\n")
 	write(t, dir, "tracked.txt", "committed")
+	// git creates secrets/ in the new worktree for this one, open to everyone.
+	writeIn(t, dir, "secrets/README", "committed")
+	gitIn(t, dir, "add", "-f", "secrets/README")
 	commit(t, dir, "tracked")
 	write(t, dir, "tracked.txt", "edited in the main checkout")
 	for _, name := range []string{
@@ -50,6 +53,11 @@ func TestAddWorktreeCopiesIncludedFiles(t *testing.T) {
 	}
 	testenv.Must(t, os.Chmod(filepath.Join(dir, ".env"), 0o600))
 	testenv.Must(t, os.Chmod(filepath.Join(dir, "secrets"), 0o700))
+	for _, name := range []string{"secrets/key.json", "api/.env"} {
+		testenv.Must(t, os.Chmod(filepath.Join(dir, name), 0o644))
+	}
+	testenv.Must(t, os.Chmod(filepath.Join(dir, "api"), 0o755))
+	testenv.Must(t, os.Chmod(dir, 0o755))
 
 	path, branch, err := driver.AddWorktree(dir, "feat", "")
 	testenv.Must(t, err)
@@ -68,11 +76,11 @@ func TestAddWorktreeCopiesIncludedFiles(t *testing.T) {
 		t.Errorf("tracked.txt = %q, %v; want the branch's version", got, err)
 	}
 	if runtime.GOOS != "windows" {
-		for name, want := range map[string]os.FileMode{".env": 0o600, "secrets": 0o700} {
+		for name, want := range map[string]os.FileMode{".env": 0o600, "secrets/key.json": 0o600, "api/.env": 0o644} {
 			info, err := os.Stat(filepath.Join(path, name))
 			testenv.Must(t, err)
 			if info.Mode().Perm() != want {
-				t.Errorf("%s mode = %v, want it kept private", name, info.Mode().Perm())
+				t.Errorf("%s mode = %v, want %v", name, info.Mode().Perm(), want)
 			}
 		}
 	}

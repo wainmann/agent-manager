@@ -48,11 +48,7 @@ func (d *Driver) copyIncluded(root, dest string) error {
 	}
 	for _, file := range files {
 		name := filepath.FromSlash(file)
-		err := makeParents(main, dest, filepath.Dir(name))
-		if err == nil {
-			err = copyNew(filepath.Join(main, name), filepath.Join(dest, name))
-		}
-		if err != nil {
+		if err := copyNew(main, dest, name); err != nil {
 			return fmt.Errorf("copy %s listed in %s: %w", file, includeFile, err)
 		}
 	}
@@ -186,29 +182,30 @@ func behindSymlink(dest, file string) bool {
 	return false
 }
 
-// makeParents creates dir in dest with the main checkout's permissions, so a
-// file kept private by its directory stays private.
-func makeParents(main, dest, dir string) error {
-	if dir == "." {
-		return nil
+// privateMode is a file's permissions without those of users its directories
+// keep out: the worktree's own directories can be open to everyone.
+func privateMode(main, name string, mode fs.FileMode) (fs.FileMode, error) {
+	for dir := filepath.Dir(name); ; dir = filepath.Dir(dir) {
+		info, err := os.Stat(filepath.Join(main, dir))
+		if err != nil {
+			return 0, err
+		}
+		if info.Mode()&0o010 == 0 {
+			mode &^= 0o070
+		}
+		if info.Mode()&0o001 == 0 {
+			mode &^= 0o007
+		}
+		if dir == "." {
+			return mode, nil
+		}
 	}
-	if err := makeParents(main, dest, filepath.Dir(dir)); err != nil {
-		return err
-	}
-	info, err := os.Stat(filepath.Join(main, dir))
-	if err != nil {
-		return err
-	}
-	err = os.Mkdir(filepath.Join(dest, dir), info.Mode().Perm()|0o700)
-	if errors.Is(err, fs.ErrExist) {
-		return nil
-	}
-	return err
 }
 
-// copyNew copies one regular file with its permissions. A file already in
-// the worktree, such as one a post-checkout hook wrote, stays.
-func copyNew(source, target string) error {
+// copyNew copies one regular file. A file already in the worktree, such as
+// one a post-checkout hook wrote, stays.
+func copyNew(main, dest, name string) error {
+	source, target := filepath.Join(main, name), filepath.Join(dest, name)
 	info, err := os.Stat(source)
 	if errors.Is(err, fs.ErrNotExist) {
 		// A dangling symlink, or a file deleted since it was listed.
@@ -217,12 +214,19 @@ func copyNew(source, target string) error {
 	if err != nil || !info.Mode().IsRegular() {
 		return err
 	}
+	mode, err := privateMode(main, name, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
 	in, err := os.Open(source)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if errors.Is(err, fs.ErrExist) {
 		return nil
 	}
