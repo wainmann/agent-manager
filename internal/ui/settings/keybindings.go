@@ -182,23 +182,19 @@ func (s *State) setBinding(binding keybind.Binding) Notice {
 	return clearNotice()
 }
 
-// KeysChange is the picker's tables against what the store will hold once
-// the saves already queued land.
-type KeysChange struct {
-	Session, List               keybind.Table
-	SessionChanged, ListChanged bool
-}
-
-// KeysToSave compares the picker's tables with the expected ones. The saved
-// tables take effect without a restart: the list reads its table on the next
-// key, and for the session table the root rebinds the tmux keys.
-func (s *State) KeysToSave(expectedSession, expectedList keybind.Table) (KeysChange, bool) {
-	session, list := s.Tables[0], s.Tables[1]
-	change := KeysChange{
-		Session:        session,
-		List:           list,
-		SessionChanged: !session.Equal(expectedSession),
-		ListChanged:    !list.Equal(expectedList),
+// KeysToSave is the picker's tables that differ from the expected table of
+// their scope, in the order the picker shows them, which is the order they
+// commit. The saved tables take effect without a restart: the list reads
+// its table on the next key, and for the session table the root rebinds
+// the tmux keys.
+func (s *State) KeysToSave(expected []keybind.Table) []keybind.Table {
+	var changed []keybind.Table
+	for _, keys := range s.Tables {
+		for _, want := range expected {
+			if want.Scope() == keys.Scope() && !keys.Equal(want) {
+				changed = append(changed, keys)
+			}
+		}
 	}
-	return change, change.SessionChanged || change.ListChanged
+	return changed
 }
