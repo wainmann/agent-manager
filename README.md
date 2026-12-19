@@ -64,7 +64,7 @@ Not here yet: cost tracking.
 
 ## Agents working together
 
-Agents can hand off work to each other, across CLIs. Ask in plain words, such as "start a Codex agent in its own worktree to implement PLAN.md, wait for it, then review its diff". Every MCP-capable CLI gets the tools for it on launch, and the same commands work in a terminal you open with `T`:
+Agents can hand off work to each other, across CLIs. Ask in plain words, such as "start a Codex agent in its own worktree to implement PLAN.md, wait for it, then review its diff". Every MCP-capable CLI gets the tools for it on launch, and the same commands work in a terminal you open with `T`, from inside your project's Git repository:
 
 ```bash
 agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Implement the plan in PLAN.md"
@@ -75,7 +75,7 @@ agent-manager wait <session-id> --timeout 5m
 - **Hand off work.** `spawn` starts another agent on its own task. `send` queues a message and types it in once that agent is at rest, so it never lands on an approval prompt.
 - **Wait for the result.** `wait` returns when the other agent stops working or needs an answer, or when its timeout runs out.
 - **Share a task list.** Agents create, claim and finish tasks with `agent-manager task`. A task can depend on others, and only one agent can claim it.
-- **Share a checkout.** `agent-manager reserve` records which files an agent is about to edit and reports any overlap with another agent's reservation. It is a heads-up between agents that use it, and it blocks nothing.
+- **Share a checkout.** `agent-manager reserve` lists the files an agent is about to edit and reports conflicts with other agents' reservations. It is advisory and blocks nothing. See [File reservations](docs/usage.md#file-reservations).
 
 Agents coordinate only when you ask. The **coordination** row in Settings lets them do it on their own. See [Spawning and steering other agents](docs/usage.md#spawning-and-steering-other-agents).
 
