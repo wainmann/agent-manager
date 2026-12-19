@@ -25,16 +25,16 @@ func TestContentMarksPreserveQuotedTextForEveryTool(t *testing.T) {
 		for toolName, tool := range cfg.Tools {
 			sess := Session{ID: "quoted", Tool: toolName, Status: "idle", IsShell: tool.Shell, Prompt: text, PaneLine: text}
 
-			got := ansi.Strip(r.replyCell(sess, r.palette.subtle, 200))
+			got := ansi.Strip(r.replyCell(sess, r.palette.subtle, false, 200))
 			if got != reply+text {
 				t.Fatalf("%s/%s reply = %q", mode, toolName, got)
 			}
 			sess.PaneLine = ""
-			if got := ansi.Strip(r.compactCell(sess, r.palette.subtle, 200)); got != prompt+text {
+			if got := ansi.Strip(r.compactCell(sess, r.palette.subtle, false, 200)); got != prompt+text {
 				t.Fatalf("%s/%s prompt = %q", mode, toolName, got)
 			}
 			sess.PaneLine = text
-			tall := strings.Split(ansi.Strip(r.tallRow(sess, "head", "", "  ", false, 200, "")), "\n")
+			tall := strings.Split(ansi.Strip(r.tallRow(sess, "head", "", "  ", false, false, 200, "")), "\n")
 			wantRows := 3
 			if tool.Shell {
 				wantRows = 2

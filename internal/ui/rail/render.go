@@ -451,18 +451,31 @@ func (p palette) sessionGlyph(g presentation.GlyphSet, session Session, startupP
 
 func (r renderer) renderSession(row treeRow, selected bool, width int, pad, guides, trail, background string) renderedTreeRow {
 	session := row.sess
+	// Archived rows are all drawn as dead, so dimming them would grey the whole view.
+	dim := session.Status == "dead" && session.Pending == "" && !session.Archived && !selected
 	if session.Archived {
 		session.Status = "dead"
 	}
 	nameStyle := r.palette.value
+	if dim {
+		nameStyle = r.palette.subtle
+	}
 	if selected {
 		nameStyle = lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Bright)).Bold(true)
 	}
-	lead := pad + guides + r.sessionGlyph(session) + " "
+	glyph := r.sessionGlyph(session)
+	if dim {
+		glyph = r.palette.subtle.Render(r.glyphs().StatusGlyph(session.Status))
+	}
+	lead := pad + guides + glyph + " "
 	handle := r.rowHandle(row, selected)
 	icon := r.ctx.AgentIcons[session.Tool]
 	if icon != "" {
-		icon = r.palette.muted.Render(icon) + " "
+		iconStyle := r.palette.muted
+		if dim {
+			iconStyle = r.palette.subtle
+		}
+		icon = iconStyle.Render(icon) + " "
 	}
 	focus := ""
 	if selected && r.ctx.Focused {
@@ -494,7 +507,11 @@ func (r renderer) renderSession(row treeRow, selected bool, width int, pad, guid
 	if session.Pending != "" {
 		state, label = "starting", session.Pending+"…"
 	}
-	meta := lipgloss.NewStyle().Foreground(r.palette.statusColor(state)).Render(presentation.EscapeControlsInline(label)) +
+	labelStyle := lipgloss.NewStyle().Foreground(r.palette.statusColor(state))
+	if dim {
+		labelStyle = r.palette.subtle
+	}
+	meta := labelStyle.Render(presentation.EscapeControlsInline(label)) +
 		metaStyle.Render(" · "+presentation.EscapeControlsInline(session.Tool))
 	if session.AgentSessionID != "" && r.ctx.ComfortableRows {
 		meta += metaStyle.Render(" · " + session.AgentSessionID)
@@ -513,12 +530,12 @@ func (r renderer) renderSession(row treeRow, selected bool, width int, pad, guid
 	}
 	if r.ctx.ComfortableRows {
 		indent := pad + trail + "  " + strings.Repeat(" ", ansi.StringWidth(handle+icon))
-		return withRowHandle(r.tallRow(session, head, meta, indent, selected, width, background), lead, handle)
+		return withRowHandle(r.tallRow(session, head, meta, indent, selected, dim, width, background), lead, handle)
 	}
-	return withRowHandle(r.compactRow(session, head, meta, selected, width, background), lead, handle)
+	return withRowHandle(r.compactRow(session, head, meta, selected, dim, width, background), lead, handle)
 }
 
-func (r renderer) compactRow(session Session, head, meta string, selected bool, width int, background string) string {
+func (r renderer) compactRow(session Session, head, meta string, selected, dim bool, width int, background string) string {
 	quiet := r.palette.subtle
 	if selected {
 		quiet = r.palette.muted
@@ -526,18 +543,21 @@ func (r renderer) compactRow(session Session, head, meta string, selected bool, 
 	const gap = 2
 	room := width - railGutter - ansi.StringWidth(head) - ansi.StringWidth(meta) - 2*gap
 	if room >= 8 {
-		if cell := r.compactCell(session, quiet, room); cell != "" {
+		if cell := r.compactCell(session, quiet, dim, room); cell != "" {
 			head += strings.Repeat(" ", gap) + cell
 		}
 	}
 	return paint(rowColumns(head, meta, width-railGutter), width, background)
 }
 
-func (r renderer) compactCell(session Session, quiet lipgloss.Style, room int) string {
+func (r renderer) compactCell(session Session, quiet lipgloss.Style, dim bool, room int) string {
 	if session.PaneLine != "" || session.Status == "working" || session.Status == "starting" {
-		return r.replyCell(session, quiet, room)
+		return r.replyCell(session, quiet, dim, room)
 	}
 	if prompt := oneLine(session.Prompt); prompt != "" {
+		if dim {
+			return r.palette.subtle.Render(r.glyphs().PromptGlyph + " " + ansi.Truncate(prompt, max(room-2, 1), "…"))
+		}
 		return lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Accent)).Render(r.glyphs().PromptGlyph+" ") +
 			lipgloss.NewStyle().Foreground(colorOf(mix(r.ctx.Theme.Accent, r.ctx.Theme.Dim, 0.5))).
 				Render(ansi.Truncate(prompt, max(room-2, 1), "…"))
@@ -545,7 +565,7 @@ func (r renderer) compactCell(session Session, quiet lipgloss.Style, room int) s
 	return ""
 }
 
-func (r renderer) tallRow(session Session, head, meta, indent string, selected bool, width int, background string) string {
+func (r renderer) tallRow(session Session, head, meta, indent string, selected, dim bool, width int, background string) string {
 	quiet := r.palette.subtle
 	if selected {
 		quiet = r.palette.muted
@@ -555,17 +575,19 @@ func (r renderer) tallRow(session Session, head, meta, indent string, selected b
 	lines := []string{paint(top, width, background)}
 	if !session.IsShell {
 		promptLine := indent + quiet.Render("-")
-		if prompt := oneLine(session.Prompt); prompt != "" && room >= 8 {
+		if prompt := oneLine(session.Prompt); prompt != "" && room >= 8 && dim {
+			promptLine = indent + r.palette.subtle.Render(r.glyphs().PromptGlyph+" "+ansi.Truncate(prompt, room, "…"))
+		} else if prompt != "" && room >= 8 {
 			promptLine = indent + lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Accent)).Render(r.glyphs().PromptGlyph+" ") +
 				lipgloss.NewStyle().Foreground(colorOf(mix(r.ctx.Theme.Accent, r.ctx.Theme.Dim, 0.5))).Render(ansi.Truncate(prompt, room, "…"))
 		}
 		lines = append(lines, paint(promptLine, width, background))
 	}
-	lines = append(lines, paint(indent+r.replyCell(session, quiet, room+2), width, background))
+	lines = append(lines, paint(indent+r.replyCell(session, quiet, dim, room+2), width, background))
 	return strings.Join(lines, "\n")
 }
 
-func (r renderer) replyCell(session Session, quiet lipgloss.Style, room int) string {
+func (r renderer) replyCell(session Session, quiet lipgloss.Style, dim bool, room int) string {
 	if session.PaneLine == "" {
 		if session.Status == "working" || session.Status == "starting" {
 			frame := r.glyphs().StartupFrame(r.ctx.StartupPhase)
@@ -577,6 +599,9 @@ func (r renderer) replyCell(session Session, quiet lipgloss.Style, room int) str
 	style := lipgloss.NewStyle().Foreground(colorOf(mix(r.palette.statusHex(session.Status), r.ctx.Theme.Subtle, 0.5)))
 	if session.Status == "waiting" {
 		style = lipgloss.NewStyle().Foreground(r.palette.statusColor(session.Status))
+	}
+	if dim {
+		style = r.palette.subtle
 	}
 	return r.palette.subtle.Render(r.glyphs().ReplyGlyph+" ") + style.Render(line)
 }
