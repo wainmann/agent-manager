@@ -65,10 +65,10 @@ agent-manager は、すでにお使いの CLI の上にかぶせる薄いレイ�
 
 ## エージェント同士の連携
 
-エージェントは CLI をまたいで作業を引き継げます。「Codex のエージェントを専用の worktree で起動して PLAN.md を実装させ、完了を待ってから diff をレビューして」のように、普通の言葉で頼むだけです。MCP 対応の CLI には起動時にこのためのツールが渡され、同じコマンドを `T` で開いたターミナルからも、プロジェクトの Git リポジトリ内で使えます。
+エージェントは CLI をまたいで作業を引き継げます。「Codex のエージェントを専用の worktree で起動してログインのバグを直させ、完了を待ってから diff をレビューして」のように、普通の言葉で頼むだけです。MCP 対応の CLI には起動時にこのためのツールが渡され、同じコマンドを `T` で開いたターミナルからも、プロジェクトの Git リポジトリ内で使えます。
 
 ```bash
-agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Implement the plan in PLAN.md"
+agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Fix the token expiry check in the login API"
 agent-manager send <session-id> "Add a test for the expired token too"
 agent-manager wait <session-id> --timeout 5m
 ```

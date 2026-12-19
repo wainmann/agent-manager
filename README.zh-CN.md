@@ -65,10 +65,10 @@ agent-manager 是你已有 CLI 之上的一层薄壳。每个会话启动的都�
 
 ## 智能体协同工作
 
-智能体之间可以互相交接任务，也可以跨 CLI。直接用自然语言说就行，例如"启动一个 Codex 智能体，在独立的 worktree 里实现 PLAN.md，等它完成后审查它的 diff"。每个支持 MCP 的 CLI 启动时就带有这些工具，同样的命令也可以在用 `T` 打开的终端里使用，请先进入项目的 Git 仓库：
+智能体之间可以互相交接任务，也可以跨 CLI。直接用自然语言说就行，例如"启动一个 Codex 智能体，在独立的 worktree 里修复登录问题，等它完成后审查它的 diff"。每个支持 MCP 的 CLI 启动时就带有这些工具，同样的命令也可以在用 `T` 打开的终端里使用，请先进入项目的 Git 仓库：
 
 ```bash
-agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Implement the plan in PLAN.md"
+agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Fix the token expiry check in the login API"
 agent-manager send <session-id> "Add a test for the expired token too"
 agent-manager wait <session-id> --timeout 5m
 ```

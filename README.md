@@ -64,10 +64,10 @@ Not here yet: cost tracking.
 
 ## Agents working together
 
-Agents can hand off work to each other, across CLIs. Ask in plain words, such as "start a Codex agent in its own worktree to implement PLAN.md, wait for it, then review its diff". Every MCP-capable CLI gets the tools for it on launch, and the same commands work in a terminal you open with `T`, from inside your project's Git repository:
+Agents can hand off work to each other, across CLIs. Ask in plain words, such as "start a Codex agent in its own worktree to fix the login bug, wait for it, then review its diff". Every MCP-capable CLI gets the tools for it on launch, and the same commands work in a terminal you open with `T`, from inside your project's Git repository:
 
 ```bash
-agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Implement the plan in PLAN.md"
+agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Fix the token expiry check in the login API"
 agent-manager send <session-id> "Add a test for the expired token too"
 agent-manager wait <session-id> --timeout 5m
 ```
