@@ -64,7 +64,7 @@ func TestTallRowTruncatesALongPrompt(t *testing.T) {
 	}
 }
 
-func TestOnlyAnUnselectedDeadRowIsDimmed(t *testing.T) {
+func TestOnlyAnUnselectedDeadRowIsDimmedBesideItsRedMark(t *testing.T) {
 	previous := lipgloss.ColorProfile()
 	t.Cleanup(func() { lipgloss.SetColorProfile(previous) })
 	lipgloss.SetColorProfile(termenv.TrueColor)
@@ -98,8 +98,13 @@ func TestOnlyAnUnselectedDeadRowIsDimmed(t *testing.T) {
 				sess := tc.sess
 				sess.Name, sess.Tool, sess.Prompt, sess.PaneLine = "notes", "claude", "fix the thing", reply
 				got := r.renderSession(treeRow{kind: SessionRow, sess: sess}, tc.selected, 80, "", "", "", "").text
+				// The dead mark stays red on every row, so the rest is judged without it.
+				rest := strings.Replace(got, red+r.glyphs().StatusGlyph("dead"), "", 1)
+				if marked := rest != got; marked != (sess.Status == "dead" && sess.Pending == "") {
+					t.Errorf("%s, reply %q, comfortable %t: red dead mark = %t", tc.name, reply, comfortable, marked)
+				}
 				dimmed := true
-				for _, escape := range escapes.FindAllString(got, -1) {
+				for _, escape := range escapes.FindAllString(rest, -1) {
 					if escape != subtle && escape != "\x1b[0m" {
 						dimmed = false
 					}
@@ -107,9 +112,9 @@ func TestOnlyAnUnselectedDeadRowIsDimmed(t *testing.T) {
 				if nameDimmed := strings.Contains(got, subtle+"notes"); nameDimmed != tc.dimmed {
 					t.Errorf("%s, reply %q, comfortable %t: name dimmed = %t, want %t", tc.name, reply, comfortable, nameDimmed, tc.dimmed)
 				}
-				if dimmed != tc.dimmed || strings.Contains(got, red) != tc.red {
+				if dimmed != tc.dimmed || strings.Contains(rest, red) != tc.red {
 					t.Errorf("%s, reply %q, comfortable %t: dimmed = %t, want %t; red = %t, want %t",
-						tc.name, reply, comfortable, dimmed, tc.dimmed, strings.Contains(got, red), tc.red)
+						tc.name, reply, comfortable, dimmed, tc.dimmed, strings.Contains(rest, red), tc.red)
 				}
 			}
 		}
