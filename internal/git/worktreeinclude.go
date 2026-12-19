@@ -182,26 +182,6 @@ func behindSymlink(dest, file string) bool {
 	return false
 }
 
-// privateMode is a file's permissions without those of users its directories
-// keep out: the worktree's own directories can be open to everyone.
-func privateMode(main, name string, mode fs.FileMode) (fs.FileMode, error) {
-	for dir := filepath.Dir(name); ; dir = filepath.Dir(dir) {
-		info, err := os.Stat(filepath.Join(main, dir))
-		if err != nil {
-			return 0, err
-		}
-		if info.Mode()&0o010 == 0 {
-			mode &^= 0o070
-		}
-		if info.Mode()&0o001 == 0 {
-			mode &^= 0o007
-		}
-		if dir == "." {
-			return mode, nil
-		}
-	}
-}
-
 // copyNew copies one regular file. A file already in the worktree, such as
 // one a post-checkout hook wrote, stays.
 func copyNew(main, dest, name string) error {
@@ -214,10 +194,6 @@ func copyNew(main, dest, name string) error {
 	if err != nil || !info.Mode().IsRegular() {
 		return err
 	}
-	mode, err := privateMode(main, name, info.Mode().Perm())
-	if err != nil {
-		return err
-	}
 	in, err := os.Open(source)
 	if err != nil {
 		return err
@@ -226,7 +202,8 @@ func copyNew(main, dest, name string) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	// Owner-only: the directories and group that may keep the original private do not carry over.
+	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm()&0o700)
 	if errors.Is(err, fs.ErrExist) {
 		return nil
 	}

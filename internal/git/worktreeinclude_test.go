@@ -51,13 +51,9 @@ func TestAddWorktreeCopiesIncludedFiles(t *testing.T) {
 	} {
 		writeIn(t, dir, name, "from main: "+name)
 	}
-	testenv.Must(t, os.Chmod(filepath.Join(dir, ".env"), 0o600))
-	testenv.Must(t, os.Chmod(filepath.Join(dir, "secrets"), 0o700))
-	for _, name := range []string{"secrets/key.json", "api/.env"} {
-		testenv.Must(t, os.Chmod(filepath.Join(dir, name), 0o644))
+	for name, mode := range map[string]os.FileMode{"secrets/key.json": 0o644, "api/.env": 0o640, "vendor/a/config.json": 0o755} {
+		testenv.Must(t, os.Chmod(filepath.Join(dir, name), mode))
 	}
-	testenv.Must(t, os.Chmod(filepath.Join(dir, "api"), 0o755))
-	testenv.Must(t, os.Chmod(dir, 0o755))
 
 	path, branch, err := driver.AddWorktree(dir, "feat", "")
 	testenv.Must(t, err)
@@ -76,7 +72,7 @@ func TestAddWorktreeCopiesIncludedFiles(t *testing.T) {
 		t.Errorf("tracked.txt = %q, %v; want the branch's version", got, err)
 	}
 	if runtime.GOOS != "windows" {
-		for name, want := range map[string]os.FileMode{".env": 0o600, "secrets/key.json": 0o600, "api/.env": 0o644} {
+		for name, want := range map[string]os.FileMode{"secrets/key.json": 0o600, "api/.env": 0o600, "vendor/a/config.json": 0o700} {
 			info, err := os.Stat(filepath.Join(path, name))
 			testenv.Must(t, err)
 			if info.Mode().Perm() != want {
