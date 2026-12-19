@@ -65,7 +65,7 @@ agent-manager は、すでにお使いの CLI の上にかぶせる薄いレイ�
 
 ## エージェント同士の連携
 
-エージェントは CLI をまたいで作業を引き継げます。「Codex のエージェントを専用の worktree で起動して PLAN.md を実装させ、完了を待ってから diff をレビューして」のように、普通の言葉で頼むだけです。MCP 対応の CLI には起動時にこのためのツールが渡され、同じコマンドをシェルからも使えます。
+エージェントは CLI をまたいで作業を引き継げます。「Codex のエージェントを専用の worktree で起動して PLAN.md を実装させ、完了を待ってから diff をレビューして」のように、普通の言葉で頼むだけです。MCP 対応の CLI には起動時にこのためのツールが渡され、同じコマンドを `T` で開いたターミナルからも使えます。
 
 ```bash
 agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Implement the plan in PLAN.md"
@@ -76,7 +76,7 @@ agent-manager wait <session-id> --timeout 5m
 - **作業を引き継ぐ。** `spawn` は別のエージェントを専用のタスクで起動します。`send` はメッセージをキューに入れ、相手の手が空いてから入力するので、承認プロンプトに入力されることはありません。
 - **結果を待つ。** `wait` は、相手が作業を終えるか回答を必要とした時点、またはタイムアウトで戻ります。
 - **タスクリストを共有する。** エージェントは `agent-manager task` でタスクを作成、取得、完了します。タスクは他のタスクに依存でき、取得できるエージェントは 1 つだけです。
-- **チェックアウトを共有する。** `agent-manager reserve` は、別のエージェントが同じファイルを編集しようとしていることを知らせます。
+- **チェックアウトを共有する。** `agent-manager reserve` は、エージェントがこれから編集するファイルを登録し、別のエージェントの登録と重なっていれば知らせます。利用するエージェント同士の目安であり、編集を止めるものではありません。
 
 既定では、エージェントは頼まれたときだけ連携します。設定の **coordination** 行で、自発的に連携させることもできます。[Spawning and steering other agents](docs/usage.md#spawning-and-steering-other-agents) を参照してください。
 
@@ -91,7 +91,11 @@ agent-manager env set codex-work CODEX_HOME="$HOME/.codex-work"
 agent-manager spawn --tool claude --env claude-work
 ```
 
-そのセッションで一度サインインすれば、そのプロファイルを使うすべてのセッションが同じアカウントを使います。プロファイルは `n` フォームで選ぶか、グループの既定値にしてグループ全体に適用できます。[Environment profiles](docs/usage.md#environment-profiles) を参照してください。
+そのセッションで一度サインインすれば、そのプロファイルを使うすべてのセッションが同じアカウントを使います。プロファイルは `n` フォームで選ぶか、グループの既定値にして、グループ内の新しいセッションに適用できます。[Environment profiles](docs/usage.md#environment-profiles) を参照してください。
+
+自分のアカウントだけを使い、先に各ベンダーの規約を確認してください。1 人 1 アカウントに限るベンダーもあります。
+
+近日対応: UI からのアカウントの追加と切り替え（[#1324](https://github.com/wainmann/agent-manager/issues/1324)）。
 
 ## 対応ツール
 

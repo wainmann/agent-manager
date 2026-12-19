@@ -65,7 +65,7 @@ agent-manager 是你已有 CLI 之上的一层薄壳。每个会话启动的都�
 
 ## 智能体协同工作
 
-智能体之间可以互相交接任务，也可以跨 CLI。直接用自然语言说就行，例如"启动一个 Codex 智能体，在独立的 worktree 里实现 PLAN.md，等它完成后审查它的 diff"。每个支持 MCP 的 CLI 启动时就带有这些工具，同样的命令也可以在 shell 里使用：
+智能体之间可以互相交接任务，也可以跨 CLI。直接用自然语言说就行，例如"启动一个 Codex 智能体，在独立的 worktree 里实现 PLAN.md，等它完成后审查它的 diff"。每个支持 MCP 的 CLI 启动时就带有这些工具，同样的命令也可以在用 `T` 打开的终端里使用：
 
 ```bash
 agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Implement the plan in PLAN.md"
@@ -76,7 +76,7 @@ agent-manager wait <session-id> --timeout 5m
 - **交接任务。** `spawn` 启动另一个智能体 处理它自己的任务。`send` 会把消息排队，等对方空闲后再输入，因此不会落在审批提示上。
 - **等待结果。** `wait` 在对方停止工作、需要回答或等待超时时返回。
 - **共享任务列表。** 智能体通过 `agent-manager task` 创建、认领和完成任务。任务可以依赖其他任务，并且只能由一个智能体认领。
-- **共用同一个检出目录。** `agent-manager reserve` 会在另一个智能体 即将编辑相同文件时发出提示。
+- **共用同一个检出目录。** `agent-manager reserve` 会登记智能体即将编辑的文件，并报告与其他智能体的登记是否重叠。它只是使用它的智能体之间的提醒，不会阻止任何编辑。
 
 默认情况下，智能体只在你要求时才会协作。在设置中的 **coordination** 一行可以让它们主动协作。参见 [Spawning and steering other agents](docs/usage.md#spawning-and-steering-other-agents)。
 
@@ -91,7 +91,11 @@ agent-manager env set codex-work CODEX_HOME="$HOME/.codex-work"
 agent-manager spawn --tool claude --env claude-work
 ```
 
-在该会话中登录一次，之后使用这个配置的所有会话都会使用该账号。可以在 `n` 表单中选择配置，也可以把它设为分组的默认值，让整个分组都使用它。参见 [Environment profiles](docs/usage.md#environment-profiles)。
+在该会话中登录一次，之后使用这个配置的所有会话都会使用该账号。可以在 `n` 表单中选择配置，也可以把它设为分组的默认值，让分组中的新会话从它开始。参见 [Environment profiles](docs/usage.md#environment-profiles)。
+
+请只使用属于你自己的账号，并先查看各厂商的条款，因为有些厂商只允许每人一个账号。
+
+即将推出：在界面中添加和切换账号（[#1324](https://github.com/wainmann/agent-manager/issues/1324)）。
 
 ## 支持的工具
 
