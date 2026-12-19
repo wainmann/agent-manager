@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -40,19 +41,14 @@ func (d *Driver) copyIncluded(root, dest string) error {
 	if err != nil {
 		return err
 	}
+	files = slices.DeleteFunc(files, func(file string) bool { return behindSymlink(dest, file) })
 	files, err = d.ignoredPaths(dest, files)
-	if err != nil || len(files) == 0 {
-		return err
-	}
-	// A Root keeps a symlink the branch tracks from leading a copy outside the worktree.
-	into, err := os.OpenRoot(dest)
 	if err != nil {
 		return err
 	}
-	defer into.Close()
 	for _, file := range files {
 		name := filepath.FromSlash(file)
-		if err := copyInto(into, filepath.Join(main, name), name); err != nil {
+		if err := copyNew(filepath.Join(main, name), filepath.Join(dest, name)); err != nil {
 			return fmt.Errorf("copy %s listed in %s: %w", file, includeFile, err)
 		}
 	}
@@ -169,9 +165,21 @@ func splitNul(out string) []string {
 	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 })
 }
 
-// copyInto copies one regular file with its permissions. A file already in
+// behindSymlink reports whether a directory on file's path is a symlink in
+// dest. git check-ignore refuses such a path, and a copy would follow it.
+func behindSymlink(dest, file string) bool {
+	for dir := path.Dir(file); dir != "."; dir = path.Dir(dir) {
+		info, err := os.Lstat(filepath.Join(dest, filepath.FromSlash(dir)))
+		if err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// copyNew copies one regular file with its permissions. A file already in
 // the worktree, such as one a post-checkout hook wrote, stays.
-func copyInto(into *os.Root, source, name string) error {
+func copyNew(source, target string) error {
 	info, err := os.Stat(source)
 	if errors.Is(err, fs.ErrNotExist) {
 		// A dangling symlink: there is no content to copy.
@@ -185,10 +193,10 @@ func copyInto(into *os.Root, source, name string) error {
 		return err
 	}
 	defer in.Close()
-	if err := into.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	out, err := into.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 	if errors.Is(err, fs.ErrExist) {
 		return nil
 	}

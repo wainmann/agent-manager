@@ -114,6 +114,31 @@ func TestAddWorktreeSkipsFilesTheNewWorktreeWouldTrack(t *testing.T) {
 	}
 }
 
+// git check-ignore refuses its whole list over one path beyond a symlink.
+func TestAddWorktreeSkipsFilesBehindASymlinkTheBaseTracks(t *testing.T) {
+	driver, dir := includeRepo(t, ".env\n", ".env\n")
+	writeIn(t, dir, "real/a.txt", "x")
+	if err := os.Symlink("real", filepath.Join(dir, "cfg")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	commit(t, dir, "cfg is a symlink")
+	gitIn(t, dir, "checkout", "-q", "-b", "topic")
+	testenv.Must(t, os.Remove(filepath.Join(dir, "cfg")))
+	writeIn(t, dir, "cfg/a.txt", "x")
+	commit(t, dir, "cfg is a directory")
+	write(t, dir, ".env", "secret")
+	writeIn(t, dir, "cfg/.env", "secret")
+
+	path, _, err := driver.AddWorktree(dir, "feat", "main")
+	testenv.Must(t, err)
+	if !exists(t, path, ".env") {
+		t.Error("one file behind a symlink should not keep the others from being copied")
+	}
+	if exists(t, path, "real/.env") {
+		t.Error("a copy should not be written through a symlink")
+	}
+}
+
 func TestAddWorktreeFromBareRepoWithoutMainCheckout(t *testing.T) {
 	driver, dir := includeRepo(t, ".env\n", ".env\n")
 	bare := filepath.Join(t.TempDir(), "repo.git")
