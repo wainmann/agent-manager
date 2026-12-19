@@ -93,10 +93,7 @@ func TestSettingsTogglesListDensity(t *testing.T) {
 	if m.settingsCard().State().ComfortableRows {
 		t.Fatal("settings should open on compact by default")
 	}
-	// The agent icons row waits for the Nerd Font symbols.
-	for range uisettings.FieldDensity - 1 {
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
-	}
+	m.walkToSetting(t, uisettings.FieldDensity)
 	if m.settingsCard().State().Field != uisettings.FieldDensity {
 		t.Fatalf("stepping down should reach the density field, got %d", m.settingsCard().State().Field)
 	}
@@ -107,7 +104,7 @@ func TestSettingsTogglesListDensity(t *testing.T) {
 	if card := ansi.Strip(m.viewSettings()); !strings.Contains(card, "comfortable") {
 		t.Fatalf("toggled card does not read comfortable:\n%s", card)
 	}
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 
 	if !m.prefs.comfortableRows {

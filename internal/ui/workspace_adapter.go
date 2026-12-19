@@ -265,12 +265,19 @@ func (m *Model) requestRefresh() {
 // created before an update still gets the current key bindings (the
 // server-global Ctrl+R review key) and footer.
 func (m *Model) refreshExistingSessionUX() tea.Msg {
-	if err := m.services.tmux.EnsureBindings(); err != nil {
+	if err := refreshSessionUX(m.services.tmux, m.services.store); err != nil {
 		return errMsg{err}
 	}
-	sessions, err := m.services.store.ListSessions(true)
+	return nil
+}
+
+func refreshSessionUX(driver *tmux.Driver, st *store.Store) error {
+	if err := driver.EnsureBindings(); err != nil {
+		return err
+	}
+	sessions, err := st.ListSessions(true)
 	if err != nil {
-		return errMsg{err}
+		return err
 	}
 	if len(sessions) == 0 {
 		return nil
@@ -279,8 +286,8 @@ func (m *Model) refreshExistingSessionUX() tea.Msg {
 	// each row starts a process per stored session, archived ones included,
 	// so that is kept for a listing that fails, and the failure is reported
 	// once the rows are restyled.
-	live := m.services.tmux.Exists
-	panes, listErr := m.services.tmux.Panes()
+	live := driver.Exists
+	panes, listErr := driver.Panes()
 	if listErr == nil {
 		live = func(id string) bool {
 			_, listed := panes[id]
@@ -294,13 +301,10 @@ func (m *Model) refreshExistingSessionUX() tea.Msg {
 		// Best-effort per session: one that dies between the check and here
 		// errors harmlessly and must not abort the rest, and the bindings that
 		// matter are already installed above.
-		_ = m.services.tmux.RefreshChrome(sess.ID)
-		_ = m.services.tmux.SetLabel(sess.ID, sessioncmd.SessionLabel(sess.Group, sess.Name))
+		_ = driver.RefreshChrome(sess.ID)
+		_ = driver.SetLabel(sess.ID, sessioncmd.SessionLabel(sess.Group, sess.Name))
 	}
-	if listErr != nil {
-		return errMsg{listErr}
-	}
-	return nil
+	return listErr
 }
 
 // refreshCmd runs one synchronous polling pass; the background poller

@@ -172,13 +172,10 @@ func TestSettingsSwapsFocusKey(t *testing.T) {
 	if !m.settingsCard().State().EnterFocuses {
 		t.Fatal("settings should open with enter focusing")
 	}
+	m.walkToSetting(t, uisettings.FieldFocusKey)
 	card := ansi.Strip(m.viewSettings())
 	if !strings.Contains(card, "session keys") {
 		t.Fatalf("settings card has no session keys row:\n%s", card)
-	}
-	// The agent icons row waits for the Nerd Font symbols.
-	for range uisettings.FieldFocusKey - 1 {
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
 	}
 	if m.settingsCard().State().Field != uisettings.FieldFocusKey {
 		t.Fatalf("stepping down should reach the session keys field, got %d", m.settingsCard().State().Field)
@@ -187,7 +184,7 @@ func TestSettingsSwapsFocusKey(t *testing.T) {
 	if !strings.Contains(ansi.Strip(m.viewSettings()), "attach") {
 		t.Fatal("swapped card does not read attach on enter")
 	}
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	if m.enterFocuses() {
 		t.Fatal("swapped choice did not persist")
 	}
@@ -212,9 +209,9 @@ func TestSwappedKeysRouteActions(t *testing.T) {
 
 	// Swap through the settings screen, the same path a user takes.
 	m.openSettings()
-	m.settingsCard().State().Field = uisettings.FieldFocusKey
+	m.settingsCard().State().Show(uisettings.FieldFocusKey)
 	m.cycleSetting(1)
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 	if chosen, err := m.services.store.Setting(uisettings.FocusKeySetting); err != nil || chosen != "attach" {
 		t.Fatalf("swap did not persist, chosen = %q, err = %v", chosen, err)
@@ -1308,9 +1305,9 @@ func TestArrowStepSettingDisablesThePair(t *testing.T) {
 	m.selectSessionRow(t, "optout")
 
 	m.openSettings()
-	m.settingsCard().State().Field = uisettings.FieldArrowStep
+	m.settingsCard().State().Show(uisettings.FieldArrowStep)
 	m.cycleSetting(-1)
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 	if chosen, err := m.services.store.Setting(uisettings.ArrowStepSetting); err != nil || chosen != "off" {
 		t.Fatalf("toggle did not persist, chosen = %q, err = %v", chosen, err)
@@ -1367,9 +1364,9 @@ func TestArrowStepSettingAttachBindsLeftInTheSession(t *testing.T) {
 	save := func(step int, want string) {
 		t.Helper()
 		m.openSettings()
-		m.settingsCard().State().Field = uisettings.FieldArrowStep
+		m.settingsCard().State().Show(uisettings.FieldArrowStep)
 		m.cycleSetting(step)
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+		m.escSettings()
 		m.drainEffects(t)
 		if chosen, err := m.services.store.Setting(uisettings.ArrowStepSetting); err != nil || chosen != want {
 			t.Fatalf("the row did not persist, chosen = %q, err = %v", chosen, err)

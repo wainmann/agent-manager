@@ -6,6 +6,7 @@ import (
 	uigeometry "github.com/YoanWai/agent-manager/internal/ui/geometry"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
+	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -135,6 +136,9 @@ func (m *Model) click(msg tea.MouseMsg, target clickTarget) (tea.Model, tea.Cmd)
 		return m.clickCard(col, line)
 	case targetBackdrop:
 		if m.closesOnBackdrop() {
+			if card, ok := surfaceOf[*uisettings.Surface](m); ok {
+				card.State().LeaveSection()
+			}
 			return m.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
 		}
 	}
