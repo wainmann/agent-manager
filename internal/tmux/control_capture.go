@@ -27,25 +27,24 @@ const (
 // anything while it attaches (tmux/tmux#4980).
 //
 // The server is asked for its version once, and the driver that opened this
-// client remembers the answer for the clients it opens later. A server that
-// does not answer, or answers with something that is not a version, is
-// taken to free the text.
+// client remembers the answer while that client and its socket remain live.
+// An unanswered or unrecognized version is taken to free the text.
 func (c *Control) PrintedCaptureLeaks(ctx context.Context) bool {
-	switch c.printedCapture.Load() {
-	case printedCaptureKept:
-		return true
-	case printedCaptureFreed:
-		return false
+	if probe := c.attachProbe.Load(); probe != nil && !probe.exited() && probe.sameSocket() {
+		return c.printedCapture.Load() == printedCaptureKept
 	}
 	version, err := c.commandContext(ctx, `display-message -p "#{version}"`, 1)
 	if err != nil {
 		return false
 	}
+	c.attachSafe.Store(attachNotificationsSafe(version))
 	if capturePrintLeaks(version) {
 		c.printedCapture.Store(printedCaptureKept)
+		c.attachProbe.Store(c)
 		return true
 	}
 	c.printedCapture.Store(printedCaptureFreed)
+	c.attachProbe.Store(c)
 	return false
 }
 

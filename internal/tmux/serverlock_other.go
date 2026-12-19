@@ -13,3 +13,5 @@ func lockServerContext(context.Context, string, bool) (func(), error) {
 func lockPaneSend(context.Context, string, string) (func(), error) {
 	return func() {}, nil
 }
+
+func serverSocketPath(string) string { return "" }
