@@ -637,9 +637,21 @@ func (h settingsLoadHost) SettleLoad(err error, follow tea.Cmd) tea.Cmd {
 // the manager's own state.
 type settingsSaveHost struct{ m *Model }
 
-func (h settingsSaveHost) ReportErr(text string) { h.m.reportErr(text) }
+func (h settingsSaveHost) ReportErr(text string) {
+	h.m.reportErr(text)
+	h.keepForQuit(text)
+}
 
-func (h settingsSaveHost) Caveat(text string) { h.m.reportErr(h.m.errBar.text + "; " + text) }
+func (h settingsSaveHost) Caveat(text string) {
+	h.m.reportErr(h.m.errBar.text + "; " + text)
+	h.keepForQuit(text)
+}
+
+func (h settingsSaveHost) keepForQuit(text string) {
+	if h.m.effects.Quitting {
+		h.m.effects.settingsErrs = append(h.m.effects.settingsErrs, text)
+	}
+}
 
 func (h settingsSaveHost) MirrorPrefs(values []uisettings.Readback) string {
 	return h.m.reconcileSettingsPrefs(values)

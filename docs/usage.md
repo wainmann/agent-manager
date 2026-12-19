@@ -529,7 +529,7 @@ On Windows under WSL2, agent-manager runs inside the Linux guest, whose `/proc` 
 
 `?`, or a click on `explain` in the footer, shows a short text under the rows that says what the selected section or row does. It follows the cursor until you press `?` again.
 
-`esc`, or a click on `back` in the footer, returns from a page to the sections and keeps what you changed. `esc` on the sections, a click on **save and close**, or a click beside the card saves and closes Settings. `ctrl+c` saves your changes too, then quits the manager. If that save fails, the reason is printed once the manager has closed.
+`esc`, or a click on `back` in the footer, returns from a page to the sections and keeps what you changed. `esc` on the sections, a click on **save and close**, or a click beside the card saves and closes Settings. Beside an open **keybindings**, **CLIs** or **saved prompts** page, the click goes back to the section instead. `ctrl+c` saves your changes too, then quits the manager, but a command or prompt you are still typing is lost. If that save fails, the reason is printed once the manager has closed.
 
 ## Themes
 

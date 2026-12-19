@@ -14,7 +14,6 @@ import (
 	uireviewsource "github.com/YoanWai/agent-manager/internal/ui/review/source"
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
-	uipersist "github.com/YoanWai/agent-manager/internal/ui/settings/persist"
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -24,8 +23,8 @@ import (
 type effectState struct {
 	uieffects.Queue
 	latestObservation time.Time
-	// unsaved is why each Settings save failed while a quit drained.
-	unsaved []string
+	// settingsErrs is what Settings saves reported while a quit drained.
+	settingsErrs []string
 }
 
 func (m *Model) laneFor(request uieffects.Request) *uieffects.Lane {
@@ -51,9 +50,9 @@ func (m *Model) StopEffects() { m.effects.Stop(effectStopWait, effectName) }
 // before it exited.
 func (m *Model) AbandonedEffects() []string { return slices.Clone(m.effects.Abandoned) }
 
-// UnsavedSettings lists the Settings saves that failed during the quit, after
-// which no status bar is left to show them.
-func (m *Model) UnsavedSettings() []string { return slices.Clone(m.effects.unsaved) }
+// QuitSettingsErrors lists what Settings saves reported during the quit, after
+// which no status bar is left to show it.
+func (m *Model) QuitSettingsErrors() []string { return slices.Clone(m.effects.settingsErrs) }
 
 func (m *Model) enqueueEffect(request uieffects.Request, chain uint64, first bool) {
 	if m.effects.Quitting && !first {
@@ -146,12 +145,6 @@ func (m *Model) handleEffectCompleted(msg uieffects.Completed) (tea.Model, tea.C
 	job := m.effects.Finish(msg.ID)
 	if job == nil {
 		return m, nil
-	}
-	if msg.Err != nil && m.effects.Quitting {
-		switch job.Request.(type) {
-		case uipersist.SaveRequest, uipersist.KeysRequest:
-			m.effects.unsaved = append(m.effects.unsaved, msg.Err.Error())
-		}
 	}
 	// Keys, paste and mouse change no stored row, so they neither fence a
 	// listing nor ask for a poll; a typed prompt records LastPrompt and does.

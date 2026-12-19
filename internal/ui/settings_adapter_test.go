@@ -306,8 +306,9 @@ func TestCtrlCOverTheListSavesSettingsBeforeQuitting(t *testing.T) {
 	failing.pressInPicker(t, key("d"))
 	failing.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
 	failing.drainEffects(t)
-	if got := failing.UnsavedSettings(); len(got) != 1 || !strings.Contains(got[0], "scripted write failure") {
-		t.Fatalf("a save that failed during the quit left %q to print", got)
+	uipersist.ApplyKeys(settingsSaveHost{failing}, uipersist.KeysRequest{}, uipersist.KeysResult{RefreshErr: errors.New("scripted tmux failure")}, nil)
+	if got := failing.QuitSettingsErrors(); len(got) != 2 || !strings.Contains(got[0], "scripted write failure") || !strings.Contains(got[1], "scripted tmux failure") {
+		t.Fatalf("a failed write and a failed tmux refresh during the quit left %q to print", got)
 	}
 
 	idle := settingsModel(t)
