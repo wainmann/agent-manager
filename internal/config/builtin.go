@@ -12,7 +12,9 @@ const builtinTools = `# Rules are matched top-down against the visible pane text
 # chrome_line matches (blanks, separators, input-box borders) — is a
 # turn_end marker, the turn just ended: finished, or waiting when the
 # line above it carries a question mark. A blocked_line there (e.g. an
-# interrupt banner) also derives waiting. Otherwise default_status
+# interrupt banner) also derives waiting. Tools without a turn_end can
+# match reply_question above a resting composer to wait for an answer
+# without holding the inbox behind a dialog. Otherwise default_status
 # applies, and a region that changed since the previous poll counts as
 # working (streaming output often renders without any spinner). A turn
 # that closes without any turn_end marker still resolves: when a working
@@ -531,12 +533,12 @@ input_prefix = "^"
 # head check reads either as the input box's edge rather than a draft.
 activity_cutoff = "(?ms)\\A.*^(?:─+[ \\t]+[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏][ \\t]+[^\\n]*?[ \\t]+)?─{8,}[ \\t]*$"
 chrome_line = "^[ \\t]*─{8,}[ \\t]*$"
+reply_question = "(?ms)\\?[ \\t]*\\n(?:[ \\t]*\\n)+─{8,}[ \\t]*\\n(?:[ \\t]*\\n)*─{8,}[ \\t]*(?:\\n[^\\n]*){2,5}[ \\t]*(?:\\n[ \\t]*)*\\z"
 rules = [
   { state = "idle", pattern = "(?ms)^[ \\t]*Resumed session[ \\t]*\\n[ \\t]*\\n─{8,}[ \\t]*\\n(?:[ \\t]*\\n)*─{8,}[ \\t]*(?:\\n[^\\n]*){2,5}[ \\t]*(?:\\n[ \\t]*)*\\z" },
   { state = "waiting", pattern = "(?ms)^[ \\t]*Project trust[ \\t]*\\n.*\\n─{8,}[ \\t]*(?:\\n[ \\t]*)*\\z" },
   { state = "errored", pattern = "(?ms)^[ \\t]*Error:[^\\n]*(?:\\n[ \\t]+[^ \\t\\n][^\\n]*){0,8}\\n[ \\t]*\\n─{8,}[ \\t]*\\n(?:[ \\t]*\\n)*─{8,}[ \\t]*(?:\\n[^\\n]*){2,5}[ \\t]*(?:\\n[ \\t]*)*\\z" },
   { state = "errored", pattern = "(?ms)^[ \\t]*[^\\n]*rate limit reached[^\\n]*\\n[ \\t]*\\n─{8,}[ \\t]*\\n(?:[ \\t]*\\n)*─{8,}[ \\t]*(?:\\n[^\\n]*){2,5}[ \\t]*(?:\\n[ \\t]*)*\\z" },
-  { state = "waiting", pattern = "(?ms)\\?[ \\t]*\\n[ \\t]*\\n─{8,}[ \\t]*\\n(?:[ \\t]*\\n)*─{8,}[ \\t]*(?:\\n[^\\n]*){2,5}[ \\t]*(?:\\n[ \\t]*)*\\z" },
   # The spinner sits on a line of its own above the composer, or since pi
   # 0.85 inside the composer's top border ("── ⠹ Working ───"); custom
   # editors keep the standalone shape, so both are live. The composer may
@@ -572,14 +574,13 @@ input_placeholder = "^(?:\\S+ to change thinking effort|\\S+ to see \\d+ running
 activity_cutoff = "(?ms)\\A.*^╰─(?:[ \\t][^\\n]*)?$"
 # rules, the status band, and the session title omp docks at the right edge
 chrome_line = "^[ \\t]*─{8,}[ \\t]*$|^ [^ \\n](?: \\d+[smh])? [^\\n]*─{4,}[^\\n]*$|^[ \\t]{20,}\\S[^\\n]*$"
+# While a turn runs, the "⎋ Working…" row separates the reply from the band.
+reply_question = "(?ms)\\?[ \\t]*\\n(?:[ \\t]*\\n)*(?:[ \\t]{20,}\\S[^\\n]*\\n)? [^ \\n][^\\n]*\\n╰─(?:[ \\t][^\\n]*)?(?:\\n(?:[ \\t][^\\n]*)?)*\\z"
 rules = [
   # tool approval and ask dialogs replace the composer
   { state = "waiting", pattern = "(?m)^│ \\S+ navigate  \\S+ select  \\S+ cancel[ \\t]*│$" },
   # first-run splash and setup wizard
   { state = "waiting", pattern = "(?m)press \\S+ to skip|\\S+ confirm · \\S+ skip · \\S+ exit setup" },
-  # a reply that ends in a question waits on the user; while a turn runs
-  # the "⎋ Working…" row sits between the reply and the band
-  { state = "waiting", pattern = "(?ms)\\?[ \\t]*\\n(?:[ \\t]*\\n)*(?:[ \\t]{20,}\\S[^\\n]*\\n)? [^ \\n][^\\n]*\\n╰─(?:[ \\t][^\\n]*)?(?:\\n(?:[ \\t][^\\n]*)?)*\\z" },
   # while a turn runs the band trades its idle brand for a spinner and an
   # elapsed timer ("⠋ 4s > ⬢ model > …"); retries keep it running
   { state = "working", pattern = "(?ms)^ [^ \\n] \\d+[smh] [^\\n]*\\n╰─(?:[ \\t][^\\n]*)?(?:\\n(?:[ \\t][^\\n]*)?)*\\z" },

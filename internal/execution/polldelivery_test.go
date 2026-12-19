@@ -83,6 +83,29 @@ func TestPendingInputCountsAsSentOnceTheComposerEmpties(t *testing.T) {
 	}
 }
 
+// A launch input left behind the opening prompt would start another turn in
+// a session that asked to end after this one.
+func TestPendingInputWaitsBehindAnEndAfterTheTurn(t *testing.T) {
+	m := buildModel(t)
+	sendMode := m.cfg.Tools["collapsing-tool"]
+	sendMode.PromptMode = "send"
+	m.cfg.Tools["collapsing-tool"] = sendMode
+	if err := m.spawnSession("collapsing-tool", "worker", t.TempDir(), "", "rebase on main", false, false); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	sess, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	pane := settledPane(t, m, sess.ID, "❯")
+	sess.AfterTurn = store.AfterTurnArchive
+
+	if sent, err := m.poller.maybeSendPendingInput(sess, pane, true); sent || err != nil {
+		t.Fatalf("maybeSendPendingInput = %v, %v", sent, err)
+	}
+	if inputs := sessionPendingInputs(t, m, sess.ID); len(inputs) != 1 {
+		t.Fatalf("pending inputs = %q, want the one left queued", inputs)
+	}
+}
+
 // A dialog leaves the tool's input line drawn underneath it, so the
 // activity region reports ready while typing would answer the dialog.
 // The rule pass is what tells the two apart.
@@ -500,10 +523,12 @@ func TestThePollerResolvesTheReplyFrontPerTool(t *testing.T) {
 // A claim left undelivered long after any paste could still be running is
 // a manager that died mid-send. Whether the text reached the pane is
 // unknowable, so it is retired rather than risk running the same
-// instruction twice.
+// instruction twice. An end asked for after the turn holds new messages,
+// not this verdict.
 func TestInboxRetiresAMessageItCannotProveWasDelivered(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "claude-hooked")
+	sess.AfterTurn = store.AfterTurnArchive
 	id := queueMessage(t, m, sess.ID, "rebase on main")
 	abandoned := time.Now().Add(-inboxClaimGrace - time.Second)
 	if claimed, err := m.store.ClaimMessage(id, abandoned); err != nil || !claimed {

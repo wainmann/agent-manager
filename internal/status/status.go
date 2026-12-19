@@ -55,6 +55,7 @@ type toolRules struct {
 	toolRow        *regexp.Regexp
 	dialogFooter   *regexp.Regexp
 	dialogAsks     *regexp.Regexp
+	replyQuestion  *regexp.Regexp
 	busyFooter     *regexp.Regexp
 	scrollbar      *regexp.Regexp
 	// composerPlaceholder is the literal text a tool paints inside its
@@ -101,6 +102,7 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.ToolRow, &tr.toolRow},
 			{tool.DialogFooter, &tr.dialogFooter},
 			{tool.DialogQuestion, &tr.dialogAsks},
+			{tool.ReplyQuestion, &tr.replyQuestion},
 			{tool.BusyFooter, &tr.busyFooter},
 			{tool.Scrollbar, &tr.scrollbar},
 		}

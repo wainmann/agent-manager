@@ -214,3 +214,31 @@ func TestAnEndAfterTheTurnWaitsOnATurnBegunAfterThePassBegan(t *testing.T) {
 		t.Fatalf("the turn was reported ended as %s, with a new one on screen", result.Snapshot.Sessions[0].Status)
 	}
 }
+
+// A message queued for a session that asked to end after its turn would
+// start another turn and put the end off, so the end acts on the rest and
+// the message stays queued, where its sender sees it held.
+func TestAnEndAfterTheTurnComesBeforeAQueuedMessage(t *testing.T) {
+	disableQuietEndGrace(t)
+	m := buildModel(t)
+	sess := spawnedSession(t, m, "ready-tool")
+	settledPane(t, m, sess.ID, "❯")
+	for deadline := time.Now().Add(30 * time.Second); m.poller.Step().Snapshot.Sessions[0].Status != status.Finished; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the session never came to rest")
+		}
+	}
+	testenv.Must(t, m.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, time.Now()))
+	queueMessage(t, m, sess.ID, "rebase on main")
+
+	result := m.poller.Step()
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if !slices.Contains(result.Snapshot.TurnsEnded, sess.ID) {
+		t.Fatalf("the end was put off; the session reads %s", result.Snapshot.Sessions[0].Status)
+	}
+	if queued, err := m.store.QueuedCount(sess.ID); err != nil || queued != 1 {
+		t.Fatalf("queued = %d, err = %v; the message started a turn the session asked not to have", queued, err)
+	}
+}

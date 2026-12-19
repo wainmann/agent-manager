@@ -108,6 +108,24 @@ func TestInboxDeliversAMessageASlowSubmitHookPasses(t *testing.T) {
 	pollSession(t, m, sess.ID, status.Finished)
 }
 
+// An end asked for while a message waits on its turn holds the next message,
+// not the verdict on that one: it still settles before the session ends.
+func TestInboxSettlesASubmittedMessageWhileAnEndIsPending(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	m := buildModel(t)
+	sess := restingHookedSession(t, m, "claude-slow-hook")
+	sender := senderSession(t, m)
+	id := sendFrom(t, m, sender, sess.ID, "rebase on main\nthen run the suite")
+
+	pollMessage(t, m, sess.ID, sender, id, "submitted")
+	testenv.Must(t, m.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, time.Now()))
+	next := sendFrom(t, m, sender, sess.ID, "then open a PR")
+	pollMessage(t, m, sess.ID, sender, id, "delivered")
+	if behind, err := m.store.Message(next, sender); err != nil || !behind.ClaimedAt.IsZero() {
+		t.Fatalf("a message was typed into a session waiting to end: %+v, %v", behind, err)
+	}
+}
+
 // With no hook of the user's in the way the turn reports at once, and the
 // message is delivered without ever reading unsubmitted.
 func TestInboxDeliversAMessageAFastSubmitHookPasses(t *testing.T) {
