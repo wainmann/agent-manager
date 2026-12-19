@@ -375,6 +375,15 @@ func (s effectServices) rebindSessions() error {
 	return s.driver.EnsureBindings()
 }
 
+// refreshSessions puts the stored keys on the running sessions: their
+// bindings, their prefix and the hints in their status bar.
+func (s effectServices) refreshSessions() error {
+	if err := sessioncmd.ApplyBindingSettings(s.store, s.driver); err != nil {
+		return err
+	}
+	return refreshSessionUX(s.driver, s.store)
+}
+
 // mirrorFlag is the one place a two-way row meets its preferences field.
 func (m *Model) mirrorFlag(key string, on bool) {
 	switch key {
@@ -650,16 +659,12 @@ func (h settingsSaveHost) Update(staged bool) tea.Cmd {
 	return h.m.release.Apply()
 }
 
-// SaveKeys re-applies the saved tables to the sessions already running.
-func (h settingsSaveHost) SaveKeys(list, session keybind.Table, listChanged, sessionChanged bool) tea.Cmd {
-	m := h.m
+// SaveKeys takes the saved tables; the save's job put them on tmux.
+func (h settingsSaveHost) SaveKeys(list, session keybind.Table, listChanged, sessionChanged bool) {
 	if listChanged {
-		m.services.listKeys = list
+		h.m.services.listKeys = list
 	}
 	if sessionChanged {
-		m.services.keys = session
-		m.services.tmux.SetSessionKeys(session)
-		return func() tea.Msg { return m.refreshExistingSessionUX() }
+		h.m.services.keys = session
 	}
-	return nil
 }

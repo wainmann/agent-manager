@@ -279,6 +279,13 @@ func TestCtrlCOverTheListSavesSettingsBeforeQuitting(t *testing.T) {
 	}
 
 	picker := keyPickerModel(t)
+	live := newID()
+	if err := picker.services.tmux.Create(live, t.TempDir(), "", nil, 80, 24); err != nil {
+		t.Fatalf("create live session: %v", err)
+	}
+	t.Cleanup(func() { _ = picker.services.tmux.Kill(live) })
+	picker.pressInPicker(t, tea.KeyMsg{Type: tea.KeyEnter})
+	picker.pressInPicker(t, tea.KeyMsg{Type: tea.KeyF9})
 	picker.pressInPicker(t, key("down"))
 	picker.pressInPicker(t, key("d"))
 	want := picker.settingsCard().State().Tables[0]
@@ -286,6 +293,11 @@ func TestCtrlCOverTheListSavesSettingsBeforeQuitting(t *testing.T) {
 	picker.drainEffects(t)
 	if got := storedSessionKeys(t, picker); !got.Equal(want) || got.Equal(keybind.DefaultSession()) {
 		t.Fatalf("ctrl+c over the key picker stored %v, want %v", got, want)
+	}
+	// drainEffects runs only queued jobs, which are all a quit waits for.
+	bound, err := sessionTmuxCmd(t, live, "list-keys", "-T", "root").CombinedOutput()
+	if err != nil || !strings.Contains(string(bound), "F9") {
+		t.Fatalf("the running session kept its old keys, %v:\n%s", err, bound)
 	}
 
 	idle := settingsModel(t)
@@ -2571,12 +2583,7 @@ func TestKeyPickerBindsCapturedKeyAndSavesIt(t *testing.T) {
 	if row := storedKeyRow(t, m, keybind.ScopeSession); row != "" {
 		t.Fatalf("the store was written on the update path: %s", row)
 	}
-	// The completion's refresh command carries the tmux rebind; run it the
-	// way the event loop would.
-	updated, next := m.Update(cmd())
-	*m = *updated.(*Model)
-	m.applyTestMsg(t, next())
-	m.drainEffects(t)
+	m.applyCmd(t, cmd)
 	if got := m.services.keys.Binding(keybind.Detach).Label(); got != "f9" {
 		t.Fatalf("model detach = %q, want f9", got)
 	}
@@ -2931,12 +2938,7 @@ func TestKeyPickerSetsTheTmuxPrefix(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("saving should enqueue the save work")
 	}
-	// The completion's refresh command carries the tmux rebind; run it the
-	// way the event loop would.
-	updated, next := m.Update(cmd())
-	*m = *updated.(*Model)
-	m.applyTestMsg(t, next())
-	m.drainEffects(t)
+	m.applyCmd(t, cmd)
 	if m.errBar.text != "" {
 		t.Fatalf("saving reported %q", m.errBar.text)
 	}
