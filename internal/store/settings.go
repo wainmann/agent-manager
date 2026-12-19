@@ -2,7 +2,11 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
+	"net/url"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,6 +61,42 @@ func (s *Store) ArrowStepAttaches() (bool, error) {
 const CoordinationSetting = "coordination"
 
 const coordinationProactive = "proactive"
+
+// ReadProactiveCoordination lets help read the user's choice without running
+// Open's migrations or importing config.toml. A profile that predates settings
+// uses the default, just like a fresh install.
+func ReadProactiveCoordination(path string) (bool, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return false, err
+	}
+	realPath, err := filepath.EvalSymlinks(absPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// A Windows drive needs a leading slash in a file URI.
+	dbPath := filepath.ToSlash(realPath)
+	if !strings.HasPrefix(dbPath, "/") {
+		dbPath = "/" + dbPath
+	}
+	dsn := url.URL{Scheme: "file", Path: dbPath, RawQuery: "mode=ro&" + busyTimeout}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	var hasSettings bool
+	err = db.QueryRow(`SELECT EXISTS (
+		SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'settings' COLLATE NOCASE
+	)`).Scan(&hasSettings)
+	if err != nil || !hasSettings {
+		return false, err
+	}
+	return (&Store{db: db}).ProactiveCoordination()
+}
 
 // ProactiveCoordination reports whether agents delegate and coordinate on
 // their own. The default waits for the user to ask.
