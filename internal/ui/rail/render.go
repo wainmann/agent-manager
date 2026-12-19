@@ -3,6 +3,7 @@ package rail
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
@@ -21,10 +22,16 @@ type renderer struct {
 	// stored session. It is never read again, so a renderer is good for the
 	// one frame Render builds it for.
 	listed map[string][]Session
+	now    time.Time
 }
 
 func (m Model) Render(ctx RenderContext, previous Frame) Frame {
+	return m.renderAt(ctx, previous, time.Now())
+}
+
+func (m Model) renderAt(ctx RenderContext, previous Frame, now time.Time) Frame {
 	r := renderer{
+		now:      now,
 		model:    m,
 		ctx:      ctx,
 		palette:  newPalette(ctx.Theme),
@@ -291,7 +298,7 @@ func (r renderer) emptyLines(height int) []string {
 }
 
 func (r renderer) listHint(action, label string) string {
-	glyph := r.ctx.ListKeys.Binding(action).Text("/", r.ctx.GlyphMode.Effective() == presentation.GlyphModeAdvanced)
+	glyph := r.ctx.ListKeys.Binding(action).Text("/", r.ctx.GlyphMode.Effective() != presentation.GlyphModeBasic)
 	if glyph == "" {
 		return ""
 	}
@@ -453,6 +460,10 @@ func (r renderer) renderSession(row treeRow, selected bool, width int, pad, guid
 	}
 	lead := pad + guides + r.sessionGlyph(session) + " "
 	handle := r.rowHandle(row, selected)
+	icon := r.ctx.AgentIcons[session.Tool]
+	if icon != "" {
+		icon = r.palette.muted.Render(icon) + " "
+	}
 	focus := ""
 	if selected && r.ctx.Focused {
 		focus = " " + r.palette.focusBadge.Render(" FOCUS ")
@@ -466,7 +477,7 @@ func (r renderer) renderSession(row treeRow, selected bool, width int, pad, guid
 	}
 	// A connection's rows carry whatever its host sent.
 	name := presentation.EscapeControlsInline(sessionName(session))
-	room := width - railGutter - ansi.StringWidth(lead+handle+focus+badges)
+	room := width - railGutter - ansi.StringWidth(lead+handle+icon+focus+badges)
 	if room <= 0 {
 		room += ansi.StringWidth(focus)
 		focus = ""
@@ -474,7 +485,7 @@ func (r renderer) renderSession(row treeRow, selected bool, width int, pad, guid
 	if ansi.StringWidth(name) > room {
 		name = ansi.Truncate(name, max(room, 0), "…")
 	}
-	head := lead + handle + r.palette.highlight(name, r.model.search, nameStyle) + focus + badges
+	head := lead + handle + icon + r.palette.highlight(name, r.model.search, nameStyle) + focus + badges
 	metaStyle := r.palette.subtle
 	if selected {
 		metaStyle = r.palette.muted
@@ -498,10 +509,10 @@ func (r renderer) renderSession(row treeRow, selected bool, width int, pad, guid
 	}
 	// A remote snapshot carries no times.
 	if !activity.IsZero() {
-		meta += metaStyle.Render(" · " + relSince(activity) + elsewhere)
+		meta += metaStyle.Render(" · " + relSinceAt(activity, r.now) + elsewhere)
 	}
 	if r.ctx.ComfortableRows {
-		indent := pad + trail + "  " + strings.Repeat(" ", ansi.StringWidth(handle))
+		indent := pad + trail + "  " + strings.Repeat(" ", ansi.StringWidth(handle+icon))
 		return withRowHandle(r.tallRow(session, head, meta, indent, selected, width, background), lead, handle)
 	}
 	return withRowHandle(r.compactRow(session, head, meta, selected, width, background), lead, handle)
