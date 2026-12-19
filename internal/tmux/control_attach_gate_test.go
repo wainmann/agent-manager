@@ -184,3 +184,30 @@ func TestAttachGateRechecksAReplacedSocketBeforeItsClientExits(t *testing.T) {
 		t.Fatal("older replacement bypasses the gate")
 	}
 }
+
+// A platform without a socket file has no replacement to notice, so the
+// probe stays valid until its client exits. Windows reaches this path.
+func TestAttachProbeWithoutASocketFileLastsUntilItsClientExits(t *testing.T) {
+	server := newFakeServer()
+	if server.control.socketFile != "" {
+		t.Fatal("a parser-only control should have no socket file")
+	}
+	server.send("%begin 1 0 0", "%end 1 0 0")
+	answer := askPrintedCapture(server.control)
+	waitWritten(t, server, "#{version}")
+	server.send("%begin 2 1 0", "3.7", "%end 2 1 0")
+	<-answer
+	if got, want := server.control.notificationsSafe(), Binary == "tmux"; got != want {
+		t.Fatalf("probe without a socket file = %t, want %t", got, want)
+	}
+	if got := server.control.PrintedCaptureLeaks(context.Background()); got {
+		t.Fatal("tmux 3.7 was read as a server that keeps its captures")
+	}
+	if asked := strings.Count(server.writes.String(), "#{version}"); asked != 1 {
+		t.Fatalf("the server was asked %d times, want once", asked)
+	}
+	server.control.abort(errors.New("server exited"))
+	if server.control.notificationsSafe() {
+		t.Fatal("exited client still bypasses the gate")
+	}
+}

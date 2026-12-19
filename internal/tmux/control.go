@@ -127,7 +127,7 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 	}
 	defer release()
 	socketFile := serverSocketPath(d.socket)
-	socketInfo, _ := os.Stat(socketFile)
+	socketInfo, _ := statSocketFile(socketFile)
 	processCtx, cancelProcess := context.WithCancel(context.Background())
 	cmd := d.commandContext(processCtx, "-C", "attach-session", "-t", sessionName(id))
 	configureBoundedCommand(cmd)
@@ -657,9 +657,15 @@ func (c *Control) notificationsSafe() bool {
 
 // A socket can be replaced before the old control client observes EOF.
 func (c *Control) sameSocket() bool {
+	// Platforms without a socket file (Windows drives psmux, whose attach
+	// notifications are never taken as safe) have no replacement to notice,
+	// so the probe lives as long as its client.
+	if c.socketFile == "" {
+		return true
+	}
 	if c.socketInfo == nil {
 		return false
 	}
-	current, err := os.Stat(c.socketFile)
+	current, err := statSocketFile(c.socketFile)
 	return err == nil && os.SameFile(c.socketInfo, current)
 }

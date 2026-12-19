@@ -12,7 +12,7 @@ func setProbeSocket(t *testing.T, control *Control) {
 	if err := os.WriteFile(control.socketFile, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(control.socketFile)
+	info, err := statSocketFile(control.socketFile)
 	if err != nil {
 		t.Fatal(err)
 	}
