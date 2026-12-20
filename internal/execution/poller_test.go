@@ -1960,9 +1960,28 @@ func TestLaunchRestingOnFinishedWaitsForItsPrompt(t *testing.T) {
 		{"resumed reply", "fix the bug\ndone\n❯ ", status.Starting, resumed},
 		{"prompt still queued", "fix the bug\ndone\n❯ ", status.Starting, queued},
 	} {
-		if got := m.poller.holdLaunch(test.sess, test.pane, status.Finished, false); got != test.want {
+		if got := m.poller.holdLaunch(test.sess, test.pane, status.Finished); got != test.want {
 			t.Errorf("%s: status = %q, want %q", test.name, got, test.want)
 		}
+	}
+}
+
+// Cursor marks neither its prompts nor its replies.
+func TestLaunchOnAToolWithoutMarkersGoesByItsPrompt(t *testing.T) {
+	m := buildModel(t)
+	sess := store.Session{Tool: "ready-tool", LaunchPrompt: "fix the bug"}
+	for pane, want := range map[string]string{
+		"Welcome\n❯ ":                    status.Starting,
+		"Welcome\n❯ fix the bug":         status.Starting,
+		"Welcome\nfix the bug\ndone\n❯ ": status.Working,
+	} {
+		if got := m.poller.holdLaunch(sess, pane, status.Idle); got != want {
+			t.Errorf("pane %q: status = %q, want %q", pane, got, want)
+		}
+	}
+	sess.LaunchPrompt, sess.LastPrompt = "", "say where we left off"
+	if got := m.poller.holdLaunch(sess, "fix the bug\ndone\n❯ ", status.Idle); got != status.Starting {
+		t.Errorf("resumed reply: status = %q, want starting", got)
 	}
 }
 

@@ -149,9 +149,6 @@ func TestAntigravityReplyReading(t *testing.T) {
 	if got, bounded, ok := engine.FullTurnText("antigravity", finished); !ok || !bounded || got != "● Bash(sleep 6) (ctrl+o to expand)\n\n  The sleep 6 command has finished executing." {
 		t.Errorf("FullTurnText = %q, %v, %v; the thinking summary is not the reply", got, bounded, ok)
 	}
-	if engine.Replied("antigravity", fresh) || !engine.Replied("antigravity", finished) {
-		t.Fatal("a reply counts once it sits under the echoed prompt")
-	}
 	region, _ := engine.ActivityRegion("antigravity", finished)
 	if got := engine.TurnEndedState("antigravity", region); got != Finished {
 		t.Errorf("TurnEndedState = %q", got)

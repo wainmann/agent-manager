@@ -170,37 +170,39 @@ func launchPromptOutstanding(sess store.Session) bool {
 
 // holdLaunch is the status of a launch that still owes a turn on its prompt. A
 // composer at rest there means the agent has not taken the prompt yet.
-func (p *Runner) holdLaunch(sess store.Session, pane, derived string, sent bool) string {
+func (p *Runner) holdLaunch(sess store.Session, pane, derived string) string {
 	text := p.engine.Plain(sess.Tool, pane)
+	shown := p.launchPromptShown(sess, text)
 	switch derived {
 	case status.Idle:
 		// A first turn can end between two polls; working lets the next ones
-		// settle it the way they settle any turn. Until a typed prompt is in,
-		// a reply on screen is a resumed one.
-		if !sent && len(sess.PendingInputs) == 0 && p.engine.Replied(sess.Tool, text) {
+		// settle it the way they settle any turn.
+		if shown && !p.engine.AwaitsReply(sess.Tool, text) {
 			return status.Working
 		}
 		return status.Starting
 	case status.Finished:
-		// A tool that rests on finished reads so before its first turn too,
-		// and there only the prompt reaching the pane tells the two apart.
+		// A tool that rests on finished reads so before its first turn too.
 		resting, matched := p.engine.Match(sess.Tool, text)
-		if !matched && resting == status.Finished && !launchPromptShown(sess, text) {
+		if !shown && !matched && resting == status.Finished {
 			return status.Starting
 		}
 	}
 	return derived
 }
 
-func launchPromptShown(sess store.Session, text string) bool {
-	if len(sess.PendingInputs) > 0 {
+// launchPromptShown reports the launch prompt above the composer. A resumed
+// conversation shows earlier prompts there, so the text has to be this one's.
+func (p *Runner) launchPromptShown(sess store.Session, text string) bool {
+	region, ok := p.engine.ActivityRegion(sess.Tool, text)
+	if !ok || len(sess.PendingInputs) > 0 {
 		return false
 	}
 	prompt := sess.LastPrompt
 	if prompt == "" {
 		prompt = sess.LaunchPrompt
 	}
-	return strings.Contains(text, tmux.MessageOpening(prompt))
+	return strings.Contains(region, tmux.MessageOpening(prompt))
 }
 
 // rowQuoteCap bounds what a row quote stores; a row shows far less, and
@@ -574,7 +576,7 @@ func (p *Runner) step(ctx context.Context) Result {
 					sessions[i].PendingInputs = sessions[i].PendingInputs[1:]
 				}
 				if launching && launchPromptOutstanding(sessions[i]) {
-					newStatus = p.holdLaunch(sessions[i], pane, newStatus, sent)
+					newStatus = p.holdLaunch(sessions[i], pane, newStatus)
 				}
 				observed = !sent
 				// Launch inputs open the conversation, so they go first; a
