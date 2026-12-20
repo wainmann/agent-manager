@@ -163,9 +163,10 @@ func TestAwaitsReply(t *testing.T) {
 		name, tool, pane string
 		want             bool
 	}{
-		{"splash above an unanswered prompt", "claude", "Share Claude Code\n❯ fix the bug\n· Shenaniganing…\n❯ ", true},
-		{"earlier reply above an unanswered prompt", "claude", "❯ hi\n⏺ hello\n❯ fix the bug\n❯ ", true},
-		{"answered prompt", "claude", "❯ fix the bug\n⏺ done\n❯ ", false},
+		{"splash above an unanswered prompt", "muse", "Muse Code\n❯ fix the bug\n❯ ", true},
+		{"earlier reply above an unanswered prompt", "muse", "❯ hi\n◆ hello\n❯ fix the bug\n❯ ", true},
+		{"answered prompt", "muse", "❯ fix the bug\n◆ done\n❯ ", false},
+		{"reply before its turn summary", "claude", "❯ fix the bug\n⏺ done\n❯ ", true},
 		{"tool without a message marker", "cursor", "fix the bug\n→ ", false},
 	} {
 		if got := engine.AwaitsReply(test.tool, test.pane); got != test.want {

@@ -1899,7 +1899,7 @@ func launchShowing(t *testing.T, marker, screen string) (*harness, store.Session
 	testenv.Must(t, err)
 	m.poller.engine = engine
 	sess := launchReadyTool(t, m, "fix the bug", time.Now())
-	settledPane(t, m, sess.ID, "> fix the bug", "❯")
+	settledPane(t, m, sess.ID, "❯")
 	return m, sess
 }
 
@@ -1916,9 +1916,14 @@ func TestLaunchPromptEchoedUnderASplashIsStillStarting(t *testing.T) {
 }
 
 func TestLaunchTurnThatEndedBeforeTheFirstPollFinishes(t *testing.T) {
-	for name, marker := range map[string]string{"marked reply": `^\* `, "unmarked reply": ""} {
+	long := strings.Repeat(`and more\n`, 40)
+	for name, test := range map[string]struct{ marker, screen string }{
+		"marked reply":               {`^\* `, `> fix the bug\n* done\n❯ `},
+		"unmarked reply":             {"", `> fix the bug\n* done\n❯ `},
+		"prompt scrolled off screen": {`^\* `, `> fix the bug\n* done\n` + long + `❯ `},
+	} {
 		t.Run(name, func(t *testing.T) {
-			m, sess := launchShowing(t, marker, `> fix the bug\n* done\n❯ `)
+			m, sess := launchShowing(t, test.marker, test.screen)
 			deadline := time.Now().Add(10 * time.Second)
 			for {
 				m.applyCmd(t, m.refreshCmd())
@@ -1944,6 +1949,7 @@ func TestLaunchRestingOnFinishedWaitsForItsPrompt(t *testing.T) {
 	m := buildModel(t)
 	tool := m.cfg.Tools["ready-tool"]
 	tool.DefaultStatus = status.Finished
+	tool.ActivityCutoff = `(?ms)\A.*^❯`
 	m.cfg.Tools["ready-tool"] = tool
 	engine, err := status.NewEngine(m.cfg)
 	testenv.Must(t, err)
@@ -1956,11 +1962,11 @@ func TestLaunchRestingOnFinishedWaitsForItsPrompt(t *testing.T) {
 		sess             store.Session
 	}{
 		{"splash", "Welcome\n❯ ", status.Starting, prompted},
-		{"turn over", "fix the bug\ndone\n❯ ", status.Finished, prompted},
+		{"prompt taken", "fix the bug\ndone\n❯ ", status.Working, prompted},
 		{"resumed reply", "fix the bug\ndone\n❯ ", status.Starting, resumed},
 		{"prompt still queued", "fix the bug\ndone\n❯ ", status.Starting, queued},
 	} {
-		if got := m.poller.holdLaunch(test.sess, test.pane, status.Finished); got != test.want {
+		if got := m.poller.holdLaunch(test.sess, test.pane, "", status.Finished, false); got != test.want {
 			t.Errorf("%s: status = %q, want %q", test.name, got, test.want)
 		}
 	}
@@ -1975,13 +1981,19 @@ func TestLaunchOnAToolWithoutMarkersGoesByItsPrompt(t *testing.T) {
 		"Welcome\n❯ fix the bug":         status.Starting,
 		"Welcome\nfix the bug\ndone\n❯ ": status.Working,
 	} {
-		if got := m.poller.holdLaunch(sess, pane, status.Idle); got != want {
+		if got := m.poller.holdLaunch(sess, pane, "", status.Idle, false); got != want {
 			t.Errorf("pane %q: status = %q, want %q", pane, got, want)
 		}
 	}
 	sess.LaunchPrompt, sess.LastPrompt = "", "say where we left off"
-	if got := m.poller.holdLaunch(sess, "fix the bug\ndone\n❯ ", status.Idle); got != status.Starting {
+	if got := m.poller.holdLaunch(sess, "fix the bug\ndone\n❯ ", "", status.Idle, false); got != status.Starting {
 		t.Errorf("resumed reply: status = %q, want starting", got)
+	}
+	if got := m.poller.holdLaunch(sess, "long reply\n❯ ", "say where we left off", status.Idle, false); got != status.Working {
+		t.Errorf("prompt scrolled away: status = %q, want working", got)
+	}
+	if got := m.poller.holdLaunch(sess, "say where we left off\ndone\n❯ ", "", status.Idle, true); got != status.Starting {
+		t.Errorf("same prompt typed again: status = %q, want starting", got)
 	}
 }
 

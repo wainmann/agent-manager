@@ -169,40 +169,42 @@ func launchPromptOutstanding(sess store.Session) bool {
 }
 
 // holdLaunch is the status of a launch that still owes a turn on its prompt. A
-// composer at rest there means the agent has not taken the prompt yet.
-func (p *Runner) holdLaunch(sess store.Session, pane, derived string) string {
+// composer at rest there means the agent has not taken the prompt yet, or that
+// its turn ended between two polls; working lets the next ones settle that turn
+// the way they settle any other.
+func (p *Runner) holdLaunch(sess store.Session, pane, newestPrompt, derived string, sent bool) string {
 	text := p.engine.Plain(sess.Tool, pane)
-	shown := p.launchPromptShown(sess, text)
-	switch derived {
-	case status.Idle:
-		// A first turn can end between two polls; working lets the next ones
-		// settle it the way they settle any turn.
-		if shown && !p.engine.AwaitsReply(sess.Tool, text) {
-			return status.Working
-		}
-		return status.Starting
-	case status.Finished:
-		// A tool that rests on finished reads so before its first turn too.
-		resting, matched := p.engine.Match(sess.Tool, text)
-		if !shown && !matched && resting == status.Finished {
-			return status.Starting
-		}
+	// A tool that rests on finished reads so before its first turn too.
+	resting, matched := p.engine.Match(sess.Tool, text)
+	atRest := derived == status.Idle || (derived == status.Finished && !matched && resting == status.Finished)
+	if !atRest {
+		return derived
 	}
-	return derived
+	// A pane read before the prompt was typed can only show an earlier one.
+	if !sent && p.sawLaunchPrompt(sess, text, newestPrompt) && !p.engine.AwaitsReply(sess.Tool, text) {
+		return status.Working
+	}
+	return status.Starting
 }
 
-// launchPromptShown reports the launch prompt above the composer. A resumed
-// conversation shows earlier prompts there, so the text has to be this one's.
-func (p *Runner) launchPromptShown(sess store.Session, text string) bool {
-	region, ok := p.engine.ActivityRegion(sess.Tool, text)
-	if !ok || len(sess.PendingInputs) > 0 {
+// sawLaunchPrompt reports the launch prompt above the composer, or as the
+// newest one of a conversation that scrolled it away. A resumed conversation
+// holds earlier prompts, so the text has to be this one's.
+func (p *Runner) sawLaunchPrompt(sess store.Session, text, newestPrompt string) bool {
+	if len(sess.PendingInputs) > 0 {
 		return false
 	}
 	prompt := sess.LastPrompt
 	if prompt == "" {
-		prompt = sess.LaunchPrompt
+		prompt = launch.DeliveredPrompt(sess.LaunchPrompt)
 	}
-	return strings.Contains(region, tmux.MessageOpening(prompt))
+	opening := tmux.MessageOpening(prompt)
+	region, _ := p.engine.ActivityRegion(sess.Tool, text)
+	// Pi and Oh My Pi keep their transcript out of the region.
+	if region == "" {
+		region = text
+	}
+	return strings.Contains(region, opening) || strings.Contains(newestPrompt, opening)
 }
 
 // rowQuoteCap bounds what a row quote stores; a row shows far less, and
@@ -576,7 +578,7 @@ func (p *Runner) step(ctx context.Context) Result {
 					sessions[i].PendingInputs = sessions[i].PendingInputs[1:]
 				}
 				if launching && launchPromptOutstanding(sessions[i]) {
-					newStatus = p.holdLaunch(sessions[i], pane, newStatus)
+					newStatus = p.holdLaunch(sessions[i], pane, panePrompts[sess.ID], newStatus, sent)
 				}
 				observed = !sent
 				// Launch inputs open the conversation, so they go first; a
