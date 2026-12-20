@@ -540,8 +540,9 @@ func (p *Runner) step(ctx context.Context) Result {
 				if launching && newStatus == status.Idle && launchPromptOutstanding(sessions[i]) {
 					newStatus = status.Starting
 					// A first turn can end between two polls; working lets the
-					// next ones settle it the way they settle any turn.
-					if _, replied, _ := p.engine.LastMessage(sess.Tool, p.engine.Plain(sess.Tool, pane)); replied {
+					// next ones settle it the way they settle any turn. Until a
+					// typed prompt is in, a reply on screen is a resumed one.
+					if len(sess.PendingInputs) == 0 && p.engine.Replied(sess.Tool, p.engine.Plain(sess.Tool, pane)) {
 						newStatus = status.Working
 					}
 				}

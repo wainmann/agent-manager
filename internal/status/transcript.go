@@ -52,6 +52,28 @@ func (e *Engine) FullTurnText(tool, pane string) (text string, bounded, ok bool)
 	return text, opening >= 0 && !fromPane, true
 }
 
+// Replied reports a reply under the newest prompt the tool echoed. A tool
+// with a message marker needs that marker, because rows it draws beside a
+// running turn read as prose.
+func (e *Engine) Replied(tool, pane string) bool {
+	tr, ok := e.tools[tool]
+	if !ok {
+		return false
+	}
+	region, ok := tr.activityRegion(pane)
+	if !ok {
+		return false
+	}
+	body, _, afterEcho := tr.newestTurn(strings.Split(region, "\n"))
+	if !afterEcho {
+		return false
+	}
+	if tr.messageStart != nil {
+		return tr.firstMessageIndex(body) >= 0
+	}
+	return tr.turnProse(body, afterEcho) != ""
+}
+
 // paneAboveComposer is the pane without the composer its tool draws at the
 // bottom: everything above the last row of the tool's own frame. It is the
 // fallback for a tool whose activity region holds no content of its own.

@@ -1885,7 +1885,7 @@ func TestLaunchWithAPromptStaysStartingUntilItsTurn(t *testing.T) {
 }
 
 // launchShowing launches ready-tool on a prompt with screen already drawn.
-func launchShowing(t *testing.T, screen string) (*harness, store.Session) {
+func launchShowing(t *testing.T, marker, screen string) (*harness, store.Session) {
 	t.Helper()
 	m := buildModel(t)
 	tool := m.cfg.Tools["ready-tool"]
@@ -1893,7 +1893,7 @@ func launchShowing(t *testing.T, screen string) (*harness, store.Session) {
 	if runtime.GOOS == "windows" {
 		tool.Command = testfixture.ModeCommand(`prompt-loop --first '` + screen + `'`)
 	}
-	tool.UserEcho, tool.MessageStart = "^> ", `^\* `
+	tool.UserEcho, tool.MessageStart = "^> ", marker
 	m.cfg.Tools["ready-tool"] = tool
 	engine, err := status.NewEngine(m.cfg)
 	testenv.Must(t, err)
@@ -1904,7 +1904,7 @@ func launchShowing(t *testing.T, screen string) (*harness, store.Session) {
 }
 
 func TestLaunchPromptEchoedUnderASplashIsStillStarting(t *testing.T) {
-	m, sess := launchShowing(t, `Welcome to the tool\n> fix the bug\n❯ `)
+	m, sess := launchShowing(t, `^\* `, `Welcome to the tool\n> fix the bug\n❯ `)
 	for range 2 {
 		m.applyCmd(t, m.refreshCmd())
 		current, err := m.store.Get(sess.ID)
@@ -1916,22 +1916,39 @@ func TestLaunchPromptEchoedUnderASplashIsStillStarting(t *testing.T) {
 }
 
 func TestLaunchTurnThatEndedBeforeTheFirstPollFinishes(t *testing.T) {
-	m, sess := launchShowing(t, `> fix the bug\n* done\n❯ `)
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		m.applyCmd(t, m.refreshCmd())
-		current, err := m.store.Get(sess.ID)
-		testenv.Must(t, err)
-		if current.Status == status.Finished {
-			return
-		}
-		if current.Status != status.Working {
-			t.Fatalf("status = %q with the reply on screen, want working until it settles", current.Status)
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the turn never settled to finished")
-		}
-		time.Sleep(100 * time.Millisecond)
+	for name, marker := range map[string]string{"marked reply": `^\* `, "unmarked reply": ""} {
+		t.Run(name, func(t *testing.T) {
+			m, sess := launchShowing(t, marker, `> fix the bug\n* done\n❯ `)
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				m.applyCmd(t, m.refreshCmd())
+				current, err := m.store.Get(sess.ID)
+				testenv.Must(t, err)
+				if current.Status == status.Finished {
+					return
+				}
+				if current.Status != status.Working {
+					t.Fatalf("status = %q with the reply on screen, want working until it settles", current.Status)
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the turn never settled to finished")
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		})
+	}
+}
+
+func TestResumedReplyIsNotTheTypedPromptsTurn(t *testing.T) {
+	m, sess := launchShowing(t, `^\* `, `> fix the bug\n* done\n❯ `)
+	sess.PendingInputs, sess.LaunchPrompt = []string{"say where we left off"}, ""
+	testenv.Must(t, m.store.Delete(sess.ID))
+	testenv.Must(t, m.store.CreateSession(sess))
+	m.applyCmd(t, m.refreshCmd())
+	current, err := m.store.Get(sess.ID)
+	testenv.Must(t, err)
+	if current.Status != status.Starting {
+		t.Fatalf("status = %q on the resumed conversation's reply, want starting", current.Status)
 	}
 }
 
