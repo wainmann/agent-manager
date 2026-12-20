@@ -66,11 +66,11 @@ func TestParseRefusesWhatCannotBeAKey(t *testing.T) {
 		{"alt+", "letter or digit"},
 		{"alt+enter", "letter or digit"},
 		{"shift+1", "arrow or tab"},
-		{"f0", "f1..f12"},
-		{"f13", "f1..f12"},
-		{"f01", "f1..f12"},
-		{"f+1", "f1..f12"},
-		{"foo", "f1..f12"},
+		{"f0", "f1..f20"},
+		{"f21", "f1..f20"},
+		{"f01", "f1..f20"},
+		{"f+1", "f1..f20"},
+		{"foo", "f1..f20"},
 		{"enterr", "not a key"},
 	} {
 		_, err := Parse(tc.spec)
