@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/launch"
@@ -165,6 +166,41 @@ func launchPromptOutstanding(sess store.Session) bool {
 		return true
 	}
 	return sess.AgentLaunchedAt.IsZero() && (sess.LaunchPrompt != "" || sess.LastPrompt != "")
+}
+
+// holdLaunch is the status of a launch that still owes a turn on its prompt. A
+// composer at rest there means the agent has not taken the prompt yet.
+func (p *Runner) holdLaunch(sess store.Session, pane, derived string, sent bool) string {
+	text := p.engine.Plain(sess.Tool, pane)
+	switch derived {
+	case status.Idle:
+		// A first turn can end between two polls; working lets the next ones
+		// settle it the way they settle any turn. Until a typed prompt is in,
+		// a reply on screen is a resumed one.
+		if !sent && len(sess.PendingInputs) == 0 && p.engine.Replied(sess.Tool, text) {
+			return status.Working
+		}
+		return status.Starting
+	case status.Finished:
+		// A tool that rests on finished reads so before its first turn too,
+		// and there only the prompt reaching the pane tells the two apart.
+		resting, matched := p.engine.Match(sess.Tool, text)
+		if !matched && resting == status.Finished && !launchPromptShown(sess, text) {
+			return status.Starting
+		}
+	}
+	return derived
+}
+
+func launchPromptShown(sess store.Session, text string) bool {
+	if len(sess.PendingInputs) > 0 {
+		return false
+	}
+	prompt := sess.LastPrompt
+	if prompt == "" {
+		prompt = sess.LaunchPrompt
+	}
+	return strings.Contains(text, tmux.MessageOpening(prompt))
 }
 
 // rowQuoteCap bounds what a row quote stores; a row shows far less, and
@@ -537,14 +573,8 @@ func (p *Runner) step(ctx context.Context) Result {
 					}
 					sessions[i].PendingInputs = sessions[i].PendingInputs[1:]
 				}
-				if launching && newStatus == status.Idle && launchPromptOutstanding(sessions[i]) {
-					newStatus = status.Starting
-					// A first turn can end between two polls; working lets the
-					// next ones settle it the way they settle any turn. Until a
-					// typed prompt is in, a reply on screen is a resumed one.
-					if len(sess.PendingInputs) == 0 && p.engine.Replied(sess.Tool, p.engine.Plain(sess.Tool, pane)) {
-						newStatus = status.Working
-					}
+				if launching && launchPromptOutstanding(sessions[i]) {
+					newStatus = p.holdLaunch(sessions[i], pane, newStatus, sent)
 				}
 				observed = !sent
 				// Launch inputs open the conversation, so they go first; a

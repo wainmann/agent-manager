@@ -1939,6 +1939,33 @@ func TestLaunchTurnThatEndedBeforeTheFirstPollFinishes(t *testing.T) {
 	}
 }
 
+// Pi and Oh My Pi rest on finished, before their first turn as well as after.
+func TestLaunchRestingOnFinishedWaitsForItsPrompt(t *testing.T) {
+	m := buildModel(t)
+	tool := m.cfg.Tools["ready-tool"]
+	tool.DefaultStatus = status.Finished
+	m.cfg.Tools["ready-tool"] = tool
+	engine, err := status.NewEngine(m.cfg)
+	testenv.Must(t, err)
+	m.poller.engine = engine
+	prompted := store.Session{Tool: "ready-tool", LaunchPrompt: "fix the bug"}
+	resumed := store.Session{Tool: "ready-tool", LastPrompt: "say where we left off"}
+	queued := store.Session{Tool: "ready-tool", PendingInputs: []string{"fix the bug"}}
+	for _, test := range []struct {
+		name, pane, want string
+		sess             store.Session
+	}{
+		{"splash", "Welcome\n❯ ", status.Starting, prompted},
+		{"turn over", "fix the bug\ndone\n❯ ", status.Finished, prompted},
+		{"resumed reply", "fix the bug\ndone\n❯ ", status.Starting, resumed},
+		{"prompt still queued", "fix the bug\ndone\n❯ ", status.Starting, queued},
+	} {
+		if got := m.poller.holdLaunch(test.sess, test.pane, status.Finished, false); got != test.want {
+			t.Errorf("%s: status = %q, want %q", test.name, got, test.want)
+		}
+	}
+}
+
 func TestResumedReplyIsNotTheTypedPromptsTurn(t *testing.T) {
 	m, sess := launchShowing(t, `^\* `, `> fix the bug\n* done\n❯ `)
 	sess.PendingInputs, sess.LaunchPrompt = []string{"say where we left off"}, ""
