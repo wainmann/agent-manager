@@ -1839,6 +1839,127 @@ func TestPendingInputLandsOnAnErroredPane(t *testing.T) {
 	settledPane(t, m, sess.ID, "agent-manager rename")
 }
 
+func launchReadyTool(t *testing.T, m *harness, prompt string, at time.Time) store.Session {
+	t.Helper()
+	sess := store.Session{
+		ID: "launch01", Name: "agent", Tool: "ready-tool", Cwd: t.TempDir(),
+		Status: status.Starting, CreatedAt: at, LaunchPrompt: prompt, TmuxSocket: m.tmux.SocketPath(),
+	}
+	testenv.Must(t, m.tmux.Create(sess.ID, sess.Cwd, m.cfg.Tools[sess.Tool].Command, nil, 160, 30))
+	testenv.Must(t, m.store.CreateSession(sess))
+	return sess
+}
+
+// An agent paints its empty composer seconds before it takes the prompt it was
+// launched with, and that frame reads idle.
+func TestLaunchWithAPromptStaysStartingUntilItsTurn(t *testing.T) {
+	cases := map[string]struct {
+		prompt  string
+		age     time.Duration
+		revived bool
+		want    string
+	}{
+		"prompt not taken yet":     {prompt: "fix the bug", want: status.Starting},
+		"no prompt":                {want: status.Idle},
+		"prompt never taken":       {prompt: "fix the bug", age: startingGrace + time.Second, want: status.Idle},
+		"revived after its prompt": {prompt: "fix the bug", revived: true, want: status.Idle},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := buildModel(t)
+			sess := launchReadyTool(t, m, test.prompt, time.Now().Add(-test.age))
+			if test.revived {
+				testenv.Must(t, m.store.SetAgentLaunchedAt(sess.ID, time.Now()))
+			}
+			settledPane(t, m, sess.ID, "❯")
+			for range 2 {
+				m.applyCmd(t, m.refreshCmd())
+				current, err := m.store.Get(sess.ID)
+				testenv.Must(t, err)
+				if current.Status != test.want {
+					t.Fatalf("status = %q, want %q", current.Status, test.want)
+				}
+			}
+		})
+	}
+}
+
+// launchShowing launches ready-tool on a prompt with screen already drawn.
+func launchShowing(t *testing.T, screen string) (*harness, store.Session) {
+	t.Helper()
+	m := buildModel(t)
+	tool := m.cfg.Tools["ready-tool"]
+	tool.Command = `sh -c 'printf "` + screen + `"; while IFS= read -r line; do :; done'`
+	if runtime.GOOS == "windows" {
+		tool.Command = testfixture.ModeCommand(`prompt-loop --first '` + screen + `'`)
+	}
+	tool.UserEcho, tool.MessageStart = "^> ", `^\* `
+	m.cfg.Tools["ready-tool"] = tool
+	engine, err := status.NewEngine(m.cfg)
+	testenv.Must(t, err)
+	m.poller.engine = engine
+	sess := launchReadyTool(t, m, "fix the bug", time.Now())
+	settledPane(t, m, sess.ID, "> fix the bug", "❯")
+	return m, sess
+}
+
+func TestLaunchPromptEchoedUnderASplashIsStillStarting(t *testing.T) {
+	m, sess := launchShowing(t, `Welcome to the tool\n> fix the bug\n❯ `)
+	for range 2 {
+		m.applyCmd(t, m.refreshCmd())
+		current, err := m.store.Get(sess.ID)
+		testenv.Must(t, err)
+		if current.Status != status.Starting {
+			t.Fatalf("status = %q with no reply yet, want starting", current.Status)
+		}
+	}
+}
+
+func TestLaunchTurnThatEndedBeforeTheFirstPollFinishes(t *testing.T) {
+	m, sess := launchShowing(t, `> fix the bug\n* done\n❯ `)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		m.applyCmd(t, m.refreshCmd())
+		current, err := m.store.Get(sess.ID)
+		testenv.Must(t, err)
+		if current.Status == status.Finished {
+			return
+		}
+		if current.Status != status.Working {
+			t.Fatalf("status = %q with the reply on screen, want working until it settles", current.Status)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the turn never settled to finished")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func TestTypedLaunchPromptGoesFromStartingToWorking(t *testing.T) {
+	m := buildModel(t)
+	testenv.Must(t, m.spawnSession("send-tool", "send-tool-abcd", t.TempDir(), "", "fix the bug", false, false))
+	sess := m.sessionRows()[0]
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m.applyCmd(t, m.refreshCmd())
+		current, err := m.store.Get(sess.ID)
+		testenv.Must(t, err)
+		if current.Status == status.Working {
+			break
+		}
+		if current.Status != status.Starting {
+			t.Fatalf("status = %q before the turn began, want starting", current.Status)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the typed prompt never read as working")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if pending := sessionPendingInputs(t, m, sess.ID); len(pending) != 0 {
+		t.Fatalf("working with the prompt still untyped: %q", pending)
+	}
+}
+
 // A prompt that never reaches the pane, because it scrolled out or the agent
 // never drew it, must not hold pending input past the grace.
 func TestLaunchPromptTakenGivesUpAfterTheGrace(t *testing.T) {

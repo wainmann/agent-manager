@@ -153,8 +153,19 @@ type quietTimer struct {
 
 // startingGrace caps how long a session may show the launch state before the
 // poll derives its real status regardless, so a tool that never paints its
-// pane does not sit on "starting" forever.
+// pane, or never starts a turn on its prompt, does not sit on "starting"
+// forever.
 const startingGrace = 30 * time.Second
+
+// launchPromptOutstanding reports a launch that owes a turn: an agent paints
+// its empty composer, which reads idle, before it takes the prompt it was
+// given. A relaunched row still carries the prompts of its earlier run.
+func launchPromptOutstanding(sess store.Session) bool {
+	if len(sess.PendingInputs) > 0 {
+		return true
+	}
+	return sess.AgentLaunchedAt.IsZero() && (sess.LaunchPrompt != "" || sess.LastPrompt != "")
+}
 
 // rowQuoteCap bounds what a row quote stores; a row shows far less, and
 // a flattened message can span a whole pane.
@@ -509,12 +520,8 @@ func (p *Runner) step(ctx context.Context) Result {
 				if p.unseenTurn(sess, pane, panes[sess.ID].Width, derived, turnMarks) {
 					newStatus = status.Working
 				}
-				// Hold the launch state until the agent first paints its pane,
-				// so a just-created session reads "starting up" rather than
-				// flashing idle before it has booted. A grace cap keeps a tool
-				// that never paints from sticking on starting forever.
-				if sess.Status == status.Starting && !paneBooted(pane) &&
-					time.Since(sess.LaunchTime()) < startingGrace {
+				launching := sess.Status == status.Starting && time.Since(sess.LaunchTime()) < startingGrace
+				if launching && !paneBooted(pane) {
 					newStatus = status.Starting
 				}
 				sent, err := p.maybeSendPendingInputWhenReady(sess, pane, newStatus, agentAlive)
@@ -529,6 +536,14 @@ func (p *Runner) step(ctx context.Context) Result {
 						sessions[i].LastPrompt = prompt
 					}
 					sessions[i].PendingInputs = sessions[i].PendingInputs[1:]
+				}
+				if launching && newStatus == status.Idle && launchPromptOutstanding(sessions[i]) {
+					newStatus = status.Starting
+					// A first turn can end between two polls; working lets the
+					// next ones settle it the way they settle any turn.
+					if _, replied, _ := p.engine.LastMessage(sess.Tool, p.engine.Plain(sess.Tool, pane)); replied {
+						newStatus = status.Working
+					}
 				}
 				observed = !sent
 				// Launch inputs open the conversation, so they go first; a
