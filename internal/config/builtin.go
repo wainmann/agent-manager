@@ -196,6 +196,8 @@ rules = [
 [tools.codex]
 command = "codex"
 icon = "\uEC81"
+# 0.156.0 is the first codex that takes --no-daemon.
+minimum_version = "0.156.0"
 session_report = "codex"
 # codex mints its own session id; capture it after launch and resume it
 session_store = "codex"
