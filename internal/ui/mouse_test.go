@@ -488,6 +488,7 @@ func TestDoubleClickFocusesTheRowUnderThePointer(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if !m.focused() {
 		t.Fatalf("double click should focus, screen = %v, err = %q", m.screenID(), m.errBar.text)
 	}
@@ -539,6 +540,7 @@ func TestDoubleClickPairsAcrossARebuild(t *testing.T) {
 	}, ctx)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, tea.MouseMsg{X: 2, Y: y0 + line, Button: tea.MouseButtonLeft})
 	if !m.focused() {
 		t.Fatalf("the pair should survive a rebuild, screen = %v, err = %q", m.screenID(), m.errBar.text)
 	}
@@ -643,6 +645,7 @@ func TestDoubleClickFocusesTheRowJustSelected(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if !m.focused() {
 		t.Fatalf("double click should focus alpha, screen = %v, err = %q", m.screenID(), m.errBar.text)
 	}
@@ -670,6 +673,7 @@ func TestDoubleClickFocusesWhenEnterAttaches(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if !m.focused() {
 		t.Fatalf("double click should focus even when Enter attaches, screen = %v, err = %q", m.screenID(), m.errBar.text)
 	}
@@ -727,6 +731,7 @@ func TestClickOnSelectedGroupTogglesCollapse(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if !m.rail.IsCollapsed("work") {
 		t.Fatal("double click on the selected group should fold it")
 	}
@@ -744,6 +749,7 @@ func TestClickOnSelectedGroupTogglesCollapse(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if m.rail.IsCollapsed("work") {
 		t.Fatal("a second double click should unfold it")
 	}
@@ -2973,4 +2979,44 @@ func TestPreviewPressOnALinkOpensIt(t *testing.T) {
 	if !m.focused() || opened != "https://example.com/docs" {
 		t.Fatalf("a press on a hidden-target label should focus, focused=%v opened=%q", m.focused(), opened)
 	}
+}
+
+// A row press whose release went elsewhere must not be dragged by a later
+// press the root keeps for itself, such as one on a painted key.
+func TestAPressOnAPaintedKeyForgetsAnEarlierRowPress(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.prefs.fullLayout = true
+	createSession(t, m, "alpha", t.TempDir(), "")
+	createSession(t, m, "beta", t.TempDir(), "")
+	alpha, beta := paintedRailLines(t, m, "alpha")[0], paintedRailLines(t, m, "beta")[0]
+	handle, ok := m.layout.displayedRail.Handles["s:"+sessionRow(t, m, "alpha").sess.ID]
+	if !ok {
+		t.Fatal("alpha paints no handle")
+	}
+	y0, _ := m.bodyYRange()
+	x := handle + 4
+
+	updated, _ := m.listMouse(tea.MouseMsg{X: x, Y: y0 + alpha, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = updated.(*Model)
+	m.layout.keyHits = keyHits{}.Add(0, 6, 0, "?")
+	updated, _ = m.routeMouse(tea.MouseMsg{X: 1, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = updated.(*Model)
+	updated, _ = m.routeMouse(tea.MouseMsg{X: x, Y: y0 + beta, Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft})
+	m = updated.(*Model)
+	if m.rail.Reordering() {
+		t.Fatal("a drag that started on a painted key lifted the row pressed before it")
+	}
+}
+
+// releaseList lets the left button up where press went down, the way a real
+// double click ends; the rail acts on a draggable row's double click then.
+func (m *Model) releaseList(t *testing.T, press tea.MouseMsg) *Model {
+	t.Helper()
+	press.Action = tea.MouseActionRelease
+	updated, _ := m.listMouse(press)
+	m.drainEffects(t)
+	m = updated.(*Model)
+	m.drainEffects(t)
+	return m
 }

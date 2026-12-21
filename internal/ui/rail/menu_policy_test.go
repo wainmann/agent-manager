@@ -302,3 +302,33 @@ func TestStepInFollowsTheArrowStepValue(t *testing.T) {
 		}
 	}
 }
+
+func TestRowMenuOffersTheReorderStepsTheRowCanTake(t *testing.T) {
+	model := New(nil)
+	model.Reconcile(Snapshot{Sessions: []Session{{ID: "one", Name: "one"}, {ID: "two", Name: "two"}, {ID: "three", Name: "three"}}})
+	moves := func(id string) map[ActionKind]int {
+		model.openMenu(Selection{Kind: SessionRow, SessionID: id}, 4, 5, false)
+		found := map[ActionKind]int{}
+		for index, item := range model.menu.items {
+			if item.action == MoveUp || item.action == MoveDown {
+				found[item.action] = index
+			}
+		}
+		return found
+	}
+	if got := moves("one"); len(got) != 1 || got[MoveDown] == 0 {
+		t.Fatalf("first row offers %v, want only move down", got)
+	}
+	if got := moves("three"); len(got) != 1 || got[MoveUp] == 0 {
+		t.Fatalf("last row offers %v, want only move up", got)
+	}
+	got := moves("two")
+	if len(got) != 2 {
+		t.Fatalf("middle row offers %v, want both", got)
+	}
+	decision := model.runMenuItem(got[MoveUp])
+	if model.menu.active || len(decision.Mutations) != 1 || decision.Mutations[0].Kind != SwapSession ||
+		decision.Mutations[0].SessionID != "two" || decision.Mutations[0].TargetID != "one" {
+		t.Fatalf("move up ran %+v", decision)
+	}
+}
