@@ -4,10 +4,19 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
 )
+
+func TestBindRestartForgetsThePreviousLaunchInput(t *testing.T) {
+	rows := []store.Session{{ID: "target", PendingInputs: []string{"old prompt"}, PendingInputClaimed: true}}
+	BindRestart(rows, "target", "fresh", time.Now())
+	if len(rows[0].PendingInputs) != 0 || rows[0].PendingInputClaimed {
+		t.Fatal("restart kept the previous launch input in the loaded row")
+	}
+}
 
 func TestKillForgetsEveryRowWhoseWindowItEnded(t *testing.T) {
 	t.Parallel()

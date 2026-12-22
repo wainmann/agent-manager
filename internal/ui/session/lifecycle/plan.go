@@ -303,11 +303,7 @@ func BindRestart(sessions []store.Session, id, agentSessionID string, launchedAt
 		if sessions[i].ID != id {
 			continue
 		}
-		if sessions[i].AgentSessionID != "" {
-			sessions[i].RetiredAgentSessionID = sessions[i].AgentSessionID
-		}
-		sessions[i].AgentSessionID = agentSessionID
-		sessions[i].AgentLaunchedAt = launchedAt
+		sessions[i].BindRestart(agentSessionID, launchedAt)
 		sessions[i].Status = status.Starting
 		sessions[i].Acked = false
 	}

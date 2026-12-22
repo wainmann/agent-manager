@@ -1282,7 +1282,7 @@ func TestCaptureAgentSessionIDsKeepsAConversationRetiredDuringThePass(t *testing
 	if _, err := st.BindAgentSessionID("sess-A", "A-id", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	testenv.Must(t, st.RestartAgent("sess-A", "", time.Now()))
+	testenv.Must(t, st.RecordRelaunch(store.Session{ID: "sess-A", AgentLaunchedAt: time.Now()}, true))
 
 	stale := []store.Session{sessA, sessB}
 	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}}
@@ -1320,7 +1320,7 @@ func TestCaptureAgentSessionIDsSkipsARetiredConversation(t *testing.T) {
 	writeCodexRollout(t, filepath.Join(codexHome, "sessions", "rollout-new.jsonl"), "new-id", cwd, restarted.Add(time.Second))
 
 	testenv.Must(t, st.CreateSession(store.Session{ID: "sess", Name: "s", Tool: "codex", Cwd: cwd, Group: "g", Status: "idle", CreatedAt: created, AgentSessionID: "old-id"}))
-	testenv.Must(t, st.RestartAgent("sess", "", restarted))
+	testenv.Must(t, st.RecordRelaunch(store.Session{ID: "sess", AgentLaunchedAt: restarted}, true))
 	// The pre-launch snapshot holds what the store had before the restart;
 	// the fresh rollout is unseen, so it qualifies.
 	testenv.Must(t, st.SetRelaunchSnapshot("sess", map[string]int64{"old-id": oldMtime.UnixNano()}))
@@ -1366,7 +1366,7 @@ func TestCaptureAgentSessionIDsDropsAnAnswerARestartOutran(t *testing.T) {
 	// capture candidate and the old rollout is the answer it will find.
 	snapshot, err := st.Get("sess")
 	testenv.Must(t, err)
-	testenv.Must(t, st.RestartAgent("sess", "", time.Now()))
+	testenv.Must(t, st.RecordRelaunch(store.Session{ID: "sess", AgentLaunchedAt: time.Now()}, true))
 
 	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}}
 	captured, err := p.captureAgentSessionIDs([]store.Session{snapshot}, map[string]tmux.Pane{"sess": {PID: 7}}, p.holdGeneration())
@@ -1776,6 +1776,23 @@ func TestPendingInputWaitsForBetweenTurn(t *testing.T) {
 			}
 			settledPane(t, m, sess.ID, "agent-manager rename")
 		})
+	}
+}
+
+func TestLaunchInputLockFailureLeavesInputUnclaimed(t *testing.T) {
+	m := buildModel(t)
+	testenv.Must(t, m.spawnSession("ready-tool", "ready-tool-abcd", t.TempDir(), "", "", true, false))
+	sess, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	pane := settledPane(t, m, sess.ID, "❯")
+	testenv.Must(t, os.WriteFile(m.dbPath+".locks", nil, 0o600))
+	if sent, err := m.poller.maybeSendPendingInput(sess, pane, true); sent || err == nil || !strings.Contains(err.Error(), ".locks") {
+		t.Fatalf("unusable lock directory: sent=%v err=%v", sent, err)
+	}
+	current, err := m.store.Get(sess.ID)
+	testenv.Must(t, err)
+	if len(current.PendingInputs) == 0 || current.PendingInputClaimed {
+		t.Fatal("a lock failure must leave pending input unclaimed")
 	}
 }
 

@@ -233,24 +233,31 @@ func TestLifecycleHooksArchiveAGroupSkipsASessionRestoredBeforeTheRead(t *testin
 func TestLifecycleHooksRollBackTheConversationTheStartAnnounced(t *testing.T) {
 	h := newSessionHarness(t)
 	lifecycle, rec := recordingLifecycle(t, h)
-	sess := store.Session{ID: "restarted", Name: "restarted", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead, AgentSessionID: "old-conversation"}
+	sess := store.Session{ID: "revived", Name: "revived", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead,
+		AgentSessionID: "old-conversation", PendingInputs: []string{"original note"}}
 	testenv.Must(t, h.store.CreateSession(sess))
+	tool := lifecycle.runtime.Config.Tools[sess.Tool]
+	tool.ResumeByIDCommand = "echo resumed {id}"
+	lifecycle.runtime.Config.Tools[sess.Tool] = tool
 	db, err := sql.Open("sqlite", filepath.Join(h.sessions.configDir, "state.db"))
 	testenv.Must(t, err)
 	defer db.Close()
-	if _, err := db.Exec("CREATE TRIGGER refuse_ack BEFORE UPDATE OF acked ON sessions WHEN NEW.id = 'restarted' BEGIN SELECT RAISE(ABORT, 'ack write refused'); END"); err != nil {
-		t.Fatal(err)
+	_, err = db.Exec(`CREATE TRIGGER refuse_switch BEFORE UPDATE OF agent_session_id ON sessions
+		WHEN NEW.agent_session_id = 'new-conversation' BEGIN SELECT RAISE(ABORT, 'switch refused'); END`)
+	testenv.Must(t, err)
+	if _, err := lifecycle.ReviveConversation(sess, PaneSize{Width: 80, Height: 24}, "new-conversation"); err == nil {
+		t.Fatal("a launch whose conversation switch failed succeeded")
 	}
-	tool := lifecycle.runtime.Config.Tools[sess.Tool]
-	bind := func(time.Time) error { return nil }
-	if _, err := lifecycle.launchExisting(sess, tool, "sleep 30", PaneSize{Width: 80, Height: 24}, false, false, lifecyclehook.ReasonRestart, "new-conversation", bind); err == nil {
-		t.Fatal("a launch whose ack write failed succeeded")
+	row, err := h.store.Get(sess.ID)
+	testenv.Must(t, err)
+	if h.driver.Exists(sess.ID) || row.AgentSessionID != sess.AgentSessionID || !slices.Equal(row.PendingInputs, sess.PendingInputs) {
+		t.Fatalf("rolled back switch: conversation=%q inputs=%q", row.AgentSessionID, row.PendingInputs)
 	}
 	var got []string
 	for _, ev := range rec.Events() {
 		got = append(got, ev.Name+":"+ev.Reason+":"+ev.Session.AgentSessionID)
 	}
-	want := []string{"session_start:restart:new-conversation", "session_kill:rollback:new-conversation"}
+	want := []string{"session_start:revive:new-conversation", "session_kill:rollback:new-conversation"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("events = %q, want %q", got, want)
 	}

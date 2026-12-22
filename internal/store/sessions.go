@@ -353,20 +353,18 @@ func (s *Store) SwapStatus(id, newStatus string) (previous string, err error) {
 	return previous, tx.Commit()
 }
 
-// UpdateStatusOnSocket writes a status only while the row is still this
-// manager's to speak for: claimed by this tmux server, or claimed by none.
-// It reports whether the write landed, so a manager whose listing predates
-// another one claiming the row leaves that row's status alone rather than
-// announcing what it derived from a pane it cannot see. It also reports
-// whether this write is what moved the stored status: managers sharing a
-// server derive the same transition, and only one of them may announce it.
-func (s *Store) UpdateStatusOnSocket(id, newStatus, socket string) (written, changed bool, previous string, err error) {
+// UpdateStatusOnSocket writes only for the run and request the poll saw.
+// A pane on the same socket can already belong to a replacement. Only
+// the manager whose write moved the status announces the transition.
+func (s *Store) UpdateStatusOnSocket(sess Session, newStatus, socket string) (written, changed bool, previous string, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, false, "", err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRow(`SELECT status FROM sessions WHERE id = ? AND tmux_socket IN ('', ?)`, id, socket).Scan(&previous)
+	err = tx.QueryRow(`SELECT status FROM sessions WHERE id = ? AND tmux_socket IN ('', ?)
+		AND agent_launched_at = ? AND after_turn_at = ?`,
+		sess.ID, socket, encodeTime(sess.AgentLaunchedAt), encodeTime(sess.AfterTurnAt)).Scan(&previous)
 	if err == sql.ErrNoRows {
 		return false, false, "", nil
 	}
@@ -374,7 +372,7 @@ func (s *Store) UpdateStatusOnSocket(id, newStatus, socket string) (written, cha
 		return false, false, "", err
 	}
 	if _, err := tx.Exec(`UPDATE sessions SET status = ?, last_status_at = ? WHERE id = ?`,
-		newStatus, encodeTime(time.Now()), id); err != nil {
+		newStatus, encodeTime(time.Now()), sess.ID); err != nil {
 		return false, false, "", err
 	}
 	return true, previous != newStatus, previous, tx.Commit()
@@ -558,7 +556,7 @@ func (s *Store) AdoptRevivedConversation(id, tool, agentSessionID string, launch
 		return err
 	}
 	res, err := tx.Exec(
-		`UPDATE sessions SET agent_session_id = ?, relaunch_snapshot = ''
+		`UPDATE sessions SET agent_session_id = ?, relaunch_snapshot = '', pending_inputs = '[]', pending_claimed = 0
 		 WHERE id = ? AND tool = ? AND agent_launched_at = ?`,
 		agentSessionID, id, tool, launch)
 	if err != nil {
@@ -616,20 +614,34 @@ func LaunchStamp(launchedAt time.Time) int64 {
 	return encodeTime(launchedAt)
 }
 
-// RestartAgent rebinds a session to a fresh agent run: the conversation it
-// was resuming is retired, the new one (empty until capture for tools that
-// mint their own id) takes its place, and the launch clock moves to now.
-func (s *Store) RestartAgent(id, agentSessionID string, launchedAt time.Time) error {
-	res, err := s.db.Exec(
-		`UPDATE sessions SET
-			retired_agent_session_id = CASE WHEN agent_session_id != '' THEN agent_session_id ELSE retired_agent_session_id END,
-			agent_session_id = ?,
-			agent_launched_at = ?
-		 WHERE id = ?`, agentSessionID, encodeTime(launchedAt), id)
+// BindRestart mirrors a restart in a loaded row. Launch inputs belong to
+// the conversation that was left behind. Inbox messages belong to the row.
+func (sess *Session) BindRestart(agentSessionID string, launchedAt time.Time) {
+	if sess.AgentSessionID != "" {
+		sess.RetiredAgentSessionID = sess.AgentSessionID
+	}
+	sess.AgentSessionID = agentSessionID
+	sess.AgentLaunchedAt = launchedAt
+	sess.PendingInputs = nil
+	sess.PendingInputClaimed = false
+}
+
+// RecordRelaunch publishes a new pane in one write before the start hook.
+// A failed restart must leave the previous conversation and its launch
+// inputs available for revival.
+func (s *Store) RecordRelaunch(sess Session, restart bool) error {
+	query := `UPDATE sessions SET tmux_socket = ?, status = ?, last_status_at = ?, acked = 0, agent_launched_at = ?`
+	args := []any{sess.TmuxSocket, status.Starting, encodeTime(time.Now()), encodeTime(sess.AgentLaunchedAt)}
+	if restart {
+		query += `, retired_agent_session_id = CASE WHEN agent_session_id != '' THEN agent_session_id ELSE retired_agent_session_id END,
+			agent_session_id = ?, pending_inputs = '[]', pending_claimed = 0`
+		args = append(args, sess.AgentSessionID)
+	}
+	res, err := s.db.Exec(query+" WHERE id = ?", append(args, sess.ID)...)
 	if err != nil {
 		return err
 	}
-	return requireRow(res, id)
+	return requireRow(res, sess.ID)
 }
 
 // SetAgentLaunchedAt records when the agent now in the pane started, without
@@ -689,12 +701,42 @@ func (s *Store) RequestAfterTurn(id, action string, at time.Time) error {
 	return requireRow(res, id)
 }
 
+func (sess Session) StaleAfterTurn() bool {
+	return sess.AfterTurn != "" && sess.AfterTurnAt.Before(sess.LaunchTime())
+}
+
 func (s *Store) ClearAfterTurn(id string) error {
 	res, err := s.db.Exec(`UPDATE sessions SET after_turn = '', after_turn_at = 0 WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
 	return requireRow(res, id)
+}
+
+// ClearStaleAfterTurn must not withdraw a request filed by the new
+// launch since the poller listed the old one.
+func (s *Store) ClearStaleAfterTurn(sess Session) error {
+	res, err := s.db.Exec(
+		`UPDATE sessions SET after_turn = '', after_turn_at = 0 WHERE id = ? AND after_turn_at = ?`,
+		sess.ID, encodeTime(sess.AfterTurnAt))
+	if err != nil {
+		return err
+	}
+	return s.requireRowOrNoop(res, sess.ID)
+}
+
+// CompleteAfterTurn retires inputs meant only for the launch that ended.
+// A canceled or stale request leaves them alone. Inbox messages belong
+// to the session and still wait for it when it comes back.
+func (s *Store) CompleteAfterTurn(sess Session) (Session, error) {
+	_, err := s.db.Exec(
+		`UPDATE sessions SET after_turn = '', after_turn_at = 0, pending_inputs = '[]', pending_claimed = 0,
+		 archived = archived OR ? WHERE id = ? AND agent_launched_at = ?`,
+		sess.AfterTurn == AfterTurnArchive, sess.ID, encodeTime(sess.AgentLaunchedAt))
+	if err != nil {
+		return Session{}, err
+	}
+	return s.RequireSession(sess.ID)
 }
 
 func (s *Store) SetArchived(id string, archived bool) error {
