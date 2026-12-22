@@ -6,7 +6,7 @@
     "body": [
       "• Typing in a focused session is faster and uses less CPU, and startup does less work too.",
       "• Moving fast through the list no longer crashes tmux before 3.7, and tmux 3.2 to 3.5a stops leaking memory.",
-      "• Claude no longer stays on working after background agents end, and queued messages wait for a question.",
+      "• Claude no longer stays on working after background agents end, and queued messages wait behind a dialog.",
       "• y opens a copy menu. yy copies the newest reply, n, i, d, b and c copy name, id, folder, branch or chat.",
       "• Set symbols to Nerd Font in Settings, then turn on agent icons to show each CLI's icon before the name.",
       "• agent-manager focus and focus_session, --channel nightly, K/J SSH order, Shift+Up/Down, revive --resume.",
