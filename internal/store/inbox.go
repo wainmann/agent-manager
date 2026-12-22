@@ -24,9 +24,8 @@ type InboxMessage struct {
 	ClaimedAt   time.Time
 	DeliveredAt time.Time
 	DroppedAt   time.Time
-	// UnsubmittedAt is set on a dropped message whose paste was last seen
-	// unsent in the recipient's composer, or whose recipient came to rest
-	// without a turn on it.
+	// UnsubmittedAt marks a paste whose submission was never confirmed,
+	// including a recipient that came to rest without reporting a turn.
 	UnsubmittedAt time.Time
 	// SubmittedAt is when a message still waiting on its recipient's turn
 	// was sent with Enter. It is zero again once that wait is settled.
@@ -283,8 +282,8 @@ func (s *Store) MarkDropped(id int64, at time.Time) error {
 	return err
 }
 
-// MarkUnsubmitted retires a message whose paste reached the composer and
-// was last seen there unsent. It is dropped as well, so a manager from
+// MarkUnsubmitted retires a paste whose submission could not be
+// confirmed. It is dropped as well, so a manager from
 // before this state reads it as dropped and never types it again.
 func (s *Store) MarkUnsubmitted(id int64, at time.Time) error {
 	stamp := encodeTime(at)
@@ -294,9 +293,9 @@ func (s *Store) MarkUnsubmitted(id int64, at time.Time) error {
 	return err
 }
 
-// MarkRead acks every message a session received from one sender. A reply
-// is the ack: the recipient answering proves it read them. A dropped
-// message was never in front of it to read.
+// MarkRead records a reply for messages from this sender. Only a
+// confirmed delivery can read as answered. A reply does not identify
+// which message it answers, so it cannot settle an uncertain send.
 func (s *Store) MarkRead(sessionID, senderID string, at time.Time) error {
 	_, err := s.db.Exec(`
 UPDATE session_inbox SET read_at = ?

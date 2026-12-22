@@ -845,7 +845,7 @@ func TestSessionDescriptionsTeachWhenAndHowToChainTools(t *testing.T) {
 		"focus_session":    {"only when the user asked", "stays open"},
 		"send_session":     {"self-contained instruction", "read_session", "at rest", "ordinary work", "five messages a minute"},
 		"message_status":   {"delivered", "queued"},
-		"wait_for_session": {"instead of calling read_session in a loop", "timeout is a normal answer", "reached false"},
+		"wait_for_session": {"instead of calling read_session in a loop", "timeout is a normal answer", "reached false", "After send_session, check message_status with the returned message_id", "dropped or unsubmitted, reached can describe the previous turn"},
 		"revive_session":   {"dead session"},
 		"kill_session":     {"revive_session", "ask first", "kill_self"},
 		"delete_session":   {"worktree", "notice", "ask first", "kill_self"},

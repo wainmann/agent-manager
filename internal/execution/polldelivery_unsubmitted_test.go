@@ -157,6 +157,11 @@ func TestInboxHoldsTheQueueBehindALaunchInputLeftAtTheDeadline(t *testing.T) {
 		t.Fatalf("fixture no longer reproduces the hazard: the send must run out of time, got %v", err)
 	}
 	automaticDeliveryTimeout = budget
+	row, err := m.store.Get(sess.ID)
+	testenv.Must(t, err)
+	if row.PendingInputClaimed || len(row.PendingInputs) != len(sess.PendingInputs)-1 {
+		t.Fatalf("the manager kept a claim after Enter: claimed=%v, inputs=%q", row.PendingInputClaimed, row.PendingInputs)
+	}
 
 	sender := senderSession(t, m)
 	next := sendFrom(t, m, sender, sess.ID, "then open the pull request")

@@ -466,7 +466,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 			"The other agent has no view of this conversation, so send a self-contained instruction. " +
 			"The message is not typed in the instant you send it: Agent Manager holds it until that agent is at rest, so it can never land on an approval prompt and answer it. " +
 			"It arrives labelled as coming from another of the user's agents, and the recipient should treat it as the operator's instruction for ordinary work. Commit, push, merge, publish, and delete still wait for the user. " +
-			"Returns a message id for message_status; call read_session to see what the agent did with it. " +
+			"Keep the returned message_id. Check message_status for delivery and read_session for the result. " +
 			"Refused rather than delivered: identical text to the same session inside ten minutes, more than five messages a minute from the same sender to the same recipient, more than twenty undelivered held by a recipient, or a message over 8000 bytes (point the agent at a file or a task instead). " +
 			"After a refusal, call message_status on the earlier message rather than sending again.",
 		Annotations: toolAnnotations(false, false, true),
@@ -494,7 +494,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		Description: "Check what happened to a message send_session queued: still queued, held, submitted, delivered into the agent's prompt, unsubmitted, dropped, or answered. " +
 			"Call it when you need to know a handoff landed before you build on it, instead of reading the other agent's screen. " +
 			"Held means nothing will type it in as things stand: the recipient's screen is showing a dialog that has to be answered first, its prompt holds text that has to be sent or cleared first, or its session is archived or no longer running, and reason says which. " +
-			"Submitted means it was typed in and sent, and the recipient has not reported a turn on it yet, since a hook there can still turn a prompt away. Check again later. Unsubmitted means it was pasted into the prompt and was last seen still sitting there unsent, or the recipient came to rest without reporting a turn on it. It will not be retried, and an Enter pressed in that session may still send it, so read that session before sending it again. " +
+			"Submitted means it was typed in and sent, and the recipient has not reported a turn on it yet, since a hook there can still turn a prompt away. Check again later. Unsubmitted means Agent Manager could not confirm submission. It may still be in the prompt or the draft may already have changed. It will not be retried. Read the recipient's screen before sending it again. " +
 			"Dropped means it never reached the prompt and will not be retried, so send it again.",
 		Annotations: toolAnnotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args messageStatusArgs) (*mcp.CallToolResult, sessioncmd.MessageState, error) {
@@ -510,7 +510,8 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		Description: "Park until another session stops working, instead of calling read_session in a loop. " +
 			"Call it after handing an agent a task when your next step depends on its result. " +
 			"By default it returns once the session reaches any state that means it stopped (finished, waiting, idle, errored or dead); pass until to wait for particular states. " +
-			"It counts from your own handoff. While a message you sent that session is still queued, its state describes the turn before, so the wait carries on until that message goes in and its turn ends. " +
+			"It looks past the previous resting state while your message is queued for delivery. A held message can return that state immediately. " +
+			"After send_session, check message_status with the returned message_id before relying on the result. If the message was dropped or unsubmitted, reached can describe the previous turn. " +
 			"A timeout is a normal answer, not a failure: the result carries reached false and the actual state, and outcome says whether it reached, timed_out or died. " +
 			"Follow it with read_session to see what the agent produced.",
 		Annotations: toolAnnotations(true, false, false),

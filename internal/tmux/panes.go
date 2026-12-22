@@ -70,7 +70,9 @@ func (d *Driver) captureEach(ctx context.Context, ids []string, history int) map
 }
 
 func (d *Driver) capturePlainContext(ctx context.Context, target string) (string, error) {
-	return d.runContext(ctx, "capture-pane", "-p", "-t", target)
+	// Keep the full height for comparison with a -S -1 retry snapshot.
+	// Without a range psmux trims blank rows at the bottom.
+	return d.runContext(ctx, "capture-pane", "-p", "-t", target, "-S", "0")
 }
 
 // Display expands a format against the session's agent pane, for callers
