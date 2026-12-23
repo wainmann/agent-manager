@@ -1,6 +1,7 @@
 package keybind
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -228,31 +229,45 @@ func TestDefaultListAnswersToTodaysKeys(t *testing.T) {
 	}
 }
 
-// A table that rebound the terminal or the archived view keeps what it
-// wrote, whichever default the other action now has.
-func TestAStoredTableThatReboundTheTerminalOrArchivedKeepsItsKeys(t *testing.T) {
+// The terminal and the archived view traded t and T. A table stored before
+// that holds only what was moved, so both actions must still answer the keys
+// they had beside it.
+func TestATableStoredBeforeTheTradeKeepsItsTerminalAndArchivedKeys(t *testing.T) {
 	for _, tc := range []struct {
 		name, written      string
-		terminal, archived string
+		terminal, archived []string
 	}{
-		{name: "archived moved", written: `archived = "z"`, terminal: "t", archived: "z"},
-		{name: "terminal moved", written: `terminal = "ctrl+t"`, terminal: "ctrl+t", archived: "T"},
-		{name: "the old keys written", written: "terminal = \"T\"\narchived = \"t\"", terminal: "T", archived: "t"},
+		{"nothing moved", "", []string{"t"}, []string{"T"}},
+		{"another action moved", `fork = "x"`, []string{"t"}, []string{"T"}},
+		{"archived moved", `archived = "z"`, []string{"t"}, []string{"z"}},
+		{"terminal moved", `terminal = "ctrl+t"`, []string{"ctrl+t"}, []string{"T"}},
+		{"both old keys written", "terminal = \"T\"\narchived = \"t\"", []string{"T"}, []string{"t"}},
+		{"terminal gained a key", `terminal = ["T", "ctrl+t"]`, []string{"T", "ctrl+t"}, []string{"t"}},
+		{"archived gained a key", `archived = ["t", "z"]`, []string{"T"}, []string{"t", "z"}},
+		{"T given away", "terminal = \"none\"\nrename = \"T\"", nil, []string{"t"}},
+		{"t given away", "archived = \"none\"\nrename = \"t\"", []string{"T"}, nil},
+		{"T taken by another action alone", `rename = "T"`, nil, []string{"t"}},
+		{"t taken by another action alone", `rename = "t"`, []string{"T"}, nil},
 	} {
-		file, err := decode(t, "[list]\n"+tc.written)
-		if err != nil {
-			t.Fatalf("%s: decode: %v", tc.name, err)
-		}
-		list, err := ListTable(file.List)
-		if err != nil {
-			t.Fatalf("%s: ListTable: %v", tc.name, err)
-		}
-		if got, bound := list.ActionFor(tc.terminal); !bound || got != Terminal {
-			t.Errorf("%s: %s = %q %v, want the terminal", tc.name, tc.terminal, got, bound)
-		}
-		if got, bound := list.ActionFor(tc.archived); !bound || got != Archived {
-			t.Errorf("%s: %s = %q %v, want the archived view", tc.name, tc.archived, got, bound)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			file, err := decode(t, "[list]\n"+tc.written)
+			if err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			list, err := ListTable(file.List)
+			if err != nil {
+				t.Fatalf("ListTable: %v", err)
+			}
+			for name, want := range map[string][]string{Terminal: tc.terminal, Archived: tc.archived} {
+				var got []string
+				for _, key := range list.Binding(name).Keys() {
+					got = append(got, key.Tea())
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("%s = %v, want %v", name, got, want)
+				}
+			}
+		})
 	}
 }
 
