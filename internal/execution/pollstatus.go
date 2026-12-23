@@ -47,15 +47,6 @@ func (p *Runner) derivePaneStatus(sess store.Session, pane string, agentAlive bo
 	return newStatus, nil
 }
 
-// unflagged is the row as its pane last read. A flag shows waiting over an
-// idle pane, and the rules would take that for a turn at rest.
-func unflagged(sess store.Session) store.Session {
-	if sess.Flagged && sess.Status == status.Flagged {
-		sess.Status = status.Idle
-	}
-	return sess
-}
-
 // waitingScreen is what a waiting session asks the user: the conversation
 // above the input box and the question of a dialog drawn below it. The rest
 // of the pane is the tool's frame, where a status line ticks on its own.

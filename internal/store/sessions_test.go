@@ -127,6 +127,31 @@ func TestFlagTakesIdleOnlyAndClears(t *testing.T) {
 			t.Fatalf("%s left %q flagged=%v (%v), want idle", name, got.Status, got.Flagged, err)
 		}
 	}
+
+	st.CreateSession(sample("archived", "g1"))
+	testenv.Must(t, st.UpdateStatus("archived", "idle"))
+	testenv.Must(t, st.SetArchived("archived", true))
+	testenv.Must(t, st.Flag("archived"))
+	if got, err := st.Get("archived"); err != nil || got.Status != "idle" || got.Flagged {
+		t.Fatalf("archived flagged = %q flagged=%v (%v), want it left alone", got.Status, got.Flagged, err)
+	}
+}
+
+// The user can set or clear the flag after a poll listed the row, so an idle
+// verdict follows the stored flag.
+func TestUpdateStatusOnSocketFollowsTheStoredFlag(t *testing.T) {
+	st := newTestStore(t)
+	st.CreateSession(sample("a", "g1"))
+	testenv.Must(t, st.UpdateStatus("a", "idle"))
+	testenv.Must(t, st.Flag("a"))
+	for _, want := range []string{"waiting", "idle"} {
+		stored, _, _, err := st.UpdateStatusOnSocket("a", "idle", "")
+		testenv.Must(t, err)
+		if got, err := st.Get("a"); err != nil || stored != want || got.Status != want {
+			t.Fatalf("stored %q, row %q (%v), want %q", stored, got.Status, err, want)
+		}
+		testenv.Must(t, st.Acknowledge("a"))
+	}
 }
 
 func TestUpdateTool(t *testing.T) {
@@ -1055,9 +1080,9 @@ func TestUpdateStatusOnSocketWritesOnlyWhatThisServerOwns(t *testing.T) {
 	sess := Session{ID: "sess-1", Name: "one", Tool: "claude", Cwd: "/tmp", Status: "working"}
 	testenv.Must(t, st.CreateSession(sess))
 
-	written, _, previous, err := st.UpdateStatusOnSocket(sess.ID, "idle", mine)
+	stored, _, previous, err := st.UpdateStatusOnSocket(sess.ID, "idle", mine)
 	testenv.Must(t, err)
-	if !written {
+	if stored != "idle" {
 		t.Fatal("an unclaimed row is the polling manager's to write")
 	}
 	if previous != "working" {
@@ -1065,9 +1090,9 @@ func TestUpdateStatusOnSocketWritesOnlyWhatThisServerOwns(t *testing.T) {
 	}
 
 	testenv.Must(t, st.SetTmuxSocket(sess.ID, theirs))
-	written, _, _, err = st.UpdateStatusOnSocket(sess.ID, "dead", mine)
+	stored, _, _, err = st.UpdateStatusOnSocket(sess.ID, "dead", mine)
 	testenv.Must(t, err)
-	if written {
+	if stored != "" {
 		t.Fatal("a row claimed by another server must keep its status")
 	}
 	got, err := st.Get(sess.ID)
@@ -1076,9 +1101,9 @@ func TestUpdateStatusOnSocketWritesOnlyWhatThisServerOwns(t *testing.T) {
 		t.Fatalf("status = %q, want the claim to have held it at idle", got.Status)
 	}
 
-	written, _, _, err = st.UpdateStatusOnSocket(sess.ID, "dead", theirs)
+	stored, _, _, err = st.UpdateStatusOnSocket(sess.ID, "dead", theirs)
 	testenv.Must(t, err)
-	if !written {
+	if stored != "dead" {
 		t.Fatal("the server holding the row writes it")
 	}
 }
@@ -1104,14 +1129,15 @@ func TestUpdateStatusOnSocketReportsWhichWriteMovedTheStatus(t *testing.T) {
 	lock, err := holder.db.Begin()
 	testenv.Must(t, err)
 	type result struct {
-		written, changed bool
-		err              error
+		stored  string
+		changed bool
+		err     error
 	}
 	results := make(chan result, len(managers))
 	for _, manager := range managers {
 		go func() {
-			written, changed, _, err := manager.UpdateStatusOnSocket(sess.ID, "waiting", socket)
-			results <- result{written, changed, err}
+			stored, changed, _, err := manager.UpdateStatusOnSocket(sess.ID, "waiting", socket)
+			results <- result{stored, changed, err}
 		}()
 	}
 	time.Sleep(200 * time.Millisecond)
@@ -1123,7 +1149,7 @@ func TestUpdateStatusOnSocketReportsWhichWriteMovedTheStatus(t *testing.T) {
 		if got.err != nil {
 			t.Fatal(got.err)
 		}
-		if !got.written {
+		if got.stored != "waiting" {
 			t.Fatal("both managers own the row, so both writes must land")
 		}
 		if got.changed {

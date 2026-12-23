@@ -501,7 +501,6 @@ func (p *Runner) step(ctx context.Context) Result {
 			return Result{Err: err}
 		}
 		newStatus := status.Dead
-		flagged := false
 		if !live {
 			followFailures[sess.ID] = followDuringPoll(p, &sessions[i], false, true)
 		}
@@ -541,6 +540,8 @@ func (p *Runner) step(ctx context.Context) Result {
 			// taken at the start of the pass still names the previous one,
 			// and the quote read next is that conversation's.
 			sess = sessions[i]
+			// The rules read the agent, not the flag the user set on its row.
+			sess.Status = sess.AgentStatus()
 			// A delivery ends in Enter and an end asked for after the turn
 			// acts on the rest read here, so a row with either pending is
 			// read as it is now, not as it was when the pass began.
@@ -553,12 +554,12 @@ func (p *Runner) step(ctx context.Context) Result {
 			}
 			if readable {
 				paneLastLines[sess.ID], panePrompts[sess.ID] = p.rowLines(ctx, sess, pane, panes[sess.ID].Path, histories)
-				derived, err := p.derivePaneStatus(unflagged(sess), pane, agentAlive, paneHashes)
+				derived, err := p.derivePaneStatus(sess, pane, agentAlive, paneHashes)
 				if err != nil {
 					return Result{Err: err}
 				}
 				newStatus = derived
-				if p.unseenTurn(unflagged(sess), pane, panes[sess.ID].Width, derived, turnMarks) {
+				if p.unseenTurn(sess, pane, panes[sess.ID].Width, derived, turnMarks) {
 					newStatus = status.Working
 				}
 				launching := sess.Status == status.Starting && time.Since(sess.LaunchTime()) < startingGrace
@@ -598,14 +599,9 @@ func (p *Runner) step(ctx context.Context) Result {
 						newStatus = status.Working
 					}
 				}
-				// A flag holds while the agent rests. It gives way to a question
-				// too: clearing it stores idle, so the next poll announces the
-				// waiting the flag would have hidden.
-				flagged = sess.Flagged && newStatus == status.Idle
-				// Any real transition re-arms the finished alert.
-				if flagged {
-					newStatus = status.Flagged
-				} else if sess.Flagged || sess.Acked && newStatus != status.Idle && newStatus != status.Finished {
+				// Any real transition re-arms the finished alert and ends a flag,
+				// which holds only while the agent rests.
+				if newStatus != status.Idle && (sess.Flagged || sess.Acked && newStatus != status.Finished) {
 					if err := ignoreDeletedSession(p.store.SetAcked(sess.ID, false)); err != nil {
 						return Result{Err: err}
 					}
@@ -628,24 +624,24 @@ func (p *Runner) step(ctx context.Context) Result {
 			// The row can be claimed by the manager that can see its pane
 			// between this pass listing it and reaching here, and a status
 			// derived without that pane must not land on top of the claim.
-			written, changed, previous, err := p.store.UpdateStatusOnSocket(sess.ID, newStatus, socket)
+			stored, changed, previous, err := p.store.UpdateStatusOnSocket(sess.ID, newStatus, socket)
 			if err != nil {
 				return Result{Err: err}
 			}
-			if written && newStatus != sess.Status {
-				sessions[i].Status = newStatus
+			if stored != "" {
+				sessions[i].Status = stored
 			}
 			// Managers sharing a server derive the same transition; only
 			// the one whose write moved the stored status announces it.
 			// A claim or a delivery can move the stored status while the
 			// listed row already matches, and that move is announced too.
-			if written && changed {
+			if stored != "" && changed {
 				var banner notify.Event
 				triggered := false
-				if newStatus != sess.Status && !flagged {
+				if newStatus != sess.Status {
 					banner, triggered = p.notifyTransition(sess, newStatus, panePrompts[sess.ID], paneLastLines[sess.ID])
 				}
-				p.emitSessionState(sess, newStatus, previous, banner, triggered)
+				p.emitSessionState(sess, stored, previous, banner, triggered)
 			}
 		}
 		// A later session's failed write ends the pass before the marks are

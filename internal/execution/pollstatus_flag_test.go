@@ -40,8 +40,11 @@ func TestFlaggedSessionWaitsUntilTheNextTurn(t *testing.T) {
 
 	m.poller = New(Dependencies{Store: m.store, TMux: m.tmux, Engine: m.poller.engine, Hooks: m.hooks, Git: m.gitDrv}, OptionsFromConfig(m.cfg))
 	step(status.Flagged, true)
-	// A poll that wrote idle over the flag puts it back without an alert.
-	testenv.Must(t, m.store.UpdateStatus(sess.ID, status.Idle))
+	// A poll that read the row before the flag was set leaves it standing.
+	current, err := m.store.Get(sess.ID)
+	testenv.Must(t, err)
+	_, _, _, err = m.store.UpdateStatusOnSocket(sess.ID, status.Idle, current.TmuxSocket)
+	testenv.Must(t, err)
 	step(status.Flagged, true)
 	if calls := banners.all(); len(calls) != 0 {
 		t.Fatalf("a flag set by hand notified: %v", calls)
@@ -150,7 +153,14 @@ done`)
 
 			show("Which option do you prefer?")
 			settledPane(t, m, sess.ID, "Which option do you prefer?")
-			testenv.Must(t, m.poller.Step().Err)
+			// A changed screen can read working for a poll first.
+			result := m.poller.Step()
+			testenv.Must(t, result.Err)
+			got, err := m.store.Get(sess.ID)
+			testenv.Must(t, err)
+			if shown := result.Snapshot.Sessions[0]; shown.Status != got.Status || shown.Flagged != got.Flagged {
+				t.Fatalf("the poll shows %q flagged = %v over a stored %q %v", shown.Status, shown.Flagged, got.Status, got.Flagged)
+			}
 			step(status.Waiting, false)
 			step(status.Waiting, false)
 			if calls := waitForCalls(t, banners, 1); len(calls) != 1 {

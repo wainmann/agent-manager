@@ -366,24 +366,31 @@ func (s *Store) SwapStatus(id, newStatus string) (previous string, err error) {
 // announcing what it derived from a pane it cannot see. It also reports
 // whether this write is what moved the stored status: managers sharing a
 // server derive the same transition, and only one of them may announce it.
-func (s *Store) UpdateStatusOnSocket(id, newStatus, socket string) (written, changed bool, previous string, err error) {
+// An idle row that holds a flag is stored as flagged, read here because the
+// user can set or clear it after the caller listed the row. stored is the
+// status written, empty when the write did not land.
+func (s *Store) UpdateStatusOnSocket(id, newStatus, socket string) (stored string, changed bool, previous string, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return false, false, "", err
+		return "", false, "", err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRow(`SELECT status FROM sessions WHERE id = ? AND tmux_socket IN ('', ?)`, id, socket).Scan(&previous)
+	var flagged bool
+	err = tx.QueryRow(`SELECT status, flagged FROM sessions WHERE id = ? AND tmux_socket IN ('', ?)`, id, socket).Scan(&previous, &flagged)
 	if err == sql.ErrNoRows {
-		return false, false, "", nil
+		return "", false, "", nil
 	}
 	if err != nil {
-		return false, false, "", err
+		return "", false, "", err
+	}
+	if flagged && newStatus == status.Idle {
+		newStatus = status.Flagged
 	}
 	if _, err := tx.Exec(`UPDATE sessions SET status = ?, last_status_at = ? WHERE id = ?`,
 		newStatus, encodeTime(time.Now()), id); err != nil {
-		return false, false, "", err
+		return "", false, "", err
 	}
-	return true, previous != newStatus, previous, tx.Commit()
+	return newStatus, previous != newStatus, previous, tx.Commit()
 }
 
 // Acknowledge atomically marks a session idle and acked if its stored
@@ -404,11 +411,21 @@ func (s *Store) Acknowledge(id string) error {
 // assignment against the row as it was.
 const clearFlag = `status = CASE WHEN flagged = 1 AND status = '` + status.Flagged + `' THEN '` + status.Idle + `' ELSE status END, flagged = 0`
 
+// AgentStatus is the status without a hand-set flag, which shows waiting over
+// an agent at rest.
+func (s Session) AgentStatus() string {
+	if s.Flagged && s.Status == status.Flagged {
+		return status.Idle
+	}
+	return s.Status
+}
+
 // Flag atomically marks a session as one to come back to if its stored
-// status is still idle. A newer status makes the operation a no-op.
+// status is still idle. A newer status or an archive makes the operation a
+// no-op.
 func (s *Store) Flag(id string) error {
 	res, err := s.db.Exec(
-		`UPDATE sessions SET status = ?, flagged = 1, last_status_at = ? WHERE id = ? AND status = ?`,
+		`UPDATE sessions SET status = ?, flagged = 1, last_status_at = ? WHERE id = ? AND status = ? AND archived = 0`,
 		status.Flagged, encodeTime(time.Now()), id, status.Idle)
 	if err != nil {
 		return err
