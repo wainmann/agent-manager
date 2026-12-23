@@ -91,7 +91,10 @@ func Run(services Services, request Request) (Result, error) {
 	if services.Lifecycle == nil {
 		return result, errors.New("spawn requires the lifecycle service")
 	}
-	tool, _ := services.Config.Pane(request.ToolName)
+	tool, known := services.Config.Pane(request.ToolName)
+	if !known {
+		return result, fmt.Errorf("%s is no longer configured", request.ToolName)
+	}
 	tool = tool.WithChoice(request.Choice)
 	dir := request.Dir
 	if dir == "" {
