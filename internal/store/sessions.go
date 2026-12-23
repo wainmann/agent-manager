@@ -28,6 +28,9 @@ type Session struct {
 	Acked        bool
 	CreatedAt    time.Time
 	LastStatusAt time.Time
+	// Flagged is a mark the user set by hand on an idle session. It reads
+	// status.Flagged until the user clears it or a new turn starts.
+	Flagged bool
 	// AgentSessionID is the agent CLI's own conversation id (claude/grok/
 	// gemini/pi session UUID, codex rollout id, opencode/hermes session id).
 	// Revive resumes this exact conversation instead of the cwd's most recent one.
@@ -181,7 +184,7 @@ func (s *Store) createSession(sess Session, anchorID string, requireActive bool)
 }
 
 func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
-	query := `SELECT id, name, tool, cwd, group_name, status, archived, acked, created_at, last_status_at, agent_session_id, worktree_repo, worktree_branch, agent_launched_at, retired_agent_session_id, relaunch_snapshot, pending_inputs, pending_claimed, parent_id, launch_prompt, last_prompt, tmux_socket, model_provider, model, effort, profile, after_turn, after_turn_at, opened_without_session, environment, spawned_by
+	query := `SELECT id, name, tool, cwd, group_name, status, archived, acked, flagged, created_at, last_status_at, agent_session_id, worktree_repo, worktree_branch, agent_launched_at, retired_agent_session_id, relaunch_snapshot, pending_inputs, pending_claimed, parent_id, launch_prompt, last_prompt, tmux_socket, model_provider, model, effort, profile, after_turn, after_turn_at, opened_without_session, environment, spawned_by
 	          FROM sessions`
 	if !includeArchived {
 		query += ` WHERE archived = 0`
@@ -196,11 +199,11 @@ func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
 	var sessions []Session
 	for rows.Next() {
 		var sess Session
-		var archived, acked, pendingClaimed, openedWithoutSession int
+		var archived, acked, flagged, pendingClaimed, openedWithoutSession int
 		var created, lastStatus, agentLaunched, afterTurnAt int64
 		var pendingInputs, relaunchSnapshot string
 		if err := rows.Scan(&sess.ID, &sess.Name, &sess.Tool, &sess.Cwd,
-			&sess.Group, &sess.Status, &archived, &acked, &created, &lastStatus,
+			&sess.Group, &sess.Status, &archived, &acked, &flagged, &created, &lastStatus,
 			&sess.AgentSessionID, &sess.WorktreeRepo, &sess.WorktreeBranch,
 			&agentLaunched, &sess.RetiredAgentSessionID, &relaunchSnapshot, &pendingInputs, &pendingClaimed,
 			&sess.ParentID, &sess.LaunchPrompt, &sess.LastPrompt, &sess.TmuxSocket,
@@ -215,6 +218,7 @@ func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
 		}
 		sess.Archived = archived != 0
 		sess.Acked = acked != 0
+		sess.Flagged = flagged != 0
 		sess.PendingInputClaimed = pendingClaimed != 0
 		sess.CreatedAt = decodeTime(created)
 		sess.LastStatusAt = decodeTime(lastStatus)
@@ -228,14 +232,14 @@ func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
 
 func (s *Store) Get(id string) (Session, error) {
 	var sess Session
-	var archived, acked, pendingClaimed, openedWithoutSession int
+	var archived, acked, flagged, pendingClaimed, openedWithoutSession int
 	var created, lastStatus, agentLaunched, afterTurnAt int64
 	var pendingInputs, relaunchSnapshot string
 	err := s.db.QueryRow(
-		`SELECT id, name, tool, cwd, group_name, status, archived, acked, created_at, last_status_at, agent_session_id, worktree_repo, worktree_branch, agent_launched_at, retired_agent_session_id, relaunch_snapshot, pending_inputs, pending_claimed, parent_id, launch_prompt, last_prompt, tmux_socket, model_provider, model, effort, profile, after_turn, after_turn_at, opened_without_session, environment, spawned_by
+		`SELECT id, name, tool, cwd, group_name, status, archived, acked, flagged, created_at, last_status_at, agent_session_id, worktree_repo, worktree_branch, agent_launched_at, retired_agent_session_id, relaunch_snapshot, pending_inputs, pending_claimed, parent_id, launch_prompt, last_prompt, tmux_socket, model_provider, model, effort, profile, after_turn, after_turn_at, opened_without_session, environment, spawned_by
 		 FROM sessions WHERE id = ?`, id,
 	).Scan(&sess.ID, &sess.Name, &sess.Tool, &sess.Cwd, &sess.Group,
-		&sess.Status, &archived, &acked, &created, &lastStatus, &sess.AgentSessionID,
+		&sess.Status, &archived, &acked, &flagged, &created, &lastStatus, &sess.AgentSessionID,
 		&sess.WorktreeRepo, &sess.WorktreeBranch, &agentLaunched, &sess.RetiredAgentSessionID, &relaunchSnapshot, &pendingInputs, &pendingClaimed,
 		&sess.ParentID, &sess.LaunchPrompt, &sess.LastPrompt, &sess.TmuxSocket,
 		&sess.Choice.Provider, &sess.Choice.Model, &sess.Choice.Effort, &sess.Choice.Profile, &sess.AfterTurn, &afterTurnAt, &openedWithoutSession, &sess.Environment, &sess.SpawnedBy)
@@ -250,6 +254,7 @@ func (s *Store) Get(id string) (Session, error) {
 	}
 	sess.Archived = archived != 0
 	sess.Acked = acked != 0
+	sess.Flagged = flagged != 0
 	sess.PendingInputClaimed = pendingClaimed != 0
 	sess.CreatedAt = decodeTime(created)
 	sess.LastStatusAt = decodeTime(lastStatus)
@@ -385,8 +390,25 @@ func (s *Store) UpdateStatusOnSocket(id, newStatus, socket string) (written, cha
 // no-op.
 func (s *Store) Acknowledge(id string) error {
 	res, err := s.db.Exec(
-		`UPDATE sessions SET status = ?, acked = 1, last_status_at = ? WHERE id = ? AND status IN (?, ?)`,
+		`UPDATE sessions SET status = ?, acked = 1, flagged = 0, last_status_at = ? WHERE id = ? AND status IN (?, ?)`,
 		status.Idle, encodeTime(time.Now()), id, status.Finished, status.Waiting)
+	if err != nil {
+		return err
+	}
+	return s.requireRowOrNoop(res, id)
+}
+
+// clearFlag drops a hand-set flag and the status it showed, which the poller
+// would otherwise read as a turn waiting on the user. SQLite evaluates every
+// assignment against the row as it was.
+const clearFlag = `status = CASE WHEN flagged = 1 AND status = '` + status.Flagged + `' THEN '` + status.Idle + `' ELSE status END, flagged = 0`
+
+// Flag atomically marks a session as one to come back to if its stored
+// status is still idle. A newer status makes the operation a no-op.
+func (s *Store) Flag(id string) error {
+	res, err := s.db.Exec(
+		`UPDATE sessions SET status = ?, flagged = 1, last_status_at = ? WHERE id = ? AND status = ?`,
+		status.Flagged, encodeTime(time.Now()), id, status.Idle)
 	if err != nil {
 		return err
 	}
@@ -395,10 +417,11 @@ func (s *Store) Acknowledge(id string) error {
 
 // SetAcked marks whether the user has acknowledged the session's last
 // finished turn; an acked session renders idle even while its pane still
-// shows the finished turn.
+// shows the finished turn. Either way the session has moved on, so a flag
+// set by hand is cleared with it.
 func (s *Store) SetAcked(id string, acked bool) error {
 	res, err := s.db.Exec(
-		`UPDATE sessions SET acked = ? WHERE id = ?`, boolToInt(acked), id)
+		`UPDATE sessions SET acked = ?, `+clearFlag+` WHERE id = ?`, boolToInt(acked), id)
 	if err != nil {
 		return err
 	}

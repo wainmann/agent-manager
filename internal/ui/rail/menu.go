@@ -128,8 +128,11 @@ func (m Model) rowMenuItems(row treeRow) []menuItem {
 		return menuSections(create, manage, append(end, remove))
 	}
 	var keep []menuItem
+	if target := row.sess.markTarget(); target != "" {
+		keep = append(keep, menuItem{label: "Mark " + target, action: MarkIdle})
+	}
 	if row.sess.AfterTurn != "" {
-		keep = []menuItem{{label: "Cancel " + row.sess.AfterTurn, action: CancelEnd}}
+		keep = append(keep, menuItem{label: "Cancel " + row.sess.AfterTurn, action: CancelEnd})
 	}
 	if row.sess.Status == "dead" {
 		return menuSections(manage, copyEntry, keep, []menuItem{revive, m.archiveMenuItem(), remove})
@@ -335,6 +338,8 @@ func actionKind(action string) ActionKind {
 		return OpenReview
 	case keybind.CancelEnd:
 		return CancelEnd
+	case keybind.MarkIdle:
+		return MarkIdle
 	default:
 		return NoAction
 	}

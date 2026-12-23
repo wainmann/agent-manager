@@ -35,7 +35,7 @@ Tell your agent what you want to review in Agent Manager. Your agent will set up
 | `[…]` / right click | The row's actions |
 | click the list / mouse back | Focused: back to the list |
 | `A` | Attach session full screen (Settings can swap it with `enter`) |
-| `.` | Mark a finished or waiting session idle without entering it |
+| `.` | Mark a finished or waiting session idle without entering it, or an idle one `waiting` to come back to |
 | `ctrl+q` / `ctrl+\` | Inside a session: back to the manager when the terminal and tmux leave the key available. `ctrl+r`, `F3`, `ctrl+]` and this pair move in the **keybindings** row of Settings, and so does every key of the list itself (see [Key bindings](configuration.md#key-bindings)) |
 | tmux prefix, then `d` | Inside a full-screen attach: back to the manager when the prefix reaches the inner tmux |
 | `F3` | Inside a session: open its directory in your editor |
@@ -461,12 +461,14 @@ Each session's tmux pane is polled (default every 2s) to derive a status:
 | Advanced | Compatible | Status | Meaning |
 |----------|------------|--------|---------|
 | `◐` | `*` | `working` | The agent is busy on a turn |
-| `◆` | `?` | `waiting` | Blocked on you: a dialog, a permission ask, or a plain-text question. `.` marks it idle until the screen changes |
+| `◆` | `?` | `waiting` | Blocked on you: a dialog, a permission ask, or a plain-text question. `.` marks it idle until the screen changes. Also an idle session you marked with `.` |
 | `●` | `+` | `finished` | Turn ended — an alert that clears to `idle` once you enter the session, or on `.` |
 | `!` | `!` | `errored` | The tool reported an error |
 | `○` | `.` | `idle` | Nothing running |
 | `✕` | `x` | `dead` | The tmux session is gone |
 | `◌` | `~` | `starting` | The agent is launching, or has not started on its first prompt yet |
+
+`.` on an idle agent marks it `waiting`, a flag to come back to it. The flag survives opening the session and restarting the manager, and clears on another `.`, when a new turn starts, or on a restart or revive. Setting it sends no notification, and messages queued for the session are still delivered. The row menu has the same action as `Mark waiting` and `Mark idle`. A terminal cannot be flagged.
 
 Every row carries its mark, and each state has its own color from the active theme, so a glance down the rail tells you who needs you. The key map (`?`) lists the marks under "the mark on a session row".
 

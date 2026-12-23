@@ -98,6 +98,36 @@ func TestPendingEndMenuOffersCancelOnLiveAndDeadRows(t *testing.T) {
 	}
 }
 
+func TestRowMenuMarksWhatTheKeyMarks(t *testing.T) {
+	for _, tc := range []struct {
+		sess Session
+		want string
+	}{
+		{Session{Status: "idle"}, "Mark waiting"},
+		{Session{Status: "waiting"}, "Mark idle"},
+		{Session{Status: "finished"}, "Mark idle"},
+		{Session{Status: "working"}, ""},
+		{Session{Status: "dead"}, ""},
+		{Session{Status: "idle", IsShell: true}, ""},
+	} {
+		tc.sess.ID, tc.sess.Name = "agent", "agent"
+		model := New(nil)
+		model.Reconcile(Snapshot{Sessions: []Session{tc.sess}})
+		selection := Selection{Kind: SessionRow, SessionID: "agent"}
+		model.Focus(selection)
+		model.openMenu(selection, 0, 0, false)
+		got := ""
+		for _, item := range model.menu.items {
+			if item.action == MarkIdle {
+				got = item.label
+			}
+		}
+		if got != tc.want {
+			t.Fatalf("%+v menu offers %q, want %q", tc.sess, got, tc.want)
+		}
+	}
+}
+
 func TestCancelEndKeyReturnsTypedIntent(t *testing.T) {
 	model := New(nil)
 	model.Reconcile(Snapshot{Sessions: []Session{{ID: "agent", Name: "agent", AfterTurn: "archive"}}})

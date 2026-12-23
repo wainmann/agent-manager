@@ -501,6 +501,7 @@ func (p *Runner) step(ctx context.Context) Result {
 			return Result{Err: err}
 		}
 		newStatus := status.Dead
+		flagged := false
 		if !live {
 			followFailures[sess.ID] = followDuringPoll(p, &sessions[i], false, true)
 		}
@@ -552,12 +553,12 @@ func (p *Runner) step(ctx context.Context) Result {
 			}
 			if readable {
 				paneLastLines[sess.ID], panePrompts[sess.ID] = p.rowLines(ctx, sess, pane, panes[sess.ID].Path, histories)
-				derived, err := p.derivePaneStatus(sess, pane, agentAlive, paneHashes)
+				derived, err := p.derivePaneStatus(unflagged(sess), pane, agentAlive, paneHashes)
 				if err != nil {
 					return Result{Err: err}
 				}
 				newStatus = derived
-				if p.unseenTurn(sess, pane, panes[sess.ID].Width, derived, turnMarks) {
+				if p.unseenTurn(unflagged(sess), pane, panes[sess.ID].Width, derived, turnMarks) {
 					newStatus = status.Working
 				}
 				launching := sess.Status == status.Starting && time.Since(sess.LaunchTime()) < startingGrace
@@ -597,12 +598,15 @@ func (p *Runner) step(ctx context.Context) Result {
 						newStatus = status.Working
 					}
 				}
-				// Any real transition re-arms the finished alert.
-				if sess.Acked && newStatus != status.Idle && newStatus != status.Finished {
+				flagged = flagHolds(sess, newStatus)
+				// Any real transition re-arms the finished alert and ends a flag.
+				if flagged {
+					newStatus = status.Flagged
+				} else if sess.Flagged || sess.Acked && newStatus != status.Idle && newStatus != status.Finished {
 					if err := ignoreDeletedSession(p.store.SetAcked(sess.ID, false)); err != nil {
 						return Result{Err: err}
 					}
-					sessions[i].Acked = false
+					sessions[i].Acked, sessions[i].Flagged = false, false
 				}
 				if sess.ID == selectedID {
 					preview = pane
@@ -635,7 +639,7 @@ func (p *Runner) step(ctx context.Context) Result {
 			if written && changed {
 				var banner notify.Event
 				triggered := false
-				if newStatus != sess.Status {
+				if newStatus != sess.Status && !flagged {
 					banner, triggered = p.notifyTransition(sess, newStatus, panePrompts[sess.ID], paneLastLines[sess.ID])
 				}
 				p.emitSessionState(sess, newStatus, previous, banner, triggered)
