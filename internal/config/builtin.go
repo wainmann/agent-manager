@@ -50,8 +50,9 @@ chrome_block = "^❯ |^[✻✳✶✽✢·✦✧+*] (?:\\S+…|\\S[^…]*… \\()
 # Esc cuts a turn short with the interrupt banner, or on a question dialog
 # with the decline; neither fires a hook
 blocked_line = "Interrupted ·|^[●⏺] (?:User declined to answer questions|Declined to answer Claude's questions)"
-# recap blocks ("※ recap: …") render below the turn-end summary
-trailing_note = "^※"
+# recap blocks ("※ recap: …") and notices ("∷ Remote Control doesn’t show …")
+# render below the turn-end summary
+trailing_note = "^[※∷]"
 # a question dialog draws its selected option on the composer's own row
 # ("❯ 1. Spaces"), where a numbered draft would sit; this footer under it
 # is what tells the two apart; on the free-text row vim mode leads it with

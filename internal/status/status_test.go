@@ -783,6 +783,18 @@ func TestRecapBelowSummary(t *testing.T) {
 	}
 }
 
+func TestResumeNoticeBelowSummary(t *testing.T) {
+	engine := defaultEngine(t)
+	below := "\n\n✻ Crunched for 1m 1s\n\n" +
+		"∷ Remote Control doesn’t show this conversation’s earlier messages on your other devices, because they\n" +
+		"  may be from a different account or organization.\n────\n❯ \n────"
+	for reply, want := range map[string]string{"⏺ Shall I go on?": Waiting, "⏺ All set.": Finished} {
+		if got, _ := engine.Match("claude", reply+below); got != want {
+			t.Errorf("%q above the notice = %q, want %q", reply, got, want)
+		}
+	}
+}
+
 func TestQuotedSignalsDoNotTrigger(t *testing.T) {
 	engine := defaultEngine(t)
 	cases := []struct {
