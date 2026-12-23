@@ -598,8 +598,11 @@ func (p *Runner) step(ctx context.Context) Result {
 						newStatus = status.Working
 					}
 				}
-				flagged = flagHolds(sess, newStatus)
-				// Any real transition re-arms the finished alert and ends a flag.
+				// A flag holds while the agent rests. It gives way to a question
+				// too: clearing it stores idle, so the next poll announces the
+				// waiting the flag would have hidden.
+				flagged = sess.Flagged && newStatus == status.Idle
+				// Any real transition re-arms the finished alert.
 				if flagged {
 					newStatus = status.Flagged
 				} else if sess.Flagged || sess.Acked && newStatus != status.Idle && newStatus != status.Finished {

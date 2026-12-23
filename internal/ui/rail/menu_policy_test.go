@@ -128,6 +128,30 @@ func TestRowMenuMarksWhatTheKeyMarks(t *testing.T) {
 	}
 }
 
+func TestOpenMenuNeverMarksTheOppositeOfItsLabel(t *testing.T) {
+	selection := Selection{Kind: SessionRow, SessionID: "agent"}
+	for _, tc := range []struct {
+		opened, now string
+		want        ActionKind
+	}{
+		{"finished", "idle", NoAction},
+		{"idle", "finished", NoAction},
+		{"finished", "waiting", MarkIdle},
+	} {
+		model := New(nil)
+		show := func(state string) {
+			model.Reconcile(Snapshot{Sessions: []Session{{ID: "agent", Name: "agent", Status: state}}})
+		}
+		show(tc.opened)
+		model.openMenu(selection, 0, 0, false)
+		index := slices.IndexFunc(model.menu.items, func(item menuItem) bool { return item.action == MarkIdle })
+		show(tc.now)
+		if decision := model.runMenuItem(index); decision.Intent.Kind != tc.want || model.MenuOpen() {
+			t.Fatalf("opened %s, now %s: decision = %+v, want %v", tc.opened, tc.now, decision, tc.want)
+		}
+	}
+}
+
 func TestCancelEndKeyReturnsTypedIntent(t *testing.T) {
 	model := New(nil)
 	model.Reconcile(Snapshot{Sessions: []Session{{ID: "agent", Name: "agent", AfterTurn: "archive"}}})

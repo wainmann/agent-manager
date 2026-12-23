@@ -1,9 +1,13 @@
 package execution
 
 import (
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
@@ -93,5 +97,65 @@ func TestFlaggedSessionStillTakesAMessage(t *testing.T) {
 	testenv.Must(t, err)
 	if queued != 0 || got.Status != status.Working || got.Flagged {
 		t.Fatalf("queued = %d status = %q flagged = %v, want it delivered and the flag cleared", queued, got.Status, got.Flagged)
+	}
+}
+
+// A question asked by a turn no poll saw reads waiting, which the flag shows
+// already. Pi and omp echo no prompt, so nothing else tells that turn apart.
+func TestFlagGivesWayToAQuestion(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	rule := "──────────────────────────────"
+	for tool, composer := range map[string]string{
+		"pi":  "\n\n" + rule + "\n\n" + rule + "\n~/dev/project (main)\nanthropic/claude-sonnet-4\n",
+		"omp": "\n\n ⬢ model > ~/dev/project ───────\n╰─ \n",
+	} {
+		t.Run(tool, func(t *testing.T) {
+			m := buildModel(t)
+			defaultEngine(t, m)
+			dir := t.TempDir()
+			screen := filepath.Join(dir, "screen")
+			show := func(reply string) {
+				t.Helper()
+				testenv.Must(t, os.WriteFile(screen+".new", []byte(reply+composer), 0o600))
+				testenv.Must(t, os.Rename(screen+".new", screen))
+			}
+			show("All checks passed.")
+			draw := writeScript(t, dir, "draw.sh", `stty -echo
+while :; do
+  if ! cmp -s "$1" "$1.shown"; then cp "$1" "$1.shown"; printf '\033[H\033[2J'; cat "$1"; fi
+  sleep 0.05
+done`)
+			m.cfg.Tools[tool] = config.Tool{Command: draw + " " + strconv.Quote(screen), DefaultStatus: status.Finished}
+			sess := spawnedSession(t, m, tool)
+			settledPane(t, m, sess.ID, "All checks passed.")
+			banners := &notifyRecorder{}
+			m.poller.notifyFn = banners.fn()
+			step := func(want string, flagged bool) {
+				t.Helper()
+				if result := m.poller.Step(); result.Err != nil {
+					t.Fatalf("step: %v", result.Err)
+				}
+				got, err := m.store.Get(sess.ID)
+				testenv.Must(t, err)
+				if got.Status != want || got.Flagged != flagged {
+					t.Fatalf("status = %q flagged = %v, want %q %v", got.Status, got.Flagged, want, flagged)
+				}
+			}
+			testenv.Must(t, m.store.UpdateStatus(sess.ID, status.Finished))
+			testenv.Must(t, m.store.Acknowledge(sess.ID))
+			step(status.Idle, false)
+			testenv.Must(t, m.store.Flag(sess.ID))
+			step(status.Flagged, true)
+			step(status.Flagged, true)
+
+			show("Which option do you prefer?")
+			settledPane(t, m, sess.ID, "Which option do you prefer?")
+			testenv.Must(t, m.poller.Step().Err)
+			step(status.Waiting, false)
+			step(status.Waiting, false)
+			if calls := waitForCalls(t, banners, 1); len(calls) != 1 {
+				t.Fatalf("want one notification for the question, got %v", calls)
+			}
+		})
 	}
 }

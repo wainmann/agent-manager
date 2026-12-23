@@ -468,7 +468,7 @@ Each session's tmux pane is polled (default every 2s) to derive a status:
 | `✕` | `x` | `dead` | The tmux session is gone |
 | `◌` | `~` | `starting` | The agent is launching, or has not started on its first prompt yet |
 
-`.` on an idle agent marks it `waiting`, a flag to come back to it. The flag survives opening the session and restarting the manager, and clears on another `.`, when a new turn starts, or on a restart or revive. Setting it sends no notification, and messages queued for the session are still delivered. The row menu has the same action as `Mark waiting` and `Mark idle`. A terminal cannot be flagged.
+`.` on an idle agent marks it `waiting`, a flag to come back to it. The flag survives opening the session and restarting the manager, and clears on another `.`, when a new turn starts, when the agent asks you something, or on a restart or revive. Setting it sends no notification, and messages queued for the session are still delivered. The row menu has the same action as `Mark waiting` and `Mark idle`. A terminal cannot be flagged.
 
 Every row carries its mark, and each state has its own color from the active theme, so a glance down the rail tells you who needs you. The key map (`?`) lists the marks under "the mark on a session row".
 

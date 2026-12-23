@@ -56,12 +56,6 @@ func unflagged(sess store.Session) store.Session {
 	return sess
 }
 
-// flagHolds reports a flag the pane's verdict leaves in place: the agent
-// still rests, or a dialog opened over it. Anything else is a new turn.
-func flagHolds(sess store.Session, verdict string) bool {
-	return sess.Flagged && (verdict == status.Idle || verdict == status.Waiting)
-}
-
 // waitingScreen is what a waiting session asks the user: the conversation
 // above the input box and the question of a dialog drawn below it. The rest
 // of the pane is the tool's frame, where a status line ticks on its own.
@@ -170,10 +164,7 @@ func (p *Runner) unseenTurn(sess store.Session, pane string, width int, verdict 
 	mark := turnMark{sum: hashString(echo + "\x00" + prose), width: width}
 	marks[sess.ID] = mark
 	previous, seen := p.turnMarks[sess.ID]
-	// A flag hides a new question behind the waiting it already shows, so the
-	// turn that asked it counts here too.
-	settled := rested(verdict) || sess.Flagged && verdict == status.Waiting
-	return seen && previous.width == width && previous.sum != mark.sum && rested(sess.Status) && settled
+	return seen && previous.width == width && previous.sum != mark.sum && rested(sess.Status) && rested(verdict)
 }
 
 // rested is a status a turn leaves behind. Waiting is left out, because

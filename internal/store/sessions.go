@@ -29,7 +29,8 @@ type Session struct {
 	CreatedAt    time.Time
 	LastStatusAt time.Time
 	// Flagged is a mark the user set by hand on an idle session. It reads
-	// status.Flagged until the user clears it or a new turn starts.
+	// status.Flagged until the user clears it, a new turn starts or the agent
+	// asks something.
 	Flagged bool
 	// AgentSessionID is the agent CLI's own conversation id (claude/grok/
 	// gemini/pi session UUID, codex rollout id, opencode/hermes session id).
