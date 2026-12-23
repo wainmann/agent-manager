@@ -958,7 +958,12 @@ func RunWithBackend(configDir, sessionID, version string, backend *sessioncmd.Ba
 	if backend == nil {
 		panic("command backend is required")
 	}
-	proactive, err := backend.ProactiveCoordination()
+	readCoordination := backend.ProactiveCoordination
+	if sessionID == "" {
+		// Opening the backend needs tmux, and no tool reaches the workspace without a caller.
+		readCoordination = func() (bool, error) { return sessioncmd.ProactiveCoordination(configDir) }
+	}
+	proactive, err := readCoordination()
 	if err != nil {
 		return err
 	}

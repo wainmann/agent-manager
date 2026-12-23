@@ -29,6 +29,7 @@ import (
 	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
 	uiterminal "github.com/YoanWai/agent-manager/internal/ui/terminal"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
@@ -227,6 +228,54 @@ func TestMainNonInteractiveStartDoesNotNeedMultiplexer(t *testing.T) {
 				t.Fatalf("stderr = %q", stderr.String())
 			}
 		})
+	}
+}
+
+// A marketplace starts the server in a bare container to read its tools.
+func TestMCPListsToolsWithoutACallerOrMultiplexer(t *testing.T) {
+	if prepareMainProcess() {
+		main()
+		return
+	}
+	empty, home, configDir := t.TempDir(), t.TempDir(), t.TempDir()
+	cmd := mainTestCommand(t, "mcp")
+	cmd.Env = replaceEnv(cmd.Env,
+		"HOME", home,
+		"PATH", empty,
+		"Path", empty,
+		"AGENT_MANAGER_CONFIG_DIR", configDir,
+		hooks.EnvSessionID, "",
+	)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	client := mcp.NewClient(&mcp.Implementation{Name: "introspection", Version: "test"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatalf("initialize: %v\nstderr:\n%s", err, stderr.String())
+	}
+	if name := session.InitializeResult().ServerInfo.Name; name != "agent-manager" {
+		t.Errorf("server name = %q", name)
+	}
+	listed, err := session.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("tools/list: %v\nstderr:\n%s", err, stderr.String())
+	}
+	names := map[string]bool{}
+	for _, tool := range listed.Tools {
+		names[tool.Name] = true
+	}
+	for _, want := range []string{"create_session", "send_session", "wait_for_session", "report_issue"} {
+		if !names[want] {
+			t.Errorf("tools/list is missing %s: %v", want, names)
+		}
+	}
+	if err := session.Close(); err != nil {
+		t.Errorf("close: %v\nstderr:\n%s", err, stderr.String())
+	}
+	entries, err := os.ReadDir(configDir)
+	testenv.Must(t, err)
+	if len(entries) != 0 {
+		t.Errorf("introspection wrote to the profile: %v", entries)
 	}
 }
 
