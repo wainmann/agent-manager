@@ -516,13 +516,26 @@ func TestHookWorkingReconcilesPastClaudeUpdateBanner(t *testing.T) {
 	defaultEngine(t, m)
 	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
 	sess := store.Session{ID: "hooked-update", Tool: "claude", Status: status.Working}
-	writeHookStatus(t, m, sess.ID, status.Working)
 
-	pane := "done\n\n✻ Sautéed for 2m 58s · done 23:03\n" +
-		"✔ Update installed · Restart to update\n" +
-		"────\n❯\u00a0\n────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
-	if got := deriveStatus(t, m, sess, pane, true); got != status.Finished {
-		t.Fatalf("update banner left stale working hook at %q, want finished", got)
+	for _, notice := range []string{
+		"✔ Update installed · Restart to update",
+		strings.Repeat(" ", 70) + "✔ Update installed · /restart to apply",
+	} {
+		for _, c := range []struct {
+			hook, reply string
+			want        string
+		}{
+			{status.Working, "done", status.Finished},
+			{status.Finished, "  shall I go on?", status.Waiting},
+			{status.Finished, "  I will go on.", status.Finished},
+		} {
+			writeHookStatus(t, m, sess.ID, c.hook)
+			pane := c.reply + "\n\n✻ Sautéed for 9m 14s · done 15:43\n" + notice +
+				"\n────\n❯\u00a0\n────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+			if got := deriveStatus(t, m, sess, pane, true); got != c.want {
+				t.Errorf("%q under %q = %q, want %q", notice, c.reply, got, c.want)
+			}
+		}
 	}
 }
 
