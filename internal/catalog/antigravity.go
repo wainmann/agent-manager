@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -89,16 +91,21 @@ func antigravitySavedModel(vars map[string]string) (string, error) {
 	return settings.Model, nil
 }
 
-// homeDir is the home of a CLI started under vars.
+// homeDir is the home of a CLI started under vars. Windows ignores the case
+// of a name, so there the last spelling wins, as in the environment startArgs
+// builds.
 func homeDir(vars map[string]string) (string, error) {
-	for name, value := range vars {
-		home := name == "HOME"
-		if runtime.GOOS == "windows" {
-			home = strings.EqualFold(name, "USERPROFILE")
+	home := vars["HOME"]
+	if runtime.GOOS == "windows" {
+		home = ""
+		for _, name := range slices.Sorted(maps.Keys(vars)) {
+			if strings.EqualFold(name, "USERPROFILE") {
+				home = vars[name]
+			}
 		}
-		if home && value != "" {
-			return value, nil
-		}
+	}
+	if home != "" {
+		return home, nil
 	}
 	return os.UserHomeDir()
 }

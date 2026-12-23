@@ -107,7 +107,8 @@ const hiddenLength = 8
 
 // hideValues puts a profile variable's name where err holds its value, as a
 // CLI may print a token it was refused with. It also looks for the value
-// quoted, and line by line, which is how printedRows joins what was said.
+// quoted, line by line, and with its lines joined the way printedRows joins
+// what was said.
 func hideValues(err error, vars map[string]string) error {
 	if err == nil {
 		return nil
@@ -116,7 +117,14 @@ func hideValues(err error, vars map[string]string) error {
 	for _, name := range slices.Sorted(maps.Keys(vars)) {
 		value := vars[name]
 		quoted := strconv.Quote(value)
-		for _, form := range append(strings.Split(value, "\n"), value, quoted[1:len(quoted)-1]) {
+		lines := strings.Split(value, "\n")
+		var said []string
+		for _, line := range lines {
+			if line = strings.TrimSpace(line); line != "" {
+				said = append(said, line)
+			}
+		}
+		for _, form := range append(lines, value, quoted[1:len(quoted)-1], strings.Join(said, " ")) {
 			if form = strings.TrimSpace(form); utf8.RuneCountInString(form) >= hiddenLength {
 				names[form] = "$" + name
 			}

@@ -22,6 +22,8 @@ type State struct {
 	// ChoiceRemote is whether that choice was started for a connection,
 	// which leaves out the pick remembered for this machine.
 	ChoiceRemote bool
+	// ChoiceEnvGone is whether ChoiceEnv named a profile since removed.
+	ChoiceEnvGone bool
 	// LastSpawnTool and LastSpawnWorktree are the CLI and the worktree
 	// toggle the last spawn used. The toggle seeds the next spawn's
 	// worktree default while that CLI stays enabled.

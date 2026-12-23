@@ -229,6 +229,22 @@ func TestQuickBarFollowsAGroupDefaultChangedElsewhere(t *testing.T) {
 	wantQuickModels(t, m, "after the default changed", "", "beta", "shared")
 }
 
+func TestAnOpenFormNoticesItsProfileWasRemoved(t *testing.T) {
+	m := environments(t, buildModel(t))
+	m.selectGroupRow(t, "office")
+	press(t, m, key("n"))
+	wantFormModels(t, m, "before the removal,", "", "beta", "shared")
+	_, err := m.services.store.DeleteEnvProfile("work")
+	testenv.Must(t, err)
+	listing := m.refreshCmd()().(refreshMsg)
+	listing.listedAt = m.freshListingAt()
+	press(t, m, listing)
+	wantFormModels(t, m, "after the removal,")
+	if m.followChoiceEnv() != nil {
+		t.Fatal("the removed profile is looked up again on every message")
+	}
+}
+
 func TestABarOnAConnectionReadsNoEnvironment(t *testing.T) {
 	m := environments(t, connectedModel(t, &fakeSSH{}))
 	m.selectGroupRow(t, "home")

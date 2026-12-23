@@ -290,6 +290,7 @@ var _ spawn.SurfaceRoot = spawnFormRoot{}
 func (m *Model) ensureCatalog(toolName string) tea.Cmd {
 	env := m.choiceEnv()
 	m.ledger.spawner.ChoiceEnv = env
+	m.ledger.spawner.ChoiceEnvGone = m.envGone(env)
 	m.ledger.spawner.ChoiceRemote = m.spawnHost().ChoiceRemoteHost() != ""
 	cmd := m.ledger.spawner.EnsureCatalog(m.services.cfg, m.services.configDir, m.services.store, uilaunch.CatalogKey{Tool: toolName, Env: env}, time.Now())
 	if f := m.form(); f != nil {
@@ -318,13 +319,20 @@ func (m *Model) choiceEnv() string {
 	return ""
 }
 
+// envGone is whether env names a profile that is not defined.
+func (m *Model) envGone(env string) bool {
+	return env != "" && !slices.Contains(m.workspace.envProfiles, env)
+}
+
 // followChoiceEnv looks again once the environment moved, whatever moved it:
 // a key, a click, another group, or the group's default edited elsewhere. It
-// also looks again when a choice started for a connection comes back to this
-// machine, whose remembered pick that choice left out.
+// also looks again when its profile is removed or defined again, and when a
+// choice started for a connection comes back to this machine, whose
+// remembered pick that choice left out.
 func (m *Model) followChoiceEnv() tea.Cmd {
+	env := m.choiceEnv()
 	cameBack := m.ledger.spawner.ChoiceRemote && m.spawnHost().ChoiceRemoteHost() == ""
-	if m.choiceEnv() == m.ledger.spawner.ChoiceEnv && !cameBack {
+	if env == m.ledger.spawner.ChoiceEnv && m.envGone(env) == m.ledger.spawner.ChoiceEnvGone && !cameBack {
 		return nil
 	}
 	if m.form() != nil {

@@ -274,7 +274,11 @@ func TestAReasonNamesAVariableInsteadOfItsValue(t *testing.T) {
 		"CATALOG_SHORT": "sk-first",
 		"CATALOG_FLAG":  "true",
 	})
-	if want := "exit status 1: refused $CATALOG_TOKEN $CATALOG_TOKEN as true for this account, $CATALOG_SHORT too"; err == nil || err.Error() != want {
+	if want := "exit status 1: refused $CATALOG_TOKEN as true for this account, $CATALOG_SHORT too"; err == nil || err.Error() != want {
+		t.Fatalf("err = %v\nwant  %s", err, want)
+	}
+	_, err = fetchUnder(t, "opencode", "leaks", map[string]string{"CATALOG_TOKEN": "sk-ab\n\n  sk-cd"})
+	if want := "exit status 1: refused $CATALOG_TOKEN as"; err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Fatalf("err = %v\nwant  %s", err, want)
 	}
 }
