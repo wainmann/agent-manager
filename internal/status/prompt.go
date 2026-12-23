@@ -28,14 +28,44 @@ func HasTextBeforeCaret(engine *Engine, tool, row string, caretX int) bool {
 // two calls allow, sits on rows the capture left blank. styled is the pane
 // as captured, escapes included.
 func ComposerHoldsDraft(engine *Engine, tool, styled string, caretY int) bool {
-	tr, ok := engine.tools[tool]
-	if !ok {
-		return false
+	pane := newComposerPane(engine, tool, styled)
+	_, drafted := pane.composer(caretY)
+	return drafted
+}
+
+// WithoutComposerHint is a captured pane as plain text, less the hint its
+// tool draws into an empty composer: without its pen the hint reads as a
+// draft. A composer that holds a draft keeps every word.
+func WithoutComposerHint(engine *Engine, tool, styled string, caretY int) string {
+	plain := ansi.Strip(styled)
+	pane := newComposerPane(engine, tool, styled)
+	y, drafted := pane.composer(caretY)
+	if y < 0 || drafted {
+		return plain
 	}
-	pane := composerPane{engine: engine, tool: tool, styled: styled, rows: strings.Split(engine.Plain(tool, styled), "\n")}
-	rows := pane.rows
-	if caretY < 0 {
-		return false
+	start, row := pane.composerText(y)
+	rows := strings.Split(plain, "\n")
+	line := []rune(rows[y])
+	from, to := RuneAtColumn(line, start), len([]rune(row))
+	if from >= to {
+		return plain
+	}
+	blank := strings.Repeat(" ", ansi.StringWidth(string(line[from:to])))
+	rows[y] = strings.TrimRight(string(line[:from])+blank+string(line[to:]), " ")
+	return strings.Join(rows, "\n")
+}
+
+func newComposerPane(engine *Engine, tool, styled string) composerPane {
+	return composerPane{engine: engine, tool: tool, styled: styled, rows: strings.Split(engine.Plain(tool, styled), "\n")}
+}
+
+// composer finds the marker row of the composer under the caret, -1 when
+// the pane shows none, and reports whether that composer holds a draft.
+func (p *composerPane) composer(caretY int) (int, bool) {
+	engine, tool, rows := p.engine, p.tool, p.rows
+	tr, ok := engine.tools[tool]
+	if !ok || caretY < 0 {
+		return -1, false
 	}
 	for caretY >= len(rows) {
 		rows = append(rows, "")
@@ -49,9 +79,9 @@ func ComposerHoldsDraft(engine *Engine, tool, styled string, caretY int) bool {
 		row := rows[y]
 		if _, ok := engine.InputPrefix(tool, row); ok {
 			if parked && !footer {
-				return false
+				return -1, false
 			}
-			return drafted || pane.holdsDraft(y) || (y == caretY && pane.continuesADraft(y))
+			return y, drafted || p.holdsDraft(y) || (y == caretY && p.continuesADraft(y))
 		}
 		if strings.TrimSpace(row) == "" {
 			continue
@@ -61,11 +91,11 @@ func ComposerHoldsDraft(engine *Engine, tool, styled string, caretY int) bool {
 			continue
 		}
 		if engine.MatchesActivityCutoff(tool, row) || (tr.chromeLine != nil && tr.chromeLine.MatchString(strings.TrimRight(row, " \t"))) {
-			return false
+			return -1, false
 		}
-		drafted = drafted || pane.holdsDraft(y)
+		drafted = drafted || p.holdsDraft(y)
 	}
-	return false
+	return -1, false
 }
 
 // composerPane is one captured pane, read for its composer.
@@ -79,16 +109,22 @@ type composerPane struct {
 	pens *cellbuf.Buffer
 }
 
-// holdsDraft reports text on row y, past its prompt marker when it has one,
-// that is not the tool's hint.
-func (p *composerPane) holdsDraft(y int) bool {
+// composerText is row y up to where its text ends, and the column the text
+// starts at, past the prompt marker when the row has one.
+func (p *composerPane) composerText(y int) (int, string) {
 	prefix, _ := p.engine.InputPrefix(p.tool, p.rows[y])
-	start := ansi.StringWidth(prefix)
 	row := strings.TrimRightFunc(p.rows[y], unicode.IsSpace)
 	// grok closes its composer row with the side of the box around it.
 	if boxed := strings.TrimSuffix(row, "│"); boxed != row && strings.TrimRightFunc(boxed, unicode.IsSpace) != boxed {
 		row = boxed
 	}
+	return ansi.StringWidth(prefix), row
+}
+
+// holdsDraft reports text on row y, past its prompt marker when it has one,
+// that is not the tool's hint.
+func (p *composerPane) holdsDraft(y int) bool {
+	start, row := p.composerText(y)
 	line := []rune(row)
 	text := strings.TrimSpace(string(line[RuneAtColumn(line, start):]))
 	if text == "" {
