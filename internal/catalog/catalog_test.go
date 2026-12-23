@@ -4,15 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/store"
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
@@ -20,11 +24,19 @@ import (
 // fetchFake runs the reader kind against the stand-in CLI named fake.
 func fetchFake(t *testing.T, kind, fake string, args ...string) (Catalog, error) {
 	t.Helper()
+	return fetchUnder(t, kind, fake, nil, args...)
+}
+
+// fetchUnder names the fake in the profile alone: a reader that drops the
+// profile starts the one the process names, which exits.
+func fetchUnder(t *testing.T, kind, fake string, vars map[string]string, args ...string) (Catalog, error) {
+	t.Helper()
 	testdata, err := filepath.Abs("testdata")
 	testenv.Must(t, err)
-	t.Setenv("CATALOG_TESTDATA", testdata)
-	t.Setenv("CATALOG_FAKE", fake)
-	return Fetch(context.Background(), kind, strings.Join(append([]string{os.Args[0]}, args...), " "), t.TempDir())
+	t.Setenv("CATALOG_FAKE", "exit")
+	profile := map[string]string{"CATALOG_FAKE": fake, "CATALOG_TESTDATA": testdata, "HERMES_DASHBOARD_SESSION_TOKEN": "wrong"}
+	maps.Copy(profile, vars)
+	return Fetch(context.Background(), kind, strings.Join(append([]string{os.Args[0]}, args...), " "), t.TempDir(), profile)
 }
 
 func TestReadersTakeEveryValueFromTheCLI(t *testing.T) {
@@ -205,6 +217,16 @@ func TestAntigravityFoldsLevelsIntoEfforts(t *testing.T) {
 	if want := (Catalog{Models: models(true)}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("catalog with a saved model =\n%s\nwant\n%s", dump(got), dump(want))
 	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	got, err = fetchUnder(t, "antigravity", "antigravity", map[string]string{"HOME": home, "USERPROFILE": home})
+	if want := (Catalog{Models: models(true)}); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("catalog under a profile's home: %v\n%s\nwant\n%s", err, dump(got), dump(want))
+	}
+	got, err = fetchFake(t, "antigravity", "antigravity")
+	if want := (Catalog{Models: models(false)}); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("catalog back in the manager's home: %v\n%s\nwant\n%s", err, dump(got), dump(want))
+	}
 }
 
 // Business accounts list Claude at four levels, max among them.
@@ -241,8 +263,19 @@ func TestAReaderThatFailsSaysWhy(t *testing.T) {
 	if _, err := fetchFake(t, "codex", "exit"); err == nil || !strings.Contains(err.Error(), "exited before answering") {
 		t.Fatalf("exit err = %v", err)
 	}
-	if _, err := Fetch(context.Background(), "nope", "true", t.TempDir()); err == nil {
+	if _, err := Fetch(context.Background(), "nope", "true", t.TempDir(), nil); err == nil {
 		t.Fatal("an unknown reader answered")
+	}
+}
+
+func TestAReasonNamesAVariableInsteadOfItsValue(t *testing.T) {
+	_, err := fetchUnder(t, "opencode", "leaks", map[string]string{
+		"CATALOG_TOKEN": "sk-first-line\n  sk-\"second\"-line",
+		"CATALOG_SHORT": "sk-first",
+		"CATALOG_FLAG":  "true",
+	})
+	if want := "exit status 1: refused $CATALOG_TOKEN $CATALOG_TOKEN as true for this account, $CATALOG_SHORT too"; err == nil || err.Error() != want {
+		t.Fatalf("err = %v\nwant  %s", err, want)
 	}
 }
 
@@ -255,7 +288,7 @@ func TestRefreshRefusesACLIOlderThanItsMinimum(t *testing.T) {
 	t.Setenv("CATALOG_FAKE", "pi-0.84.2")
 	tool := config.Tool{Command: os.Args[0], Catalog: "pi", CatalogCommand: os.Args[0], MinimumVersion: "0.84.3"}
 
-	_, err = Refresh(context.Background(), t.TempDir(), "pi", tool)
+	_, err = Refresh(context.Background(), t.TempDir(), "pi", tool, store.EnvProfile{})
 	var outdated config.OutdatedToolError
 	if !errors.As(err, &outdated) || outdated.Installed != "0.84.2" {
 		t.Fatalf("err = %v, want pi 0.84.2 refused", err)
@@ -271,9 +304,9 @@ func TestLoadRefusesAnOlderCLIBeforeTheKeptAnswer(t *testing.T) {
 	t.Setenv("CATALOG_FAKE", "pi-0.84.2")
 	dir := t.TempDir()
 	tool := config.Tool{Command: os.Args[0], Catalog: "pi", CatalogCommand: os.Args[0], MinimumVersion: "0.84.3"}
-	testenv.Must(t, Keep(dir, "pi", tool, Catalog{Models: []Model{{ID: "kept"}}}))
+	testenv.Must(t, Keep(dir, "pi", tool, store.EnvProfile{}, Catalog{Models: []Model{{ID: "kept"}}}))
 
-	_, err = Load(context.Background(), dir, "pi", tool)
+	_, err = Load(context.Background(), dir, "pi", tool, store.EnvProfile{})
 	var outdated config.OutdatedToolError
 	if !errors.As(err, &outdated) || outdated.Installed != "0.84.2" {
 		t.Fatalf("err = %v, want the kept answer refused", err)
@@ -286,7 +319,7 @@ func TestStopAllEndsACLIMidAnswer(t *testing.T) {
 	t.Setenv("CATALOG_FAKE", "silent")
 	done := make(chan error, 1)
 	go func() {
-		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir())
+		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir(), nil)
 		done <- err
 	}()
 	pid := waitRunningPid(t)
@@ -313,7 +346,7 @@ func TestStopAllKillsAChildThatIgnoresTheStop(t *testing.T) {
 	t.Setenv("CATALOG_CHILD_PID", pidFile)
 	done := make(chan error, 1)
 	go func() {
-		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir())
+		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir(), nil)
 		done <- err
 	}()
 	child, server := waitPid(t, pidFile), waitRunningPid(t)
@@ -335,7 +368,7 @@ func TestStopAllKillsAChildItsServerLeftBehind(t *testing.T) {
 	t.Setenv("CATALOG_CHILD_PID", pidFile)
 	done := make(chan error, 1)
 	go func() {
-		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir())
+		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir(), nil)
 		done <- err
 	}()
 	child := waitPid(t, pidFile)
@@ -390,14 +423,14 @@ func TestCachedAnswersAgeAndFollowTheBinary(t *testing.T) {
 	t.Setenv("CATALOG_FAKE", "acp-gemini")
 	configDir := t.TempDir()
 	tool := config.Tool{Catalog: "acp", CatalogCommand: os.Args[0]}
-	if _, _, ok := Cached(configDir, "gemini", tool); ok {
+	if _, _, ok := Cached(configDir, "gemini", tool, store.EnvProfile{}); ok {
 		t.Fatal("a cache before any answer")
 	}
-	cat, err := Load(context.Background(), configDir, "gemini", tool)
+	cat, err := Load(context.Background(), configDir, "gemini", tool, store.EnvProfile{})
 	if err != nil || len(cat.Models) != 3 {
 		t.Fatalf("Load = %+v, %v", cat, err)
 	}
-	if got, fresh, ok := Cached(configDir, "gemini", tool); !ok || !fresh || !reflect.DeepEqual(got, cat) {
+	if got, fresh, ok := Cached(configDir, "gemini", tool, store.EnvProfile{}); !ok || !fresh || !reflect.DeepEqual(got, cat) {
 		t.Fatalf("Cached = %+v fresh=%v ok=%v", got, fresh, ok)
 	}
 	path := filepath.Join(configDir, "catalogs", "gemini.json")
@@ -412,12 +445,78 @@ func TestCachedAnswersAgeAndFollowTheBinary(t *testing.T) {
 		testenv.Must(t, os.WriteFile(path, raw, 0o644))
 	}
 	rewrite(func(entry *cached) { entry.ReadAt = time.Now().Add(-freshFor - time.Minute) })
-	if _, fresh, ok := Cached(configDir, "gemini", tool); !ok || fresh {
+	if _, fresh, ok := Cached(configDir, "gemini", tool, store.EnvProfile{}); !ok || fresh {
 		t.Fatalf("an old answer reads fresh=%v ok=%v", fresh, ok)
 	}
 	rewrite(func(entry *cached) { entry.ReadAt = time.Now(); entry.Binary = "an older build" })
-	if _, fresh, _ := Cached(configDir, "gemini", tool); fresh {
+	if _, fresh, _ := Cached(configDir, "gemini", tool, store.EnvProfile{}); fresh {
 		t.Fatal("an answer from another binary reads fresh")
+	}
+	// What the release before environments kept is still used.
+	raw, err := json.Marshal(map[string]any{"read_at": time.Now(), "binary": binaryStamp(tool.CatalogCommand), "catalog": cat})
+	testenv.Must(t, err)
+	testenv.Must(t, os.WriteFile(path, raw, 0o644))
+	if got, fresh, ok := Cached(configDir, "gemini", tool, store.EnvProfile{}); !ok || !fresh || !reflect.DeepEqual(got, cat) {
+		t.Fatalf("an earlier release's answer = %+v fresh=%v ok=%v", got, fresh, ok)
+	}
+}
+
+func TestCachedAnswersAreKeptPerEnvironment(t *testing.T) {
+	configDir := t.TempDir()
+	tool := config.Tool{Catalog: "acp", CatalogCommand: os.Args[0]}
+	const secret = "sk-very-secret"
+	profile := func(name string) store.EnvProfile {
+		env := store.EnvProfile{Name: name}
+		if name != "" {
+			env.Vars = map[string]string{"TOKEN": secret, "HOST": "a"}
+		}
+		return env
+	}
+	names := []string{"", "work", "Work", "a/b", "../x", "a:b", "a\\b"}
+	for _, name := range names {
+		testenv.Must(t, Keep(configDir, "gemini", tool, profile(name), Catalog{Models: []Model{{ID: "for " + name}}}))
+	}
+	for _, name := range names {
+		if cat, fresh, ok := Cached(configDir, "gemini", tool, profile(name)); !ok || !fresh || cat.Models[0].ID != "for "+name {
+			t.Fatalf("%q reads back %+v fresh=%v ok=%v", name, cat, fresh, ok)
+		}
+	}
+	seen := map[string]bool{}
+	testenv.Must(t, filepath.WalkDir(configDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if filepath.Dir(path) != filepath.Join(configDir, "catalogs") {
+			t.Errorf("%s is outside catalogs", path)
+		}
+		seen[strings.ToLower(entry.Name())] = true
+		raw, err := os.ReadFile(path)
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("%s holds a variable's value", path)
+		}
+		info, statErr := entry.Info()
+		testenv.Must(t, statErr)
+		want := fs.FileMode(0o600)
+		if entry.Name() == "gemini.json" {
+			want = 0o644
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm() != want {
+			t.Errorf("%s has mode %v, want %v", path, info.Mode().Perm(), want)
+		}
+		return err
+	}))
+	if len(seen) != len(names) {
+		t.Fatalf("%d files for %d environments: %v", len(seen), len(names), seen)
+	}
+	for edit, vars := range map[string]map[string]string{
+		"a changed value":    {"TOKEN": secret, "HOST": "b"},
+		"an added variable":  {"TOKEN": secret, "HOST": "a", "MORE": ""},
+		"a removed variable": {"TOKEN": secret},
+		"a moved boundary":   {"TOKEN": secret, "HOSTa": ""},
+	} {
+		if _, _, ok := Cached(configDir, "gemini", tool, store.EnvProfile{Name: "work", Vars: vars}); ok {
+			t.Errorf("the answer is still offered after %s", edit)
+		}
 	}
 }
 

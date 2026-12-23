@@ -306,6 +306,9 @@ func (m *Model) routeSettingsMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.handleGroupBaseStep(msg)
 		return routed(m, nil)
 
+	case uilaunch.ProfileMsg:
+		return routed(m, m.handleCatalogProfile(msg))
+
 	case uilaunch.CatalogMsg:
 		return routed(m, m.handleCatalog(msg))
 	}

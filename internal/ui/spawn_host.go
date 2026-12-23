@@ -41,9 +41,10 @@ func (h spawnHost) ChoiceCaps(toolName string) spawn.Caps {
 }
 
 // ChoiceAnswer hands the choice a copy, so only the root's catalog
-// handlers change what the CLI answered.
+// handlers change what the CLI answered. It is the one for the environment
+// the session would launch under.
 func (h spawnHost) ChoiceAnswer(toolName string) *spawn.Answer {
-	answer := h.m.ledger.spawner.Answer(toolName)
+	answer := h.m.ledger.spawner.Answer(uilaunch.CatalogKey{Tool: toolName, Env: h.m.choiceEnv()})
 	if answer == nil {
 		return nil
 	}
@@ -392,8 +393,6 @@ func (m *Model) applyCachedFormDefaults() tea.Cmd {
 	if toolName == before || toolName == "" {
 		return nil
 	}
-	f.RestartChoice(m.spawnHost())
-	m.syncFormFieldWidths()
 	return m.ensureCatalog(toolName)
 }
 

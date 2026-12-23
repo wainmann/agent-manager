@@ -2,8 +2,8 @@ package catalog
 
 import "context"
 
-func readCodex(ctx context.Context, command, dir string) (Catalog, error) {
-	proc, err := start(command, dir, false)
+func readCodex(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error) {
+	proc, err := start(command, dir, false, vars)
 	if err != nil {
 		return Catalog{}, err
 	}

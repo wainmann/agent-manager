@@ -74,11 +74,11 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (Session,
 	if err != nil {
 		return Session{}, err
 	}
-	choice, err := s.choose(runtime.words, toolName, tool, opts)
+	environment, err := runtime.environmentFor(caller, group, opts.Environment)
 	if err != nil {
 		return Session{}, err
 	}
-	environment, err := runtime.environmentFor(caller, group, opts.Environment)
+	choice, err := s.choose(runtime, toolName, tool, environment, opts)
 	if err != nil {
 		return Session{}, err
 	}

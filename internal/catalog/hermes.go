@@ -50,9 +50,9 @@ func (o hermesOptions) models() []Model {
 }
 
 // readHermes reads the model options for the active profile, then per profile.
-func readHermes(ctx context.Context, command, dir string) (Catalog, error) {
+func readHermes(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error) {
 	token := secret()
-	proc, err := start(command, dir, true, "HERMES_DASHBOARD_SESSION_TOKEN="+token)
+	proc, err := start(command, dir, true, vars, "HERMES_DASHBOARD_SESSION_TOKEN="+token)
 	if err != nil {
 		return Catalog{}, err
 	}
@@ -71,7 +71,7 @@ func readHermes(ctx context.Context, command, dir string) (Catalog, error) {
 	// profile. The default profile can list every profile, but the original
 	// backend must still answer model queries in the user's launch context.
 	if len(listed.Profiles) == 1 && listed.Profiles[0].Name != "default" {
-		listed, err = readHermesDefaultProfiles(ctx, command, dir, token, auth)
+		listed, err = readHermesDefaultProfiles(ctx, command, dir, vars, token, auth)
 		if err != nil {
 			return Catalog{}, fmt.Errorf("list Hermes profiles from default probe: %w", err)
 		}
@@ -92,11 +92,11 @@ func readHermes(ctx context.Context, command, dir string) (Catalog, error) {
 	return cat, nil
 }
 
-func readHermesDefaultProfiles(ctx context.Context, command, dir, token string, auth func(*http.Request)) (hermesProfiles, error) {
+func readHermesDefaultProfiles(ctx context.Context, command, dir string, vars map[string]string, token string, auth func(*http.Request)) (hermesProfiles, error) {
 	fields := strings.Fields(command)
 	args := append([]string{"-p", "default"}, fields[1:]...)
 	var listed hermesProfiles
-	proc, err := startArgs(fields[0], args, dir, true, "HERMES_DASHBOARD_SESSION_TOKEN="+token)
+	proc, err := startArgs(fields[0], args, dir, true, vars, "HERMES_DASHBOARD_SESSION_TOKEN="+token)
 	if err != nil {
 		return listed, err
 	}

@@ -129,7 +129,7 @@ func runFake(name string) error {
 		return nil
 	case "catalog-host":
 		// Stands in for a manager that dies without stopping its servers.
-		proc, err := startArgs(os.Args[0], nil, os.TempDir(), true, "CATALOG_FAKE=stubborn")
+		proc, err := startArgs(os.Args[0], nil, os.TempDir(), true, nil, "CATALOG_FAKE=stubborn")
 		if err != nil {
 			return err
 		}
@@ -327,6 +327,9 @@ func runFake(name string) error {
 		if err := printFixture(os.Stderr, "opencode_models_unavailable.txt"); err != nil {
 			return err
 		}
+		os.Exit(1)
+	case "leaks":
+		fmt.Printf("refused %s as %s for this account, %s too\n", os.Getenv("CATALOG_TOKEN"), os.Getenv("CATALOG_FLAG"), os.Getenv("CATALOG_SHORT"))
 		os.Exit(1)
 	case "opencode-settling":
 		// Unavailable until the file CATALOG_SETTLED names exists, which the

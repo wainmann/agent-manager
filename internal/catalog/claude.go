@@ -7,8 +7,8 @@ import (
 )
 
 // readClaude reads the models off the Agent SDK's initialize response.
-func readClaude(ctx context.Context, command, dir string) (Catalog, error) {
-	proc, err := start(command, dir, false)
+func readClaude(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error) {
+	proc, err := start(command, dir, false, vars)
 	if err != nil {
 		return Catalog{}, err
 	}

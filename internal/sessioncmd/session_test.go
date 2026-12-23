@@ -240,7 +240,7 @@ func newSessionHarness(t *testing.T) *sessionHarness {
 	loadConfig := testConfigLoader(t, sessionConfig)
 	sessions := newSessions(configDir, MCPVocabulary(), newDriver, git.New)
 	sessions.loadConfig = loadConfig
-	sessions.loadCatalog = func(string, string, config.Tool) (catalog.Catalog, error) {
+	sessions.loadCatalog = func(string, string, config.Tool, store.EnvProfile) (catalog.Catalog, error) {
 		return catalog.Catalog{Models: []catalog.Model{
 			{ID: "small", Default: true},
 			{ID: "big", Efforts: []string{"low", "high"}},

@@ -32,7 +32,7 @@ func answered(m *Model, tool config.Tool, cat catalog.Catalog) {
 	base.Catalog, base.CatalogCommand = tool.Catalog, tool.CatalogCommand
 	base.ModelArgs, base.EffortArgs, base.ProfileArgs = tool.ModelArgs, tool.EffortArgs, tool.ProfileArgs
 	m.services.cfg.Tools["claude"] = base
-	m.ledger.spawner.Catalogs = map[string]*uilaunch.CatalogState{"claude": {Cat: cat, Loaded: true}}
+	m.ledger.spawner.Catalogs = map[uilaunch.CatalogKey]*uilaunch.CatalogState{{Tool: "claude"}: {Cat: cat, Loaded: true}}
 }
 
 var claudeLike = config.Tool{Catalog: "claude", CatalogCommand: "claude", ModelArgs: "--model {model}", EffortArgs: "--effort {effort}"}
@@ -224,7 +224,7 @@ func TestQuickPromptSpawnsOnItsChoice(t *testing.T) {
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	ctrl := func(key tea.KeyType) { m.handleQuickKey(tea.KeyMsg{Type: key}) }
 	ctrl(tea.KeyCtrlL)
 	if m.quick().Picking() != uiquick.PickModel {
@@ -275,7 +275,7 @@ func TestQuickPromptClicks(t *testing.T) {
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	click := func(action, entry int) {
 		t.Helper()
 		preparedView(m)
@@ -346,7 +346,7 @@ func TestModelListShrinkingUnderTheHighlight(t *testing.T) {
 		m.selectGroupRow(t, "work")
 		m.openQuickMode()
 		setQuickTool(m, slices.Index(quickTools(m), "claude"))
-		m.quick().RestartChoice(m.spawnHost())
+		m.quick().RestartChoice(m.quickBarHost())
 		m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlL})
 		for range 3 {
 			m.handleQuickKey(down)
@@ -369,7 +369,7 @@ func TestQuickModelListMovesOnOneArrow(t *testing.T) {
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	down := tea.KeyMsg{Type: tea.KeyDown}
 	up := tea.KeyMsg{Type: tea.KeyUp}
 	sheet := func() string { return ansi.Strip(m.viewQuickBar(120, 20)) }
@@ -415,7 +415,7 @@ func TestQuickModelSheetFitsTheColumn(t *testing.T) {
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlL})
 	if m.fullRows() {
 		t.Fatal("80 columns should give the split")
@@ -566,7 +566,7 @@ func TestQuickFooterKeepsShiftTabBesideTab(t *testing.T) {
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	var keys []string
 	for _, pair := range m.quick().Legend(m.quickBarHost(), m.prefs.glyphMode) {
 		keys = append(keys, pair[0])
@@ -586,7 +586,7 @@ func TestQuickSheetStepsEffortAndHandsThePromptBack(t *testing.T) {
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlL})
 	m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlX})
 	if m.quick().Picking() != uiquick.PickModel || m.quick().Choice().EffortLevel(m.spawnHost(), "claude") != "low" {
@@ -635,7 +635,7 @@ func TestChoiceIsKeptPerCLI(t *testing.T) {
 		m.selectGroupRow(t, "work")
 		m.openQuickMode()
 		setQuickTool(m, slices.Index(quickTools(m), "claude"))
-		m.quick().RestartChoice(m.spawnHost())
+		m.quick().RestartChoice(m.quickBarHost())
 		m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlL})
 		for _, r := range "opus" {
 			m.handleQuickKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
@@ -645,7 +645,7 @@ func TestChoiceIsKeptPerCLI(t *testing.T) {
 		m.handleQuickKey(tea.KeyMsg{Type: tea.KeyEsc})
 		m.openQuickMode()
 		setQuickTool(m, slices.Index(quickTools(m), "claude"))
-		m.quick().RestartChoice(m.spawnHost())
+		m.quick().RestartChoice(m.quickBarHost())
 		if target := strings.Split(ansi.Strip(m.viewQuickBar(120, uiquick.BarMaxRows)), "\n")[0]; !strings.Contains(target, "claude · opus · low") {
 			t.Fatalf("reopened bar: %s", target)
 		}
@@ -653,7 +653,7 @@ func TestChoiceIsKeptPerCLI(t *testing.T) {
 	t.Run("answer arrives after the prompt opens", func(t *testing.T) {
 		m := buildModel(t)
 		answered(m, claudeLike, catalog.Catalog{})
-		m.ledger.spawner.Catalogs["claude"] = &uilaunch.CatalogState{Loading: true}
+		m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "claude"}] = &uilaunch.CatalogState{Loading: true}
 		keepSetting(t, m, "choice.claude", `{"Model":"opus","Effort":"medium"}`)
 		openFormOnClaude(t, m)
 		if m.form().Choice().Model() != "" {
@@ -676,7 +676,7 @@ func TestQuickStatusRowLeavesOutWhatACLICannotPick(t *testing.T) {
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "quietchat"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	target := strings.Split(ansi.Strip(m.viewQuickBar(120, uiquick.BarMaxRows)), "\n")[0]
 	if !strings.HasSuffix(strings.TrimRight(target, " "), "quietchat · ⎇ no repo") || strings.Contains(target, "not supported") {
 		t.Fatalf("target row: %s", target)
