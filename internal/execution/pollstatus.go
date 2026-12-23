@@ -170,7 +170,10 @@ func (p *Runner) unseenTurn(sess store.Session, pane string, width int, verdict 
 	mark := turnMark{sum: hashString(echo + "\x00" + prose), width: width}
 	marks[sess.ID] = mark
 	previous, seen := p.turnMarks[sess.ID]
-	return seen && previous.width == width && previous.sum != mark.sum && rested(sess.Status) && rested(verdict)
+	// A flag hides a new question behind the waiting it already shows, so the
+	// turn that asked it counts here too.
+	settled := rested(verdict) || sess.Flagged && verdict == status.Waiting
+	return seen && previous.width == width && previous.sum != mark.sum && rested(sess.Status) && settled
 }
 
 // rested is a status a turn leaves behind. Waiting is left out, because
