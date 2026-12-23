@@ -71,7 +71,7 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 	panes := make(map[string]config.CLI, len(cfg.CLIs)+len(cfg.Tools))
 	maps.Copy(panes, cfg.CLIs)
 	for name, tool := range cfg.Tools {
-		panes[name] = tool.Launch()
+		panes[name] = tool.AsCLI()
 	}
 	for name, tool := range panes {
 		compiled := make([]rule, 0, len(tool.Rules))

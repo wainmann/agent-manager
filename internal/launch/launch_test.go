@@ -388,7 +388,7 @@ func TestEnvironmentExportsTheProfileUnderTheManagersOwn(t *testing.T) {
 	}{
 		{"plain", config.CLI{Command: "cat"}},
 		{"hooked", config.CLI{Command: "cat", StatusSource: hooks.StatusSourceClaude}},
-		{"terminal", config.Tool{}.Launch()},
+		{"terminal", config.Tool{}.AsCLI()},
 	} {
 		_, env, _, err := Environment(manager, tool.name, tool.tool, tool.tool.Command, "abcd1234", t.TempDir(), time.Time{}, profile)
 		if err != nil {

@@ -52,15 +52,15 @@ var readVersionOutput = func(path string) ([]byte, error) {
 var probedVersions = map[string]string{}
 var versionProbeMu sync.Mutex
 
-// CheckVersion refuses a tool whose installed CLI is older than its
+// CheckVersion refuses a CLI whose installed release is older than its
 // MinimumVersion. A CLI this machine cannot run is the install error, so
 // the probe never reads a Windows copy on WSL as an old Linux build.
-func CheckVersion(tool CLI) error {
-	fields := strings.Fields(tool.Command)
-	if tool.MinimumVersion == "" || len(fields) == 0 {
+func CheckVersion(cli CLI) error {
+	fields := strings.Fields(cli.Command)
+	if cli.MinimumVersion == "" || len(fields) == 0 {
 		return nil
 	}
-	if err := CheckInstalled(tool.Command); err != nil {
+	if err := CheckInstalled(cli.Command); err != nil {
 		return err
 	}
 	binary := fields[0]
@@ -68,10 +68,10 @@ func CheckVersion(tool CLI) error {
 	if err != nil {
 		return err
 	}
-	if update.VersionWithin(installed, tool.MinimumVersion, "") {
+	if update.VersionWithin(installed, cli.MinimumVersion, "") {
 		return nil
 	}
-	return OutdatedToolError{Binary: binary, Installed: installed, Minimum: tool.MinimumVersion,
+	return OutdatedToolError{Binary: binary, Installed: installed, Minimum: cli.MinimumVersion,
 		ManagedExternally: strings.HasPrefix(filepath.ToSlash(resolved), "/nix/store/")}
 }
 

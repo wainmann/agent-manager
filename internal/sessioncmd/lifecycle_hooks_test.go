@@ -90,7 +90,7 @@ func TestLifecycleHooksCoverSpawnKillForkAndAFailedLaunch(t *testing.T) {
 	rec.Reset()
 	shell := store.Session{ID: "shell-hook", Name: "shell", Tool: "terminal", Cwd: t.TempDir(), Status: status.Starting}
 	if _, err := lifecycle.Launch(LaunchRequest{
-		Session: shell, Tool: runtime.Config.Tools["terminal"].Launch(), BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24}, Reason: lifecyclehook.ReasonSpawn,
+		Session: shell, Tool: runtime.Config.Tools["terminal"].AsCLI(), BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24}, Reason: lifecyclehook.ReasonSpawn,
 	}); err != nil {
 		t.Fatal(err)
 	}

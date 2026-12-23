@@ -268,7 +268,7 @@ func (t *Terminals) Create(sessionID string, opts CreateTerminalOptions) (Termin
 	}
 	launched, err := lifecycle.Launch(LaunchRequest{
 		Session:         sess,
-		Tool:            tool.Launch(),
+		Tool:            tool.AsCLI(),
 		BaseCommand:     tool.Command,
 		BesideSessionID: besideID,
 	})

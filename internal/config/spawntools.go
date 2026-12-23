@@ -8,10 +8,10 @@ import (
 	"sort"
 )
 
-// toolDisplayOrder fixes the order tools appear in when creating a session and
-// when cycling the quick-spawn tool. Tools outside this list follow, sorted
+// cliDisplayOrder fixes the order CLIs appear in when creating a session and
+// when cycling the quick-spawn CLI. CLIs outside this list follow, sorted
 // alphabetically.
-var toolDisplayOrder = []string{"claude", "opencode", "codex", "grok", "gemini", "pi"}
+var cliDisplayOrder = []string{"claude", "opencode", "codex", "grok", "gemini", "pi"}
 
 // CLINames is every configured agent CLI in picker order, leaving out a
 // CLI this OS cannot run.
@@ -22,8 +22,8 @@ func (c Config) CLINames() []string {
 			names = append(names, name)
 		}
 	}
-	rank := make(map[string]int, len(toolDisplayOrder))
-	for i, name := range toolDisplayOrder {
+	rank := make(map[string]int, len(cliDisplayOrder))
+	for i, name := range cliDisplayOrder {
 		rank[name] = i
 	}
 	sort.Slice(names, func(i, j int) bool {
@@ -40,7 +40,7 @@ func (c Config) CLINames() []string {
 	return names
 }
 
-// CheckSupported refuses a tool this OS cannot run.
+// CheckSupported refuses a CLI this OS cannot run.
 func CheckSupported(name string) error {
 	return checkSupported(runtime.GOOS, name)
 }
