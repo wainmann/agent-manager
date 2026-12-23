@@ -1,0 +1,14 @@
+{
+  "name": "agent-manager",
+  "description": "Skills for running a fleet of AI coding agents with agent-manager: spawn sibling agents in their own git worktrees, message them, wait on them, read their screens and review their diffs.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoan Wainmann",
+    "url": "https://github.com/YoanWai"
+  },
+  "homepage": "https://agent-manager.dev",
+  "repository": "https://github.com/wainmann/agent-manager",
+  "license": "Apache-2.0",
+  "keywords": ["agents", "multi-agent", "orchestration", "tmux", "git-worktree", "code-review"],
+  "skills": "./skills/"
+}
