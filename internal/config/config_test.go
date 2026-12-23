@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/sessionreport"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestDefaultDefinesEveryShippedTool(t *testing.T) {
@@ -146,6 +148,9 @@ func TestDefaultDefinesEveryShippedTool(t *testing.T) {
 		t.Fatalf("gemini session_store = %q want \"gemini\" (captures the fork's minted id)", got)
 	}
 	hermes := cfg.CLIs["hermes"]
+	if want := "hermes serve --skip-build --port 0 --isolated"; hermes.CatalogCommand != want {
+		t.Fatalf("hermes catalog_command = %q, want %q", hermes.CatalogCommand, want)
+	}
 	if hermes.Command != "hermes --cli" {
 		t.Fatalf("hermes command = %q", hermes.Command)
 	}
@@ -232,6 +237,20 @@ func TestANameDefinedAsBothACLIAndAToolFailsToLoad(t *testing.T) {
 	}
 }
 
+func TestABlockInTheWrongRegistryFailsToLoad(t *testing.T) {
+	const terminal = "[tools.terminal]\ncommand = \"\"\n"
+	for _, tc := range []struct{ name, clis, tools, key string }{
+		{"a CLI under tools", "[tools.crush]\ncommand = \"crush\"\n", terminal, "tools.crush"},
+		{"a CLI field on a tool", "[clis.crush]\ncommand = \"crush\"\n", terminal + "session_store = \"crush\"\n", "tools.terminal.session_store"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := parse(tc.clis, tc.tools); err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("parse = %v, want an error naming %s", err, tc.key)
+			}
+		})
+	}
+}
+
 // Rows store the tool name, so a terminal row written before the split
 // must still launch and read as the terminal.
 func TestAStoredTerminalRowStillResolves(t *testing.T) {
@@ -306,7 +325,7 @@ func TestDefaultResumeByIDFields(t *testing.T) {
 		t.Fatalf("Default: %v", err)
 	}
 	// Tools that accept a chosen id launch with it and resume by it.
-	for _, name := range []string{"claude", "grok", "gemini", "pi"} {
+	for _, name := range []string{"claude", "grok", "gemini", "pi", "copilot"} {
 		tool := cfg.CLIs[name]
 		if tool.SessionIDFlag != "--session-id" {
 			t.Fatalf("%s session_id_flag = %q want --session-id", name, tool.SessionIDFlag)
@@ -319,7 +338,7 @@ func TestDefaultResumeByIDFields(t *testing.T) {
 		t.Fatalf("pi resume_by_id_command = %q want \"pi --session {id}\"", got)
 	}
 	// Tools that mint their own id declare a store to capture it from.
-	for _, name := range []string{"codex", "opencode", "hermes", "command-code", "antigravity", "omp", "cursor"} {
+	for _, name := range []string{"codex", "opencode", "hermes", "command-code", "antigravity", "omp", "cursor", "kiro"} {
 		tool := cfg.CLIs[name]
 		if tool.SessionStore != name {
 			t.Fatalf("%s session_store = %q want %q", name, tool.SessionStore, name)
@@ -343,6 +362,8 @@ func TestDefaultResumeByIDFields(t *testing.T) {
 		{"pi", "pi --resume"},
 		{"omp", "omp --resume"},
 		{"cursor", "cursor-agent ls"},
+		{"kiro", "kiro-cli chat --resume-picker"},
+		{"copilot", "copilot --resume"},
 	} {
 		if got := cfg.CLIs[tc.name].ResumePickerCommand; got != tc.want {
 			t.Fatalf("%s resume_picker_command = %q want %q", tc.name, got, tc.want)
@@ -364,7 +385,7 @@ func TestDefaultResumeByIDFields(t *testing.T) {
 	if got := cfg.CLIs["antigravity"].ResumePickerKeys; got != "/resume" {
 		t.Fatalf("antigravity resume_picker_keys = %q want \"/resume\"", got)
 	}
-	for _, name := range []string{"claude", "codex", "command-code", "grok", "gemini", "hermes", "pi", "omp", "cursor"} {
+	for _, name := range []string{"claude", "codex", "command-code", "grok", "gemini", "hermes", "pi", "omp", "cursor", "kiro", "copilot"} {
 		if got := cfg.CLIs[name].ResumePickerKeys; got != "" {
 			t.Fatalf("%s resume_picker_keys = %q want empty", name, got)
 		}
@@ -398,9 +419,7 @@ func TestPiActivityCutoffReadsTheSpinnerBorder(t *testing.T) {
 
 func TestMuseDefaults(t *testing.T) {
 	cfg, err := Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tool, ok := cfg.CLIs["muse"]
 	if !ok || tool.Command != "muse" || tool.SessionStore != "muse" || tool.ResumeByIDCommand != "muse resume {id}" || tool.ResumePickerCommand != "muse resume" || tool.MCP != "" {
 		t.Fatalf("Muse defaults = %+v", tool)
@@ -546,9 +565,7 @@ func TestEveryCatalogToolTakesWhatItLists(t *testing.T) {
 
 func TestOmpDefaults(t *testing.T) {
 	cfg, err := Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tool, ok := cfg.CLIs["omp"]
 	if !ok || tool.Command != "omp" || tool.SessionStore != "omp" || tool.ResumeByIDCommand != "omp --resume {id}" || tool.ReviveCommand != "omp --continue" {
 		t.Fatalf("omp defaults = %+v", tool)
@@ -565,9 +582,7 @@ func TestOmpDefaults(t *testing.T) {
 
 func TestAntigravityTakesTheModelAndEffort(t *testing.T) {
 	cfg, err := Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tool := cfg.CLIs["antigravity"]
 	if tool.Catalog != "antigravity" || tool.CatalogCommand != "agy models" || tool.MinimumVersion != "1.3.4" {
 		t.Fatalf("antigravity catalog = %+v", tool)
@@ -581,9 +596,7 @@ func TestAntigravityTakesTheModelAndEffort(t *testing.T) {
 
 func TestCursorDefaults(t *testing.T) {
 	cfg, err := Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tool, ok := cfg.CLIs["cursor"]
 	if !ok || tool.Command != "cursor-agent" || tool.SessionStore != "cursor" || tool.SessionReport != "none" {
 		t.Fatalf("cursor defaults = %+v", tool)
@@ -602,6 +615,42 @@ func TestCursorDefaults(t *testing.T) {
 	}
 }
 
+func TestCopilotDefaults(t *testing.T) {
+	cfg, err := Default()
+	testenv.Must(t, err)
+	tool, ok := cfg.CLIs["copilot"]
+	if !ok || tool.Command != "copilot" || tool.SessionIDFlag != "--session-id" || tool.PromptFlag != "-i" || tool.SessionReport != "copilot" || tool.MCP != "" || tool.MinimumVersion != "1.0.51" {
+		t.Fatalf("copilot defaults = %+v", tool)
+	}
+	if tool.ResumeByIDCommand != "copilot --resume {id}" || tool.ResumePickerCommand != "copilot --resume" || tool.ReviveCommand != "copilot --continue" {
+		t.Fatalf("copilot revive = %+v", tool)
+	}
+	if tool.SessionStore != "" || tool.ForkCommand != "" || tool.ForkKeys != "" || tool.Catalog != "acp" || tool.CatalogCommand != "copilot --acp" || tool.ModelArgs != "--model {model}" || tool.EffortArgs != "--reasoning-effort {effort}" {
+		t.Fatalf("copilot fork and catalog = %+v", tool)
+	}
+	if tool.DefaultStatus != "idle" || tool.TurnEnd != "" || tool.ActivityCutoff == "" || tool.Scrollbar == "" {
+		t.Fatalf("copilot status defaults = %+v", tool)
+	}
+}
+
+func TestKiroDefaults(t *testing.T) {
+	cfg, err := Default()
+	testenv.Must(t, err)
+	tool, ok := cfg.CLIs["kiro"]
+	if !ok || tool.Command != "kiro-cli chat" || tool.SessionStore != "kiro" || tool.SessionReport != "none" || tool.MCP != "kiro" || tool.MinimumVersion != "3.1.0" {
+		t.Fatalf("kiro defaults = %+v", tool)
+	}
+	if tool.ResumeByIDCommand != "kiro-cli chat --resume-id {id}" || tool.ResumePickerCommand != "kiro-cli chat --resume-picker" || tool.ReviveCommand != "kiro-cli chat --resume" {
+		t.Fatalf("kiro revive = %+v", tool)
+	}
+	if tool.SessionIDFlag != "" || tool.PromptFlag != "" || tool.ForkCommand != "" || tool.ForkKeys != "" || tool.ResumePickerKeys != "" || tool.Catalog != "" {
+		t.Fatalf("unsupported kiro flags: %+v", tool)
+	}
+	if tool.DefaultStatus != "idle" || tool.TurnEnd != "" || tool.ActivityCutoff == "" {
+		t.Fatalf("kiro status defaults = %+v", tool)
+	}
+}
+
 // Under go test, Dir stays in a temp directory. os.UserConfigDir ignores
 // XDG_CONFIG_HOME on macOS, and a test that resolved there would open the
 // user's state.db.
@@ -610,20 +659,14 @@ func TestDirStaysOutOfTheUserConfigUnderTest(t *testing.T) {
 		t.Fatal("Dir was not read from a test binary")
 	}
 	got, err := Dir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !pathInside(got, os.TempDir()) {
 		t.Fatalf("Dir() = %q, outside %q", got, os.TempDir())
 	}
 	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	configBase, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	banned := []string{
 		configBase,
 		filepath.Join(home, ".config"),
@@ -664,9 +707,7 @@ func TestDirHonorsOverrideThenXDGThenUserConfig(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	if runtime.GOOS == "windows" {
 		appData := filepath.Join(home, "AppData")
-		if err := os.MkdirAll(appData, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(appData, 0o755))
 		t.Setenv("APPDATA", appData)
 		t.Setenv("AppData", appData)
 	}

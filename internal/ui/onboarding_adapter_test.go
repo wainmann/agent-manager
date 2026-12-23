@@ -8,6 +8,7 @@ import (
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uionboarding "github.com/YoanWai/agent-manager/internal/ui/onboarding"
 	onboardingruntime "github.com/YoanWai/agent-manager/internal/ui/onboarding/runtime"
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
@@ -287,6 +288,23 @@ func TestSetupScenesFitTheTerminal(t *testing.T) {
 	}
 }
 
+// The sample rail paints agent icons only where the live one does.
+func TestSetupPreviewFollowsTheAgentIconsSetting(t *testing.T) {
+	m := setupModel(t)
+	tool := m.services.cfg.CLIs["claude"]
+	tool.Icon = "\uEC82"
+	m.services.cfg.CLIs["claude"] = tool
+	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced, presentation.GlyphModeNerd} {
+		for _, on := range []bool{false, true} {
+			m.prefs.glyphMode, m.prefs.agentIcons = mode, on
+			want := on && mode == presentation.GlyphModeNerd
+			if got := strings.Contains(ansi.Strip(preparedView(m)), tool.Icon+" login redirect"); got != want {
+				t.Errorf("%s symbols, agent icons %v: preview shows the icon %v, want %v", mode, on, got, want)
+			}
+		}
+	}
+}
+
 func TestSetupImportStartsTheImportAgent(t *testing.T) {
 	m := setupModel(t)
 	for setupState(t, m).Step() != uionboarding.Import {
@@ -348,5 +366,19 @@ func TestSetupFirstRunDefersProbeUntilInit(t *testing.T) {
 	m.Init()
 	if !probeQueued() {
 		t.Fatal("Init did not queue the first-run setup probe")
+	}
+}
+
+func TestCompatibleSetupUsesPortableKeysAndFooter(t *testing.T) {
+	m := setupModel(t)
+	m.prefs.glyphMode = presentation.GlyphModeBasic
+	m.prefs.arrowStep = true
+	keys := m.setupKeys()
+	if keys.Focus != "right" || keys.Back != "left" || keys.OtherFocus != "enter" {
+		t.Fatalf("Compatible setup keys: %+v", keys)
+	}
+	view := ansi.Strip(m.viewSetup(setupState(t, m)))
+	if !strings.Contains(view, "up/down move") || strings.Contains(view, "↑↓") {
+		t.Fatalf("Compatible setup footer: %s", view)
 	}
 }

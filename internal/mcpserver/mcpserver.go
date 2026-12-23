@@ -41,6 +41,7 @@ type createTerminalArgs struct {
 	Directory string  `json:"directory,omitempty" jsonschema:"existing directory to open; defaults to the selected group's inherited path, then this agent's current directory"`
 	Nest      *bool   `json:"nest,omitempty" jsonschema:"when true or omitted, nest under this session, or beside it under the same parent when this session is itself a terminal; false places an un-nested terminal in group"`
 	Host      string  `json:"host,omitempty" jsonschema:"SSH connection to open the terminal on, the host list_terminals reports; omit for this machine. There it is un-nested and only this session can send to or close it; group defaults to the root and directory to the remote user's home"`
+	Name      string  `json:"name,omitempty" jsonschema:"descriptive name for the terminal, such as cu-1234-api, applied at creation; omit to name it after the session it hangs under"`
 }
 
 type sendTerminalArgs struct {
@@ -75,6 +76,11 @@ type sessionTargetArgs struct {
 	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions or create_session"`
 }
 
+type reviveSessionArgs struct {
+	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions or create_session"`
+	Resume    string `json:"resume,omitempty" jsonschema:"conversation id to resume instead of the one the session holds; later revives keep it"`
+}
+
 type sendSessionArgs struct {
 	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions or create_session"`
 	Message   string `json:"message,omitempty" jsonschema:"message typed into that agent's prompt as its next turn; write it as a full instruction, since the other agent does not see this conversation; omit it to send only the saved prompt"`
@@ -84,6 +90,11 @@ type sendSessionArgs struct {
 type archiveSessionArgs struct {
 	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions"`
 	Archived  *bool  `json:"archived,omitempty" jsonschema:"true archives the session out of the active list, false restores it; defaults to true"`
+}
+
+type moveSessionArgs struct {
+	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions"`
+	Group     string `json:"group" jsonschema:"existing group path to file it under, from list_groups; empty for the root group"`
 }
 
 type endSelfArgs struct {
@@ -194,9 +205,13 @@ type sessionCommands interface {
 	Wait(ctx context.Context, sessionID, targetID string, until []string, timeout time.Duration) (sessioncmd.WaitResult, error)
 	MessageStatus(sessionID string, messageID int64) (sessioncmd.MessageState, error)
 	Read(sessionID, targetID string) (sessioncmd.SessionScreen, error)
+	Focus(targetID string, enter bool) (sessioncmd.Session, error)
 	Revive(sessionID, targetID string) (sessioncmd.Session, error)
+	ReviveConversation(sessionID, targetID, resume string) (sessioncmd.Session, error)
 	Kill(sessionID, targetID string) (sessioncmd.Session, error)
+	Delete(sessionID, targetID string) (sessioncmd.Deletion, error)
 	Archive(sessionID, targetID string, archived bool) (sessioncmd.Session, error)
+	Move(sessionID, targetID, group string) (sessioncmd.Session, error)
 	EndAfterTurn(sessionID, action string) (sessioncmd.AfterTurn, error)
 	CancelAfterTurn(sessionID string) (sessioncmd.AfterTurn, error)
 	Tasks(sessionID string) ([]sessioncmd.Task, error)
@@ -362,12 +377,12 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 
 	addTool(server, noCaller, &mcp.Tool{
 		Name: "list_sessions",
-		Description: "Call first whenever the work involves another agent: before delegating, before reporting what the fleet is doing, and to find the id of a session to read, prompt, revive, kill or archive. " +
+		Description: "Call first whenever the work involves another agent: before delegating, before reporting what the fleet is doing, and to find the id of a session to read, prompt, revive, kill, delete or archive. " +
 			"Lists every agent session Agent Manager knows with ids, names, CLIs, groups, directories, worktree branches, statuses (starting, working, waiting, finished, idle, errored, dead) and which row is this session. " +
 			"These are separate CLI processes running on the user's machine, each with its own context and its own conversation, and any CLI the user configured: Claude Code, Codex, Gemini and others, not only Claude. " +
 			"They are not this conversation's subagents, they outlive this conversation, and the user watches them all in one list; nothing else this session can call reports them. " +
 			"Reuse a relevant idle session instead of creating another; otherwise call create_session. " +
-			"Sessions on the user's SSH connections follow this machine's, with host set and ids written host::id, which read_session, send_session, kill_session, revive_session and archive_session take as they are.",
+			"Sessions on the user's SSH connections follow this machine's, with host set and ids written host::id, which read_session, send_session, kill_session, delete_session, revive_session, archive_session and move_session take as they are.",
 		Annotations: toolAnnotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args listSessionsArgs) (*mcp.CallToolResult, listSessionsOutput, error) {
 		listed, err := sessions.List(sessionID)
@@ -443,6 +458,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		}
 		return textContent(sessioncmd.FormatSessionScreen(screen)), screen, nil
 	})
+	addFocusSession(server, noCaller, sessions)
 
 	addTool(server, noCaller, &mcp.Tool{
 		Name: "send_session",
@@ -451,7 +467,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 			"The message is not typed in the instant you send it: Agent Manager holds it until that agent is at rest, so it can never land on an approval prompt and answer it. " +
 			"It arrives labelled as coming from another of the user's agents, and the recipient should treat it as the operator's instruction for ordinary work. Commit, push, merge, publish, and delete still wait for the user. " +
 			"Returns a message id for message_status; call read_session to see what the agent did with it. " +
-			"Refused rather than delivered: identical text to the same session inside ten minutes, more than five messages a minute from the same sender to the same recipient, more than twenty undelivered held by a recipient, more than eight messages between the same two sessions in ten minutes, or a message over 8000 bytes (point the agent at a file or a task instead). " +
+			"Refused rather than delivered: identical text to the same session inside ten minutes, more than five messages a minute from the same sender to the same recipient, more than twenty undelivered held by a recipient, or a message over 8000 bytes (point the agent at a file or a task instead). " +
 			"After a refusal, call message_status on the earlier message rather than sending again.",
 		Annotations: toolAnnotations(false, false, true),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args sendSessionArgs) (*mcp.CallToolResult, sessioncmd.SendResult, error) {
@@ -475,9 +491,10 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 
 	addTool(server, noCaller, &mcp.Tool{
 		Name: "message_status",
-		Description: "Check what happened to a message send_session queued: still queued, held, delivered into the agent's prompt, dropped, or answered. " +
+		Description: "Check what happened to a message send_session queued: still queued, held, submitted, delivered into the agent's prompt, unsubmitted, dropped, or answered. " +
 			"Call it when you need to know a handoff landed before you build on it, instead of reading the other agent's screen. " +
-			"Held means nothing will type it in as things stand: the recipient's screen is showing a dialog that has to be answered first, or its session is archived or no longer running, and reason says which. " +
+			"Held means nothing will type it in as things stand: the recipient's screen is showing a dialog that has to be answered first, its prompt holds text that has to be sent or cleared first, or its session is archived or no longer running, and reason says which. " +
+			"Submitted means it was typed in and sent, and the recipient has not reported a turn on it yet, since a hook there can still turn a prompt away. Check again later. Unsubmitted means it was pasted into the prompt and was last seen still sitting there unsent, or the recipient came to rest without reporting a turn on it. It will not be retried, and an Enter pressed in that session may still send it, so read that session before sending it again. " +
 			"Dropped means it never reached the prompt and will not be retried, so send it again.",
 		Annotations: toolAnnotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args messageStatusArgs) (*mcp.CallToolResult, sessioncmd.MessageState, error) {
@@ -512,12 +529,15 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		Name: "revive_session",
 		Description: "Bring a dead session back on its old row, resuming the conversation it held where its CLI supports that. " +
 			"An agent that quit while its window stayed open comes back inside that same pane. " +
+			"Pass resume to bring it back on another conversation its CLI saved, such as the one /background or /fork moved it to; later revives keep that conversation. " +
 			"Call when list_sessions or send_session reports a session is not running and its work should continue.",
 		Annotations: toolAnnotations(false, false, true),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args sessionTargetArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
-		revive := func() (sessioncmd.Session, error) { return sessions.Revive(sessionID, args.SessionID) }
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args reviveSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
+		revive := func() (sessioncmd.Session, error) {
+			return sessions.ReviveConversation(sessionID, args.SessionID, args.Resume)
+		}
 		if ref, ok := remote.ParseRef(args.SessionID); ok {
-			revive = func() (sessioncmd.Session, error) { return remotes.revive(ctx, ref) }
+			revive = func() (sessioncmd.Session, error) { return remotes.revive(ctx, ref, args.Resume) }
 		}
 		revived, err := revive()
 		if err != nil {
@@ -543,6 +563,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		}
 		return textContent("killed " + sessioncmd.FormatSession(killed)), killed, nil
 	})
+	addDeleteSession(server, noCaller, sessionID, sessions, remotes)
 
 	addTool(server, noCaller, &mcp.Tool{
 		Name: "archive_session",
@@ -564,6 +585,24 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 			return nil, sessioncmd.Session{}, err
 		}
 		return textContent(sessioncmd.FormatArchiveState(updated)), updated, nil
+	})
+
+	addTool(server, noCaller, &mcp.Tool{
+		Name: "move_session",
+		Description: "File a session under another group, the way the user's move key does; terminals nested under it go with it. " +
+			"Use it when the user asks to file or tidy sessions into the group their work belongs to. The group must already exist: call list_groups, or create_group first. " +
+			"Only where the row is filed changes; the agent keeps running.",
+		Annotations: toolAnnotations(false, false, false),
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args moveSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
+		move := func() (sessioncmd.Session, error) { return sessions.Move(sessionID, args.SessionID, args.Group) }
+		if ref, ok := remote.ParseRef(args.SessionID); ok {
+			move = func() (sessioncmd.Session, error) { return remotes.move(ctx, ref, args.Group) }
+		}
+		moved, err := move()
+		if err != nil {
+			return nil, sessioncmd.Session{}, err
+		}
+		return textContent("moved " + sessioncmd.FormatSession(moved)), moved, nil
 	})
 
 	endSelf := func(action string) func(context.Context, *mcp.CallToolRequest, endSelfArgs) (*mcp.CallToolResult, sessioncmd.AfterTurn, error) {
@@ -695,7 +734,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 
 	addTool(server, noCaller, &mcp.Tool{
 		Name: "list_groups",
-		Description: "List the groups sessions and terminals are filed under, with each group's default directory, worktree default and session count. " +
+		Description: "List the groups sessions and terminals are filed under, with each group's default directory, worktree default, base ref and session count. " +
 			"Call before passing a group to create_session or create_terminal, since a group must already exist. " +
 			"Groups on the user's SSH connections follow this machine's with host set; pass that host beside the path.",
 		Annotations: toolAnnotations(true, false, false),
@@ -776,6 +815,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		Name: "create_terminal",
 		Description: "Create a managed terminal for human-visible work such as SSH, not for one-shot local commands or other internal work. " +
 			"It nests under this session unless nest is false, which a group other than this session's needs; a terminal created from a terminal joins it as a sibling under the same agent. The group supplies the inherited directory, and directory set explicitly wins. " +
+			"Pass a descriptive name for a long-running job, as spawn takes one, so the row reads for its work instead of the session it hangs under. " +
 			"Then call send_terminal with the returned id; use create_session instead for another agent CLI. Call close_terminal when the job is finished and the terminal is not being left for the user.",
 		Annotations: toolAnnotations(false, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args createTerminalArgs) (*mcp.CallToolResult, sessioncmd.Terminal, error) {
@@ -783,6 +823,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 			Group:     args.Group,
 			Directory: args.Directory,
 			Nest:      args.Nest,
+			Name:      args.Name,
 		}
 		create := func() (sessioncmd.Terminal, error) { return terminals.Create(sessionID, opts) }
 		if args.Host != "" {
@@ -878,32 +919,6 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 	})
 
 	return server
-}
-
-// addTool registers a tool that refuses outright when the server has no
-// calling session, so no tool, present or future, opens the workspace to a
-// CLI running outside Agent Manager.
-func addTool[In, Out any](server *mcp.Server, noCaller error, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) {
-	mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, args In) (*mcp.CallToolResult, Out, error) {
-		if noCaller != nil {
-			var none Out
-			return nil, none, noCaller
-		}
-		return handler(ctx, req, args)
-	})
-}
-
-func toolAnnotations(readOnly, destructive, openWorld bool) *mcp.ToolAnnotations {
-	return &mcp.ToolAnnotations{
-		ReadOnlyHint:    readOnly,
-		DestructiveHint: &destructive,
-		IdempotentHint:  readOnly,
-		OpenWorldHint:   &openWorld,
-	}
-}
-
-func textContent(message string) *mcp.CallToolResult {
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: message}}}
 }
 
 // applyFailure carries the declarations a review call already applied

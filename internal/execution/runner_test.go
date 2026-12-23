@@ -6,6 +6,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -24,35 +25,32 @@ func TestRunCancellationClosesResults(t *testing.T) {
 }
 
 func TestBlockedSubscriberDoesNotBlockCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	runner := &Runner{interval: time.Millisecond, poke: make(chan struct{}, 1)}
-	var count atomic.Int32
-	results := runner.run(ctx, func() Result { n := count.Add(1); return Result{Snapshot: Snapshot{Agents: AgentStats{Count: int(n)}}} })
-	deadline := time.Now().Add(time.Second)
-	for count.Load() < 4 {
-		if time.Now().After(deadline) {
-			cancel()
-			t.Fatal("blocked subscriber stopped runtime steps")
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		runner := &Runner{interval: time.Millisecond, poke: make(chan struct{}, 1)}
+		var count atomic.Int32
+		results := runner.run(ctx, func() Result {
+			next := count.Add(1)
+			return Result{Snapshot: Snapshot{Agents: AgentStats{Count: int(next)}}}
+		})
+		synctest.Wait()
+		for want := int32(2); want <= 4; want++ {
+			time.Sleep(time.Millisecond)
+			synctest.Wait()
+			if count.Load() != want {
+				t.Fatalf("blocked subscriber runtime steps = %d, want %d", count.Load(), want)
+			}
 		}
-		time.Sleep(time.Millisecond)
-	}
-	cancel()
-	select {
-	case <-time.After(time.Second):
-		t.Fatal("runner blocked on an unread result")
-	case result := <-results:
-		if result.Snapshot.Agents.Count < 3 {
-			t.Fatalf("blocked subscriber stopped steps: count=%d", result.Snapshot.Agents.Count)
+		cancel()
+		synctest.Wait()
+		result, open := <-results
+		if !open || result.Snapshot.Agents.Count != 4 {
+			t.Fatalf("cancellation dropped the newest unread result = %+v, open %v", result, open)
 		}
-	}
-	select {
-	case _, open := <-results:
-		if open {
-			t.Fatal("runner produced another result after cancellation")
+		if _, open := <-results; open {
+			t.Fatal("runner kept stepping after cancellation")
 		}
-	case <-time.After(time.Second):
-		t.Fatal("runner did not close after cancellation")
-	}
+	})
 }
 
 func TestCancellationWaitsForOutstandingCapture(t *testing.T) {

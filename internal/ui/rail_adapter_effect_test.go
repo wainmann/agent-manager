@@ -15,6 +15,8 @@ import (
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestCursorWrapsAroundTheList(t *testing.T) {
@@ -212,20 +214,16 @@ func TestRailStateDecisionPreservesLatestCollapseSnapshot(t *testing.T) {
 			m.queueRail([]uirail.Mutation{{Kind: uirail.SaveCollapsed, Collapsed: m.rail.Collapsed()}}, 0, false)
 			var expected []string
 			if scenario == "rename" {
-				m.queueRail(m.rail.RenameGroup("parent", "renamed").Mutations, 0, true)
+				m.queueRail(m.rail.RenameGroup("", "parent", "renamed").Mutations, 0, true)
 				expected = []string{"renamed"}
 			} else {
 				m.queueRail(m.rail.RevealGroup("parent/child").Mutations, 0, true)
 			}
 			m.drainEffects(t)
 			raw, err := m.services.store.Setting(uirailpersist.CollapsedSetting)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			var stored []string
-			if err := json.Unmarshal([]byte(raw), &stored); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, json.Unmarshal([]byte(raw), &stored))
 			if !slices.Equal(stored, expected) {
 				t.Fatalf("latest %s preference overwritten: got %v, want %v", scenario, stored, expected)
 			}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/store"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
@@ -27,27 +28,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
-)
 
-func TestSettingsTogglesQuickClose(t *testing.T) {
-	m := buildModel(t)
-	m.openSettings()
-	if m.settingsCard().State().QuickCloseSend {
-		t.Fatal("settings should open on stay-open by default")
-	}
-	for i := 0; i < uisettings.FieldQuickClose; i++ {
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
-	}
-	if m.settingsCard().State().Field != uisettings.FieldQuickClose {
-		t.Fatalf("stepping down should reach the quick send field, got %d", m.settingsCard().State().Field)
-	}
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
-	_, cmd := m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
-	m.applyCmd(t, cmd)
-	if chosen, err := m.services.store.Setting(uisettings.QuickCloseSetting); err != nil || chosen != "close" {
-		t.Fatalf("close choice = %q err %v, want persisted close", chosen, err)
-	}
-}
+	"github.com/YoanWai/agent-manager/internal/testenv"
+)
 
 func TestSettingsTogglesReviewLayout(t *testing.T) {
 	m := buildModel(t)
@@ -59,7 +42,8 @@ func TestSettingsTogglesReviewLayout(t *testing.T) {
 	if m.settingsCard().State().Field != uisettings.FieldTheme {
 		t.Fatalf("first down should focus theme field, got %d", m.settingsCard().State().Field)
 	}
-	for i := uisettings.FieldTheme; i < uisettings.FieldLayout; i++ {
+	// The agent icons row waits for the Nerd Font symbols.
+	for range uisettings.FieldLayout - uisettings.FieldTheme - 1 {
 		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
 	}
 	if m.settingsCard().State().Field != uisettings.FieldLayout {
@@ -115,9 +99,7 @@ func TestSettingsCoordinationBriefsTheNextSpawn(t *testing.T) {
 		t.Fatalf("spawn: %v", err)
 	}
 	sess, err := m.services.store.Get(m.sessionRows()[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !strings.HasPrefix(sess.LaunchPrompt, launch.ProactiveCoordinationNote) {
 		t.Fatalf("a spawn after choosing proactive launched with %q", sess.LaunchPrompt)
 	}
@@ -482,7 +464,7 @@ func TestSettingsUpdateRowAppliesOnEnter(t *testing.T) {
 	uirelease.RefreshForApply = func(context.Context, string, string) (update.Result, error) {
 		return update.Result{
 			Latest: "v0.6.0",
-			URL:    "https://github.com/YoanWai/agent-manager/releases/tag/v0.6.0",
+			URL:    "https://github.com/wainmann/agent-manager/releases/tag/v0.6.0",
 			Releases: []update.Release{
 				uiRelease("v0.6.0", "Newest release"),
 				uiRelease("v0.2.0", "Current release"),
@@ -588,7 +570,7 @@ func TestSettingsUpdateRowApplyFailureSurfaces(t *testing.T) {
 	uirelease.RefreshForApply = func(context.Context, string, string) (update.Result, error) {
 		return update.Result{
 			Latest:   "v0.3.0",
-			URL:      "https://github.com/YoanWai/agent-manager/releases/tag/v0.3.0",
+			URL:      "https://github.com/wainmann/agent-manager/releases/tag/v0.3.0",
 			Releases: []update.Release{uiRelease("v0.3.0", "Newest release"), uiRelease("v0.2.0", "Current release")},
 		}, nil
 	}
@@ -640,7 +622,7 @@ func TestSettingsUpdateRowPersistsStagedSettings(t *testing.T) {
 	uirelease.RefreshForApply = func(context.Context, string, string) (update.Result, error) {
 		return update.Result{
 			Latest:   "v0.3.0",
-			URL:      "https://github.com/YoanWai/agent-manager/releases/tag/v0.3.0",
+			URL:      "https://github.com/wainmann/agent-manager/releases/tag/v0.3.0",
 			Releases: []update.Release{uiRelease("v0.3.0", "Newest release"), uiRelease("v0.2.0", "Current release")},
 		}, nil
 	}
@@ -652,9 +634,7 @@ func TestSettingsUpdateRowPersistsStagedSettings(t *testing.T) {
 	}
 	m.applyCmd(t, cmd)
 	got, err := m.services.store.Setting(uisettings.ThemeSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got != staged {
 		t.Fatalf("theme setting = %q, want staged %q persisted before the restart", got, staged)
 	}
@@ -697,12 +677,8 @@ func TestSettingsSaveKeepsOtherWritersKeys(t *testing.T) {
 			m.cycleThemeSettled(t)
 
 			theirs := otherWriterTheme(t)
-			if err := m.services.store.SetSetting(uisettings.ThemeSetting, theirs); err != nil {
-				t.Fatal(err)
-			}
-			if err := m.services.store.SetProactiveCoordination(true); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.services.store.SetSetting(uisettings.ThemeSetting, theirs))
+			testenv.Must(t, m.services.store.SetProactiveCoordination(true))
 			if tc.applyLoad {
 				m.applyTestMsg(t, load())
 			}
@@ -788,17 +764,13 @@ func TestSettingsEnterDefersStoreWrites(t *testing.T) {
 		t.Fatalf("enter should close the dialog, screen = %v", m.screenID())
 	}
 	got, err := m.services.store.Setting(uisettings.ThemeSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got != "" {
 		t.Fatalf("theme written on the update path: %q", got)
 	}
 	m.applyCmd(t, cmd)
 	got, err = m.services.store.Setting(uisettings.ThemeSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got != staged {
 		t.Fatalf("stored theme=%q, want captured %q", got, staged)
 	}
@@ -821,17 +793,13 @@ func TestCLIPickerEscDefersHiddenWrite(t *testing.T) {
 		t.Fatal("esc should leave the picker")
 	}
 	raw, err := m.services.store.Setting(uisettings.HiddenToolsSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if raw != "" {
 		t.Fatalf("hidden_tools written on the update path: %q", raw)
 	}
 	m.applyCmd(t, cmd)
 	raw, err = m.services.store.Setting(uisettings.HiddenToolsSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if raw != name {
 		t.Fatalf("stored hidden_tools=%q, want captured %q", raw, name)
 	}
@@ -854,9 +822,7 @@ func TestSettingsSaveKeepsCapturedChoices(t *testing.T) {
 	m.applyCmd(t, cmd)
 
 	got, err := m.services.store.Setting(uisettings.ThemeSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got != captured {
 		t.Fatalf("stored theme=%q, want captured %q", got, captured)
 	}
@@ -1017,16 +983,12 @@ func TestFailedFullSaveReconcilesPrefsPastStaleGeneration(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()
 	locked, err := store.Open(filepath.Join(dir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { locked.Close() })
 	m.services.store = locked
 
 	locker, err := sql.Open("sqlite", filepath.Join(dir, "state.db")+"?_pragma=busy_timeout(100)&_txlock=immediate")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { locker.Close() })
 
 	m.openSettings()
@@ -1140,16 +1102,12 @@ func TestSettingsSaveDoesNotBlockWindowUpdate(t *testing.T) {
 	m := buildModel(t)
 	dbPath := filepath.Join(t.TempDir(), "locked.db")
 	locked, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { locked.Close() })
 	m.services.store = locked
 
 	locker, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(100)&_txlock=immediate")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { locker.Close() })
 	if _, err := locker.Exec("BEGIN IMMEDIATE"); err != nil {
 		t.Fatal(err)
@@ -1190,9 +1148,7 @@ func TestSettingsSaveDoesNotBlockWindowUpdate(t *testing.T) {
 	m.applyTestMsg(t, msg)
 	m.drainEffects(t)
 	got, err := m.services.store.Setting(uisettings.ThemeSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got != staged {
 		t.Fatalf("stored theme=%q, want %q", got, staged)
 	}
@@ -1215,9 +1171,7 @@ func TestEffectQueueDrainsSettingsSaveOnQuit(t *testing.T) {
 	}
 	m.drainEffects(t)
 	got, err := m.services.store.Setting(uisettings.ThemeSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got != staged {
 		t.Fatalf("FIFO final theme=%s, want %s", got, staged)
 	}
@@ -1245,9 +1199,7 @@ func TestCLIPickerSavesFenceEachOther(t *testing.T) {
 	m.applyTestMsg(t, cmd1())
 	m.drainEffects(t)
 	raw, err := m.services.store.Setting(uisettings.HiddenToolsSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if raw != first+","+second {
 		t.Fatalf("stored hidden_tools=%q, want %q", raw, first+","+second)
 	}
@@ -1268,9 +1220,7 @@ func TestSettingsSaveDuplicateCompletionIsIdempotent(t *testing.T) {
 	m.applyTestMsg(t, msg)
 	m.applyTestMsg(t, msg)
 	got, err := m.services.store.Setting(uisettings.ThemeSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got != staged {
 		t.Fatalf("stored theme=%q, want %q", got, staged)
 	}
@@ -1352,9 +1302,7 @@ func (m *Model) openSettingsCLIPicker(t *testing.T) {
 func storedFlag(t *testing.T, m *Model, key string) bool {
 	t.Helper()
 	value, err := m.services.store.Setting(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return uisettings.FlagOn(key, value)
 }
 
@@ -1379,17 +1327,13 @@ func pasteSettings(m *Model, text string) tea.Cmd {
 
 func savePrompt(t *testing.T, m *Model, name, text string) {
 	t.Helper()
-	if err := m.services.store.SaveSessionPreset("", store.SessionPreset{Name: name, Instructions: text}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SaveSessionPreset("", store.SessionPreset{Name: name, Instructions: text}))
 }
 
 func storedPrompts(t *testing.T, m *Model) []store.SessionPreset {
 	t.Helper()
 	rows, err := m.services.store.SessionPresets()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return rows
 }
 
@@ -1501,7 +1445,8 @@ func TestSavedPromptsPanelByMouseInASmallTerminal(t *testing.T) {
 		savePrompt(t, m, fmt.Sprintf("Role %02d", i), "text")
 	}
 	m.runBatch(t, m.openSettings())
-	for range uisettings.FieldPrompts {
+	// The agent icons row waits for the Nerd Font symbols.
+	for range uisettings.FieldPrompts - 1 {
 		m = wheelOnCard(m, tea.MouseButtonWheelDown)
 	}
 	frame := m.viewSettings()
@@ -1566,7 +1511,7 @@ func TestSymbolsExplicitChoiceAndPendingReopen(t *testing.T) {
 	if raw, _ := m.services.store.Setting(uisettings.GlyphModeSetting); raw != "" {
 		t.Fatal("untouched settings pinned symbols default")
 	}
-	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {
+	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeNerd, presentation.GlyphModeAdvanced} {
 		m.applyCmd(t, m.openSettings())
 		m.settingsCard().State().Field = uisettings.FieldGlyphs
 		m.handleSettingsKey(key("right"))
@@ -1635,9 +1580,7 @@ func TestSymbolsRejectInvalidAndStaleReads(t *testing.T) {
 	}
 	_, save := m.closeSettings()
 	m.applyCmd(t, save)
-	if err := m.services.store.SetSetting(uisettings.GlyphModeSetting, "unknown"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(uisettings.GlyphModeSetting, "unknown"))
 	m.applyCmd(t, m.openSettings())
 	if m.prefs.glyphMode != presentation.GlyphModeBasic || !strings.Contains(m.errBar.text, "unknown symbols setting") {
 		t.Fatal("invalid symbols were not rejected")
@@ -1741,9 +1684,7 @@ func TestOpenSettingsDefersBlockedStoreRead(t *testing.T) {
 func TestOpenCLIPickerDoesNotReadStore(t *testing.T) {
 	m := buildModel(t)
 	m.applyCmd(t, m.openSettings())
-	if err := m.services.store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.Close())
 	m.errBar.text = ""
 	m.settingsCard().State().CLIHidden = nil
 	m.openSettingsCLIPicker(t)
@@ -1754,12 +1695,8 @@ func TestOpenCLIPickerDoesNotReadStore(t *testing.T) {
 
 func TestSettingsOpenRefreshesExternalChanges(t *testing.T) {
 	m := buildModel(t)
-	if err := m.services.store.SetSetting(uisettings.WorktreeSetting, "on"); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.SetSetting(uisettings.HiddenToolsSetting, "claude"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(uisettings.WorktreeSetting, "on"))
+	testenv.Must(t, m.services.store.SetSetting(uisettings.HiddenToolsSetting, "claude"))
 
 	cmd := m.openSettings()
 	if m.settingsCard().State().WorktreeDefault || m.settingsCard().State().CLIHidden["claude"] {
@@ -1775,9 +1712,7 @@ func TestSettingsLoadRefusesReopenedDialog(t *testing.T) {
 	m := buildModel(t)
 	cmd := m.openSettings()
 	firstGeneration := m.settings.Gen
-	if err := m.services.store.SetSetting(uisettings.WorktreeSetting, "on"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(uisettings.WorktreeSetting, "on"))
 	loaded := cmd()
 
 	m.openSettings()
@@ -1805,9 +1740,7 @@ func TestSettingsLoadRefusesEditsAndSubpickers(t *testing.T) {
 	t.Run("CLI picker", func(t *testing.T) {
 		m := buildModel(t)
 		cmd := m.openSettings()
-		if err := m.services.store.SetSetting(uisettings.HiddenToolsSetting, "claude"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.SetSetting(uisettings.HiddenToolsSetting, "claude"))
 		m.openSettingsCLIPicker(t)
 		m.applyTestMsg(t, cmd())
 		if m.settingsCard().State().CLIHidden["claude"] {
@@ -1820,9 +1753,7 @@ func TestSettingsLoadRefusesEditsAndSubpickers(t *testing.T) {
 		cmd := m.openSettings()
 		m.settingsCard().State().KeyPicker = true
 		before := m.settingsCard().State().WorktreeDefault
-		if err := m.services.store.SetSetting(uisettings.WorktreeSetting, "on"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.SetSetting(uisettings.WorktreeSetting, "on"))
 		m.applyTestMsg(t, cmd())
 		if m.settingsCard().State().WorktreeDefault != before {
 			t.Fatal("the async load replaced an open key picker")
@@ -1875,6 +1806,7 @@ func TestSettingKeysMatchTheStore(t *testing.T) {
 		uisettings.CoordinationSetting: store.CoordinationSetting,
 		uisettings.EditorSetting:       store.EditorSetting,
 		uisettings.HiddenToolsSetting:  store.HiddenToolsSetting,
+		uisettings.ArrowStepSetting:    store.ArrowStepSetting,
 	} {
 		if got != want {
 			t.Errorf("settings key %q, store reads %q", got, want)
@@ -1887,9 +1819,7 @@ func TestSettingKeysMatchTheStore(t *testing.T) {
 func TestSettingSpecsCoverEveryKeySettingsWrites(t *testing.T) {
 	m := buildModel(t)
 	before, err := m.services.store.Settings()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	m.applyCmd(t, m.openSettings())
 	m.openSettingsCLIPicker(t)
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEsc})
@@ -1905,9 +1835,7 @@ func TestSettingSpecsCoverEveryKeySettingsWrites(t *testing.T) {
 	}
 	m.drainEffects(t)
 	after, err := m.services.store.Settings()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	specs := specByKey(t)
 	written := 0
 	for key, value := range after {
@@ -1984,13 +1912,9 @@ func TestOpenSettingsReadsWhatTheShellChanged(t *testing.T) {
 		uisettings.ThemeSetting:         "nord",
 	}
 	for key, value := range changed {
-		if err := m.services.store.SetSetting(key, value); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.SetSetting(key, value))
 	}
-	if err := m.services.store.SetEditor("code -n"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetEditor("code -n"))
 	m.applyCmd(t, m.openSettings())
 	if uitheme.Palettes[m.settingsCard().State().ThemeIndex].Name != "nord" {
 		t.Fatalf("Settings opened on %q, want the shell's nord", uitheme.Palettes[m.settingsCard().State().ThemeIndex].Name)
@@ -2083,8 +2007,11 @@ func TestFlexChromeRowsMatchThePaintedCard(t *testing.T) {
 	}
 }
 
-// The key picker spends every row the terminal has on its list, short of
-// the one a table heading can push past the window.
+// The key picker spends every row the terminal has on its list. It can fall
+// short by two when the next row would open a new table, since that costs a
+// blank line and a heading before the row itself. TestKeyWindowFitsAndShowsTheCursor
+// in the settings package pins what is left: the window fits its room and
+// keeps the cursor's row visible at every cursor position.
 func TestKeyPickerFillsTheTerminal(t *testing.T) {
 	m := buildModel(t)
 	m.layout.width = 160
@@ -2094,7 +2021,7 @@ func TestKeyPickerFillsTheTerminal(t *testing.T) {
 		m.settingsCard().State().Field = uisettings.FieldKeybindings
 		m.handleSettingsKey(key("enter"))
 		m.viewSettings()
-		if rows := m.layout.card.bottom - m.layout.card.top; rows > height || rows < height-1 {
+		if rows := m.layout.card.bottom - m.layout.card.top; rows > height || rows < height-2 {
 			t.Fatalf("height %d: the key picker card is %d rows tall", height, rows)
 		}
 	}
@@ -2102,11 +2029,9 @@ func TestKeyPickerFillsTheTerminal(t *testing.T) {
 
 func TestCompatibleCardsKeepTitlesAndClickGeometry(t *testing.T) {
 	m := buildModel(t)
-	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {
+	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced, presentation.GlyphModeNerd} {
 		for _, width := range []int{34, 80, 120} {
-			if err := m.services.store.SetSetting(uisettings.GlyphModeSetting, string(mode)); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.services.store.SetSetting(uisettings.GlyphModeSetting, string(mode)))
 			m.layout.width, m.layout.height = width, 24
 			m.applyCmd(t, m.openSettings())
 			m.settingsCard().State().Field = uisettings.FieldGlyphs
@@ -2114,6 +2039,9 @@ func TestCompatibleCardsKeepTitlesAndClickGeometry(t *testing.T) {
 			title, cursor := "# Settings", "> symbols"
 			if mode == presentation.GlyphModeAdvanced {
 				title, cursor = "⚙ Settings", "❯ symbols"
+			}
+			if mode == presentation.GlyphModeNerd {
+				title, cursor = "\U000F0493 Settings", "\U000F0142 symbols"
 			}
 			if !strings.Contains(got, title) || (width >= 36 && !strings.Contains(got, cursor)) {
 				t.Fatalf("%s/%d Settings missing title or cursor:\n%s", mode, width, got)
@@ -2133,9 +2061,7 @@ func TestDefaultSplitLayout(t *testing.T) {
 	if !m.defaultSplitLayout() {
 		t.Fatal("split should be the default layout")
 	}
-	if err := m.services.store.SetSetting(uisettings.DiffLayoutSetting, "unified"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(uisettings.DiffLayoutSetting, "unified"))
 	if m.defaultSplitLayout() {
 		t.Fatal("stored unified choice should opt out of split")
 	}
@@ -2593,8 +2519,8 @@ func TestKeyPickerAddsASecondKey(t *testing.T) {
 // esc during capture cancels it; the key that would have been bound is not.
 func TestKeyPickerResetsEveryActionToItsDefaultAfterAsking(t *testing.T) {
 	m := keyPickerModel(t)
-	custom := sessionOf(t, []string{"ctrl+q", "f9"}, nil, []string{"f5"})
-	customList := keybind.DefaultList().With(keybind.NewSession, bindingOf(t, "N"))
+	custom := keybindtest.Session(t, []string{"ctrl+q", "f9"}, nil, []string{"f5"})
+	customList := keybind.DefaultList().With(keybind.NewSession, keybindtest.Binding(t, "N"))
 	m.services.keys, m.services.listKeys = custom, customList
 	m.services.tmux.SetSessionKeys(custom)
 	m.settingsCard().State().Tables[0], m.settingsCard().State().Tables[1] = custom, customList
@@ -2706,15 +2632,15 @@ func TestSettingsRowCountsTheMovedKeys(t *testing.T) {
 	if !strings.Contains(view, "keybindings") || !strings.Contains(view, "defaults") {
 		t.Fatalf("settings should carry the row on its defaults:\n%s", view)
 	}
-	m.services.keys = m.services.keys.With(keybind.Editor, bindingOf(t))
+	m.services.keys = m.services.keys.With(keybind.Editor, keybindtest.Binding(t))
 	if view := ansi.Strip(m.viewSettings()); !strings.Contains(view, "editor off") {
 		t.Fatalf("one moved key should be named:\n%s", view)
 	}
-	m.services.listKeys = m.services.listKeys.With(keybind.NewSession, bindingOf(t, "N"))
+	m.services.listKeys = m.services.listKeys.With(keybind.NewSession, keybindtest.Binding(t, "N"))
 	if view := ansi.Strip(m.viewSettings()); !strings.Contains(view, "editor off · new_session N") {
 		t.Fatalf("two moved keys should both be named:\n%s", view)
 	}
-	m.services.listKeys = m.services.listKeys.With(keybind.Quit, bindingOf(t, "Q"))
+	m.services.listKeys = m.services.listKeys.With(keybind.Quit, keybindtest.Binding(t, "Q"))
 	if view := ansi.Strip(m.viewSettings()); !strings.Contains(view, "3 moved") {
 		t.Fatalf("past two the row counts:\n%s", view)
 	}
@@ -2869,7 +2795,7 @@ func TestKeyPickerSetsTheTmuxPrefix(t *testing.T) {
 // Reset puts tmux_prefix back to off, and the question says so in words.
 func TestKeyPickerResetNamesTheTmuxPrefixGoingOff(t *testing.T) {
 	m := keyPickerModel(t)
-	m.settingsCard().State().Tables[0] = m.settingsCard().State().Tables[0].With(keybind.TmuxPrefix, bindingOf(t, "ctrl+b"))
+	m.settingsCard().State().Tables[0] = m.settingsCard().State().Tables[0].With(keybind.TmuxPrefix, keybindtest.Binding(t, "ctrl+b"))
 	m.pressInPicker(t, runeKey("r"))
 	if ask := ansi.Strip(m.viewSettings()); !strings.Contains(ask, "tmux_prefix: ctrl+b back to off") {
 		t.Fatalf("the question should name tmux_prefix going off:\n%s", ask)
@@ -3051,7 +2977,7 @@ func TestKeySaveCapturesTheInstanceWriter(t *testing.T) {
 func TestKeySaveCanRestoreOriginalBindingBehindPendingSave(t *testing.T) {
 	m := keyPickerModel(t)
 	original := m.services.keys
-	m.settingsCard().State().Tables[0] = original.With(keybind.Detach, bindingOf(t, "f9"))
+	m.settingsCard().State().Tables[0] = original.With(keybind.Detach, keybindtest.Binding(t, "f9"))
 	m.saveSettingsKeys(m.settingsCard().State())
 	m.settingsCard().State().Tables[0] = original
 	m.saveSettingsKeys(m.settingsCard().State())

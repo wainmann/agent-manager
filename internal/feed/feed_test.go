@@ -17,6 +17,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/atomicfile"
 	"github.com/YoanWai/agent-manager/internal/update"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func serve(t *testing.T, body string) *httptest.Server {
@@ -41,7 +43,7 @@ func fetch(t *testing.T, dir, version string) []Message {
 }
 
 func TestFetchParsesAndPrefixesIDs(t *testing.T) {
-	serve(t, `[{"id":"holdoff-0142","banner":"known issue in v0.14.2","title":"Hold off on v0.14.2","body":["Sessions may drop.","Fixed in v0.14.3."],"url":"https://github.com/YoanWai/agent-manager/issues/200"}]`)
+	serve(t, `[{"id":"holdoff-0142","banner":"known issue in v0.14.2","title":"Hold off on v0.14.2","body":["Sessions may drop.","Fixed in v0.14.3."],"url":"https://github.com/wainmann/agent-manager/issues/200"}]`)
 	messages := fetch(t, t.TempDir(), "v0.14.2")
 	if len(messages) != 1 {
 		t.Fatalf("want 1 message, got %d", len(messages))
@@ -204,16 +206,12 @@ func TestFetchServesStaleCacheOnNetworkFailure(t *testing.T) {
 
 	cachePath := filepath.Join(dir, cacheFile)
 	raw, err := os.ReadFile(cachePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	stale := regexp.MustCompile(`"checked_at":"\d{4}`).ReplaceAllString(string(raw), `"checked_at":"1999`)
 	if stale == string(raw) {
 		t.Fatal("failed to age the cache timestamp")
 	}
-	if err := os.WriteFile(cachePath, []byte(stale), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(cachePath, []byte(stale), 0o644))
 
 	messages := fetch(t, dir, "v0.14.2")
 	if len(messages) != 1 {
@@ -339,6 +337,9 @@ func TestShippedFeedFileIsRenderableAndRetires(t *testing.T) {
 		if entry.MaxVersion == "" && entry.ExpiresAt == "" {
 			t.Errorf("%s: needs max_version or expires_at, or it keeps showing after it stops being true", entry.ID)
 		}
+		if entry.Pinned && entry.ExpiresAt == "" {
+			t.Errorf("%s: a pinned entry needs expires_at, or it stays undismissable until the feed changes", entry.ID)
+		}
 		if entry.MaxVersion != "" {
 			versionEntry := entry
 			versionEntry.ExpiresAt = ""
@@ -379,8 +380,6 @@ func majorAbove(t *testing.T, version string) string {
 	return strconv.Itoa(major+1) + "." + fields[1] + "." + fields[2]
 }
 
-const legacyFeedJSON = `{"checked_at":"2099-01-01T00:00:00Z","etag":"\"legacy-feed\"","messages":[{"id":"one","banner":"x","title":"Seeded","body":["from the older build"]}]}`
-
 func TestFeedIsCachedInItsOwnFile(t *testing.T) {
 	serve(t, `[{"id":"one","banner":"x","title":"x"}]`)
 	dir := t.TempDir()
@@ -388,9 +387,6 @@ func TestFeedIsCachedInItsOwnFile(t *testing.T) {
 	written, ok := atomicfile.ReadJSON[cache](filepath.Join(dir, "feed-messages.json"))
 	if !ok || written.Parser != feedParser || len(written.Messages) != 1 {
 		t.Fatalf("feed not cached with its parser: %+v", written)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "message-feed.json")); !os.IsNotExist(err) {
-		t.Fatalf("the file older builds own must be left alone: %v", err)
 	}
 }
 
@@ -421,91 +417,11 @@ func TestFeedFromAnotherParserIsRefetchedWithoutItsETag(t *testing.T) {
 	}
 }
 
-func TestLegacyFeedSeedsUntilTheFirstFetch(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "message-feed.json"), []byte(legacyFeedJSON), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "down", http.StatusServiceUnavailable)
-	}))
-	t.Cleanup(server.Close)
-	old := feedURL
-	feedURL = server.URL
-	t.Cleanup(func() { feedURL = old })
-
-	messages := fetch(t, dir, "v0.40.0")
-	if len(messages) != 1 || messages[0].Title != "Seeded" {
-		t.Fatalf("the older build's feed should show while the fetch fails: %+v", messages)
-	}
-	kept, err := os.ReadFile(filepath.Join(dir, "message-feed.json"))
-	if err != nil || string(kept) != legacyFeedJSON {
-		t.Fatalf("the legacy file must stay byte for byte: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, cacheFile)); !os.IsNotExist(err) {
-		t.Fatalf("a failed fetch must not write a cache: %v", err)
-	}
-}
-
-func TestFeedFileWinsOverTheLegacyFile(t *testing.T) {
-	dir := t.TempDir()
-	_ = atomicfile.WriteJSON(filepath.Join(dir, cacheFile), cache{
-		CheckedAt: time.Now(),
-		Parser:    feedParser,
-		Messages:  []rawMessage{{ID: "one", Banner: "x", Title: "From the new file"}},
-	}, 0o644)
-	if err := os.WriteFile(filepath.Join(dir, legacyCacheFile), []byte(legacyFeedJSON), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var hits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
-	t.Cleanup(server.Close)
-	old := feedURL
-	feedURL = server.URL
-	t.Cleanup(func() { feedURL = old })
-
-	messages := fetch(t, dir, "v0.40.0")
-	if hits.Load() != 0 || len(messages) != 1 || messages[0].Title != "From the new file" {
-		t.Fatalf("hits=%d messages=%+v, want the fresh new file with no fetch", hits.Load(), messages)
-	}
-	if kept, err := os.ReadFile(filepath.Join(dir, legacyCacheFile)); err != nil || string(kept) != legacyFeedJSON {
-		t.Fatalf("the legacy file must stay byte for byte: %v", err)
-	}
-}
-
-func TestLegacyFeedSeedIsFetchedAtOnceWithoutItsETag(t *testing.T) {
-	dir := t.TempDir()
-	seed := `{"checked_at":"` + time.Now().Format(time.RFC3339) + `","etag":"\"legacy-feed\"","messages":[{"id":"one","banner":"x","title":"Seeded"}]}`
-	if err := os.WriteFile(filepath.Join(dir, legacyCacheFile), []byte(seed), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var hits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		if got := r.Header.Get("If-None-Match"); got != "" {
-			t.Errorf("If-None-Match = %q, want none: a not-modified answer would keep the older build's parse", got)
-		}
-		w.Write([]byte(`[{"id":"one","banner":"x","title":"Fetched"}]`))
-	}))
-	t.Cleanup(server.Close)
-	old := feedURL
-	feedURL = server.URL
-	t.Cleanup(func() { feedURL = old })
-
-	messages := fetch(t, dir, "v0.40.0")
-	if hits.Load() != 1 || len(messages) != 1 || messages[0].Title != "Fetched" {
-		t.Fatalf("hits=%d messages=%+v, want one fetch at once: a seed is never fresh", hits.Load(), messages)
-	}
-	written, ok := atomicfile.ReadJSON[cache](filepath.Join(dir, cacheFile))
-	if !ok || written.Parser != feedParser || len(written.Messages) != 1 {
-		t.Fatalf("feed not cached with its parser: %+v", written)
-	}
-}
-
 func TestParserNumberPinsTheEntryShape(t *testing.T) {
 	shapes := map[int][]string{
 		1: {"id", "banner", "title", "headline", "accent", "body", "url", "min_version", "max_version", "expires_at"},
 		2: {"id", "banner", "title", "headline", "accent", "body", "url", "min_version", "max_version", "expires_at", "kind", "action"},
+		3: {"id", "banner", "title", "headline", "accent", "body", "url", "min_version", "max_version", "expires_at", "kind", "action", "pinned"},
 	}
 	want, ok := shapes[feedParser]
 	if !ok {
@@ -521,9 +437,9 @@ func TestParserNumberPinsTheEntryShape(t *testing.T) {
 	}
 }
 
-func TestSanitizeKeepsKindActionAndExpiry(t *testing.T) {
+func TestSanitizeKeepsKindActionPinAndExpiry(t *testing.T) {
 	now := time.Date(2026, 10, 31, 0, 0, 0, 0, time.UTC)
-	raw := []rawMessage{{ID: "a", Banner: "b", Title: "t", Kind: "heads-up", Action: "Join on Discord", ExpiresAt: "2026-11-22T12:00:00Z"}}
+	raw := []rawMessage{{ID: "a", Banner: "b", Title: "t", Kind: "heads-up", Action: "Join on Discord", Pinned: true, ExpiresAt: "2026-11-22T12:00:00Z"}}
 	got := sanitize(raw, "0.46.0", now)
 	if len(got) != 1 {
 		t.Fatalf("want 1 message, got %+v", got)
@@ -533,6 +449,9 @@ func TestSanitizeKeepsKindActionAndExpiry(t *testing.T) {
 	}
 	if got[0].Action != "Join on Discord" {
 		t.Errorf("action = %q", got[0].Action)
+	}
+	if !got[0].Pinned {
+		t.Error("pinned entry came back unpinned")
 	}
 	if want := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC); !got[0].ExpiresAt.Equal(want) {
 		t.Errorf("expires at = %v, want %v", got[0].ExpiresAt, want)
@@ -576,5 +495,75 @@ func TestActionIsCleanedAndBounded(t *testing.T) {
 	}
 	if want := strings.Repeat("x", maxActionLen); got[0].Action != want {
 		t.Errorf("action = %q, want %d x runes with no escape", got[0].Action, maxActionLen)
+	}
+}
+
+// A feed entry carries a URL the panel hands to the OS opener, so only an
+// https URL with a host is allowed to reach it: a http or javascript URL in
+// a remote feed must not open anything.
+func TestSafeURLAllowsOnlyHTTPS(t *testing.T) {
+	for _, raw := range []string{
+		"javascript:alert(1)",
+		"http://evil.example/x",
+		"file:///etc/passwd",
+		"https://",
+		"://missing-scheme",
+		"",
+	} {
+		if safeURL(raw) {
+			t.Errorf("safeURL(%q) = true, want false", raw)
+		}
+	}
+	for _, raw := range []string{
+		"https://github.com/YoanWai/agent-manager/issues/200",
+		"https://example.com",
+	} {
+		if !safeURL(raw) {
+			t.Errorf("safeURL(%q) = false, want true", raw)
+		}
+	}
+}
+
+// cleanText feeds terminal rows, so every control character is dropped,
+// DEL included: a raw DEL byte would erase a cell instead of printing.
+func TestCleanTextDropsEveryControlCharacter(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "DEL", in: "a\x7fb", want: "ab"},
+		{name: "NUL", in: "a\x00b", want: "ab"},
+		{name: "ANSI escape", in: "a\x1b[31mred", want: "ared"},
+		{name: "tab and newline", in: "a\tb\nc", want: "abc"},
+		{name: "printable kept", in: "keep me", want: "keep me"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cleanText(tc.in, 100); got != tc.want {
+				t.Fatalf("cleanText(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// A server that answers anything but 200 and not-modified has to surface as
+// an error. The body is a perfectly good feed, so only the status check can
+// reject it: without it the answer would be cached as if it were fresh.
+func TestFetchReportsANonOKAnswer(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusNotFound, http.StatusForbidden} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+				w.Write([]byte(`[{"id":"one","banner":"x","title":"x"}]`))
+			}))
+			t.Cleanup(server.Close)
+			old := feedURL
+			feedURL = server.URL
+			t.Cleanup(func() { feedURL = old })
+
+			if _, err := Fetch(t.Context(), t.TempDir(), "v0.14.2"); err == nil {
+				t.Fatalf("a %d answer carrying a valid feed body must still be an error", status)
+			}
+		})
 	}
 }

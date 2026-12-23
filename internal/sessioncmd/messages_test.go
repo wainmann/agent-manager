@@ -10,6 +10,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSessionsSendAndReadReachTheTargetPane(t *testing.T) {
@@ -286,6 +287,63 @@ func TestASenderSeesAMessageHeldWhenTheDialogReplacesTheComposer(t *testing.T) {
 	}
 }
 
+// Text in a resting recipient's prompt holds its queue for as long as it
+// stays there, so its sender is told that, and where to look, instead of
+// reading an ordinary queue. The message is queued again once the prompt
+// is empty.
+func TestASenderSeesAMessageHeldBehindTextInThePrompt(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	h := newSessionHarness(t)
+	worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "resting", Name: "worker"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	sent, err := h.sessions.Send(h.caller.ID, worker.ID, "rebase on main")
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, worker.ID, "❯")
+	if err := h.driver.Paste(worker.ID, "fix the login bug"); err != nil {
+		t.Fatalf("Paste: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, worker.ID, "fix the login bug")
+	// A recipient mid-turn is not held: that clears itself.
+	if err := h.store.UpdateStatus(worker.ID, status.Working); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
+	state, err := h.sessions.MessageStatus(h.caller.ID, sent.MessageID)
+	if err != nil {
+		t.Fatalf("MessageStatus: %v", err)
+	}
+	if state.State != "queued" {
+		t.Fatalf("a message to a session mid-turn reads as %+v", state)
+	}
+	if err := h.store.UpdateStatus(worker.ID, status.Idle); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
+
+	state, err = h.sessions.MessageStatus(h.caller.ID, sent.MessageID)
+	if err != nil {
+		t.Fatalf("MessageStatus: %v", err)
+	}
+	if state.State != "held" || !strings.Contains(state.Reason, worker.ID) || !strings.Contains(state.Reason, "text in its prompt") {
+		t.Fatalf("a message behind text in the prompt reads as %+v", state)
+	}
+
+	if err := h.driver.SendKeys(worker.ID, "C-u"); err != nil {
+		t.Fatalf("SendKeys: %v", err)
+	}
+	if !testenv.WaitFor(30*time.Second, func() bool {
+		state, err = h.sessions.MessageStatus(h.caller.ID, sent.MessageID)
+		if err != nil {
+			t.Fatalf("MessageStatus: %v", err)
+		}
+		return state.State == "queued"
+	}) {
+		t.Fatalf("a message to a prompt that was cleared reads as %+v", state)
+	}
+}
+
 // A recipient can leave the manager's reach after the send: archived rows
 // are skipped by the poll, and a dead session has no pane to type into. The
 // queue then never moves, and the sender is the one who has to be told.
@@ -409,13 +467,13 @@ func TestSendRefusesAMessageTooLargeToPasteIntoAPrompt(t *testing.T) {
 	}
 }
 
-func TestSendRefusesAPingPongBetweenAPair(t *testing.T) {
+func TestSendLetsAPairKeepTalkingUnderTheSenderLimit(t *testing.T) {
 	h := newSessionHarness(t)
 	worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	for i := range 4 {
+	for i := range 5 {
 		if _, err := h.sessions.Send(h.caller.ID, worker.ID, fmt.Sprintf("from-caller-%d", i)); err != nil {
 			t.Fatalf("caller -> worker %d: %v", i, err)
 		}
@@ -423,8 +481,8 @@ func TestSendRefusesAPingPongBetweenAPair(t *testing.T) {
 			t.Fatalf("worker -> caller %d: %v", i, err)
 		}
 	}
-	_, err = h.sessions.Send(h.caller.ID, worker.ID, "ninth")
-	if !errors.Is(err, store.ErrInboxPairLimited) {
-		t.Fatalf("9th between the pair = %v, want ErrInboxPairLimited", err)
+	_, err = h.sessions.Send(h.caller.ID, worker.ID, "sixth from the caller")
+	if !errors.Is(err, store.ErrInboxRateLimited) {
+		t.Fatalf("a sixth send inside a minute = %v, want ErrInboxRateLimited", err)
 	}
 }

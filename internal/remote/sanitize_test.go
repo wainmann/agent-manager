@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // hostile carries what a compromised host would put in a string to drive
@@ -53,7 +55,8 @@ func TestCleanStyledScreenKeepsOnlyColors(t *testing.T) {
 func TestSnapshotIsCleaned(t *testing.T) {
 	c, _ := recorder(t, `{"version":1,"sessions":[
 		{"id":"a1","name":"`+hostile+`","tool":"`+hostile+`","group":"`+hostile+`","directory":"`+hostile+`",
-		 "status":"`+hostile+`","branch":"`+hostile+`","environment":"`+hostile+`","agent_session_id":"`+hostile+`"},
+		 "status":"`+hostile+`","branch":"`+hostile+`","environment":"`+hostile+`","agent_session_id":"`+hostile+`","spawned_by":"`+hostile+`"},
+		{"id":"a2","spawned_by":"creator"},
 		{"id":"a1; rm -rf ~","name":"evil"},
 		{"id":"","name":"blank"}],
 	"terminals":[
@@ -62,21 +65,22 @@ func TestSnapshotIsCleaned(t *testing.T) {
 		{"id":"t2"},
 		{"id":"t3","parent_id":"$(whoami)"},
 		{"id":"t4\n"}],
-	"groups":[{"path":"`+hostile+`","directory":"`+hostile+`","worktree":"`+hostile+`"}]}`)
+	"groups":[{"path":"`+hostile+`","directory":"`+hostile+`","worktree":"`+hostile+`","base":"`+hostile+`"}]}`)
 	got, err := c.Snapshot(context.Background(), "gpu")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	const clean = "xy"
 	want := sessioncmd.Snapshot{
 		Version: 1,
-		Sessions: []sessioncmd.Session{{ID: "a1", Name: clean, Tool: clean, Group: clean, Directory: clean,
-			Status: clean, Branch: clean, Environment: clean, AgentSessionID: clean}},
+		Sessions: []sessioncmd.Session{
+			{ID: "a1", Name: clean, Tool: clean, Group: clean, Directory: clean,
+				Status: clean, Branch: clean, Environment: clean, AgentSessionID: clean},
+			{ID: "a2", SpawnedBy: "creator"},
+		},
 		Terminals: []sessioncmd.Terminal{
 			{ID: "t1", Name: clean, Group: clean, Directory: clean, Status: clean, ParentID: "a1", ParentName: clean},
 			{ID: "t2"},
 		},
-		Groups: []sessioncmd.Group{{Path: clean, Directory: clean, Worktree: clean}},
+		Groups: []sessioncmd.Group{{Path: clean, Directory: clean, Worktree: clean, Base: clean}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Snapshot =\n%+v\nwant\n%+v", got, want)
@@ -95,6 +99,7 @@ func TestResultsAreCleaned(t *testing.T) {
 		"kill":    func(c *Client) (sessioncmd.Session, error) { return c.Kill(ctx, ref) },
 		"revive":  func(c *Client) (sessioncmd.Session, error) { return c.Revive(ctx, ref) },
 		"archive": func(c *Client) (sessioncmd.Session, error) { return c.Archive(ctx, ref, false) },
+		"move":    func(c *Client) (sessioncmd.Session, error) { return c.Move(ctx, ref, "work") },
 	}
 	for name, run := range lifecycles {
 		c, _ := recorder(t, session)
@@ -107,7 +112,16 @@ func TestResultsAreCleaned(t *testing.T) {
 		}
 	}
 
-	c, _ := recorder(t, `{"id":"t1","name":"`+hostile+`","parent_id":"a1","parent_name":"`+hostile+`"}`)
+	c, _ := recorder(t, `{"id":"s1","name":"`+hostile+`","notice":"`+hostile+`"}`)
+	if got, err := c.Delete(ctx, ref); err != nil || got != (sessioncmd.Deletion{Session: sessioncmd.Session{ID: "s1", Name: "xy"}, Notice: "xy"}) {
+		t.Errorf("Delete = %+v, %v", got, err)
+	}
+	c, _ = recorder(t, `{"id":"s1;reboot"}`)
+	if got, err := c.Delete(ctx, ref); err == nil {
+		t.Errorf("Delete accepted an unsafe id: %+v", got)
+	}
+
+	c, _ = recorder(t, `{"id":"t1","name":"`+hostile+`","parent_id":"a1","parent_name":"`+hostile+`"}`)
 	if got, err := c.CreateTerminal(ctx, "gpu", sessioncmd.CreateTerminalOptions{}); err != nil ||
 		got != (sessioncmd.Terminal{ID: "t1", Name: "xy", ParentID: "a1", ParentName: "xy"}) {
 		t.Errorf("CreateTerminal = %+v, %v", got, err)

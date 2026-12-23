@@ -3,7 +3,9 @@ package lifecycle
 import (
 	"errors"
 	"fmt"
+	"strings"
 
+	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -90,9 +92,9 @@ type Services struct {
 	Store     *store.Store
 	Driver    *tmux.Driver
 	Watch     Watcher
-	// Reflow holds the panes a run touches so no input job writes into a
-	// session it is about to kill or relaunch; nil runs the work directly.
-	Reflow func(ids []string, work func()) error
+	// Hold keeps the poll off the panes a run touches while it kills or
+	// relaunches them; nil runs the work directly.
+	Hold func(ids []string, work func()) error
 }
 
 // Run carries out a confirmed session action off the event loop.
@@ -107,7 +109,7 @@ func Run(services Services, request Request) (Result, error) {
 		ids = append(ids, sess.ID)
 	}
 	var operationErr error
-	reflowErr := reflow(services, ids, func() {
+	holdErr := hold(services, ids, func() {
 		if services.Watch != nil && (target.Action == Archive || target.Action == Remove || target.Action == Kill || target.Action == Restart) {
 			for _, id := range ids {
 				services.Watch.Unwatch(id)
@@ -115,7 +117,7 @@ func Run(services Services, request Request) (Result, error) {
 		}
 		switch target.Action {
 		case Archive:
-			result.Archive, operationErr = services.Lifecycle.ArchiveForHuman(sessioncmd.ArchiveSelection{Sessions: target.Sessions, GroupPath: target.Path})
+			result.Archive, operationErr = services.Lifecycle.ArchiveForHuman(sessioncmd.ArchiveSelection{Sessions: target.Sessions, GroupPath: target.Path, Reason: lifecyclehook.ReasonUser})
 		case Restore:
 			wasDead := map[string]bool{}
 			for _, sess := range target.Sessions {
@@ -155,9 +157,7 @@ func Run(services Services, request Request) (Result, error) {
 					}
 					if err == nil {
 						result.Launches = append(result.Launches, Relaunch{sess.ID, launched})
-						if launched.LabelError != nil {
-							result.Warning = launched.LabelError
-						}
+						result.Warning = addCaveat(result.Warning, launched.Caveat())
 					}
 				}
 				if err != nil {
@@ -179,8 +179,8 @@ func Run(services Services, request Request) (Result, error) {
 			result.Survivor = services.Driver.Exists(request.Watched)
 		}
 	})
-	if reflowErr != nil {
-		return result, reflowErr
+	if holdErr != nil {
+		return result, holdErr
 	}
 	// The notice reads the revived row: the listed copy can predate the
 	// conversation the agent last reported.
@@ -247,7 +247,7 @@ func validateSelection(st *store.Store, target Target) (Target, error) {
 	if selection.Members != nil {
 		expected = selection.Members
 	}
-	if !sameSessionIDs(current, expected) {
+	if !sessioncmd.SameSessionIDs(current, expected) {
 		return target, errors.New("sessions changed since confirmation; review the selection and try again")
 	}
 	if selection.Members != nil {
@@ -278,23 +278,6 @@ func ActiveSessions(sessions []store.Session) []store.Session {
 	return active
 }
 
-func sameSessionIDs(left, right []store.Session) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	ids := make(map[string]bool, len(left))
-	for _, sess := range left {
-		ids[sess.ID] = true
-	}
-	for _, sess := range right {
-		if !ids[sess.ID] {
-			return false
-		}
-		delete(ids, sess.ID)
-	}
-	return len(ids) == 0
-}
-
 func archivedSessions(sessions []store.Session) []store.Session {
 	var archived []store.Session
 	for _, sess := range sessions {
@@ -305,12 +288,12 @@ func archivedSessions(sessions []store.Session) []store.Session {
 	return archived
 }
 
-func reflow(services Services, ids []string, work func()) error {
-	if services.Reflow == nil {
+func hold(services Services, ids []string, work func()) error {
+	if services.Hold == nil {
 		work()
 		return nil
 	}
-	return services.Reflow(ids, work)
+	return services.Hold(ids, work)
 }
 
 // Request is one queued session action: the target, the pane size a relaunch
@@ -361,7 +344,7 @@ func RunAfterTurn(services Services, request AfterTurnRequest) (AfterTurnResult,
 	}
 	var ended sessioncmd.EndAfterTurnResult
 	var endErr error
-	reflowErr := reflow(services, ids, func() {
+	holdErr := hold(services, ids, func() {
 		// Stop watching first, so the watcher does not report a kill it asked
 		// for as a lost client.
 		if services.Watch != nil {
@@ -374,8 +357,8 @@ func RunAfterTurn(services Services, request AfterTurnRequest) (AfterTurnResult,
 			result.Lifecycle.Survivor = services.Driver.Exists(request.Watched)
 		}
 	})
-	if reflowErr != nil {
-		return result, reflowErr
+	if holdErr != nil {
+		return result, holdErr
 	}
 	switch ended.Action {
 	case store.AfterTurnArchive:
@@ -433,7 +416,7 @@ func DeadSessionError(st *store.Store, id string) error {
 // attach, all before the terminal is handed over.
 func RunAttach(services Services, request AttachRequest) (AttachResult, error) {
 	result := AttachResult{}
-	err := reflow(services, []string{request.ID}, func() {
+	err := hold(services, []string{request.ID}, func() {
 		exists, probeErr := services.Driver.SessionExists(request.ID)
 		if probeErr != nil {
 			result.Fatal = probeErr
@@ -449,7 +432,7 @@ func RunAttach(services Services, request AttachRequest) (AttachResult, error) {
 			return
 		}
 		if sess.Status == status.Finished {
-			if ackErr := services.Store.AcknowledgeFinished(request.ID); ackErr != nil {
+			if ackErr := services.Store.Acknowledge(request.ID); ackErr != nil {
 				result.Fatal = ackErr
 				return
 			}
@@ -465,3 +448,17 @@ func RunAttach(services Services, request AttachRequest) (AttachResult, error) {
 // DegradedResumeText says a revive fell back to the working directory's most
 // recent conversation because its own conversation id was never captured.
 func DegradedResumeText(name string) string { return uisession.DegradedResumeText(name) }
+
+// addCaveat keeps every relaunch's caveat for the one status line. Sessions
+// of one tool that time out in the same batch report the same text, once.
+func addCaveat(warning, caveat error) error {
+	switch {
+	case caveat == nil:
+		return warning
+	case warning == nil:
+		return caveat
+	case strings.Contains(warning.Error(), caveat.Error()):
+		return warning
+	}
+	return fmt.Errorf("%w; %w", warning, caveat)
+}

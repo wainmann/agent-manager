@@ -5,9 +5,11 @@ import (
 
 	remote "github.com/YoanWai/agent-manager/internal/remote/value"
 	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Dialog fields, in focus order; each paints on its own body line.
@@ -54,6 +56,13 @@ func field(placeholder string, limit int, value string) textinput.Model {
 }
 
 func (d *Dialog) Gen() uint64 { return d.gen }
+
+// SyncWidths fits the fields to the card, so a long value scrolls.
+func (d *Dialog) SyncWidths(width int) {
+	presentation.FitInput(&d.name, width)
+	presentation.FitInput(&d.destination, width)
+	presentation.FitInput(&d.binary, width)
+}
 
 func (d *Dialog) Focus() int { return d.focus }
 
@@ -159,21 +168,42 @@ func (d *Dialog) submit(list []remote.Connection) DialogKey {
 }
 
 type DialogView struct {
-	Field func(label, value string, focused bool) string
-	Input func(textinput.Model) string
-	Muted lipgloss.Style
+	GlyphMode presentation.GlyphMode
+	Field     func(label, value string, focused bool) string
+	Input     func(textinput.Model) string
+	Muted     lipgloss.Style
+	// Width is the card's inner width the hint wraps to; zero leaves it
+	// unwrapped.
+	Width int
+}
+
+// hint tells what a connection needs; the card wraps it to its width.
+const hint = "Its sessions show under this name. The host needs agent-manager, on its login PATH or at the binary path (/… or ~/…), and a key this machine's ssh can use without a prompt."
+
+// hintLines word-wraps the hint under its two-column indent.
+func hintLines(view DialogView) string {
+	text := hint
+	if view.Width > 2 {
+		text = ansi.Wordwrap(hint, view.Width-2, "")
+	}
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = view.Muted.Render("  " + line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (d *Dialog) View(view DialogView) uidialogs.Card {
-	title := "⇄ New SSH Connection"
+	title := "New SSH Connection"
 	if d.editing != "" {
-		title = "⇄ Edit SSH Connection"
+		title = "Edit SSH Connection"
+	}
+	if view.GlyphMode.Effective() != presentation.GlyphModeBasic {
+		title = presentation.GlyphsFor(view.GlyphMode).MoveGlyph + " " + title
 	}
 	body := view.Field("name", view.Input(d.name), d.focus == NameField) +
 		view.Field("ssh to", view.Input(d.destination), d.focus == DestinationField) +
 		view.Field("binary", view.Input(d.binary), d.focus == BinaryField) + "\n" +
-		view.Muted.Render("  Its sessions show under this name. The host needs agent-manager, on") + "\n" +
-		view.Muted.Render("  its login PATH or at the binary path (/… or ~/…), and a key this") + "\n" +
-		view.Muted.Render("  machine's ssh can use without a prompt.")
-	return uidialogs.Card{Title: title, Body: body, Hints: [][2]string{{"tab/↑↓", "move"}, {"↵", "save"}, {"esc", "cancel"}}}
+		hintLines(view)
+	return uidialogs.Card{Title: title, Body: body, Hints: [][2]string{{presentation.NavigationLabel(view.GlyphMode, "tab/↑↓"), "move"}, {"↵", "save"}, {"esc", "cancel"}}}
 }

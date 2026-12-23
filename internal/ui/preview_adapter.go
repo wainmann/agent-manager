@@ -27,7 +27,21 @@ import (
 type caretRoot struct{ *Model }
 
 func (r caretRoot) Focused() bool { return r.focused() }
-func (r caretRoot) BlinkCaret()   { r.focus.pane.Blink() }
+
+// BlinkCaret turns the painted caret over. Where the terminal's own cursor
+// marks the caret there is no cell to turn, so the frame stands.
+func (r caretRoot) BlinkCaret() {
+	r.focus.pane.Blink()
+	if r.hostCursorMarksCaret() {
+		r.layout.keepFrame = true
+	}
+}
+
+// hostCursorMarksCaret reports whether the terminal's own cursor shows where
+// typing lands, which leaves the caret cell unpainted.
+func (m *Model) hostCursorMarksCaret() bool {
+	return m.agentOwnsKeyboard() && m.focus.imeCursor != nil
+}
 
 // cursorBlink re-arms the caret timer.
 func (m *Model) cursorBlink() tea.Cmd { return uicapture.CaretTick() }
@@ -52,6 +66,8 @@ func (r previewCaptures) CaptureWanted(sess store.Session) bool {
 }
 
 func (r previewCaptures) WatchSelection() { r.watchSelection() }
+
+func (r previewCaptures) KeepFrame() { r.layout.keepFrame = true }
 
 func (r previewCaptures) ArmTick(withRemote bool) tea.Cmd {
 	if !withRemote {
@@ -121,7 +137,7 @@ func (m *Model) reviewNeedsLoader() bool {
 }
 
 func (m *Model) needsLoaderTick() bool {
-	return m.startup.Booting || m.rail.HasStatus(status.Starting) || m.reviewNeedsLoader() || m.rail.HasWorkingLoader()
+	return m.startup.Booting || m.rail.HasStatus(status.Starting) || m.reviewNeedsLoader() || m.rail.HasWorkingLoader() || len(m.ledger.lifecycle.Pending) > 0 || len(m.remoteLifecycleJobs()) > 0
 }
 
 func (m *Model) routePreviewMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
@@ -220,6 +236,7 @@ func (m *Model) previewLines(width, height int, gutter string, frameOrigin ...in
 			CaretRow:       m.paneCaretRow(),
 			CursorStyle:    lipgloss.NewStyle().Foreground(uitheme.ColorBg()).Background(uitheme.ColorAccent()),
 			SelectionStyle: lipgloss.NewStyle().Foreground(uitheme.ColorBg()).Background(uitheme.ColorAccent2()),
+			HostCursor:     m.hostCursorMarksCaret(),
 		})
 		if !rendered.HasPane {
 			return m.emptyPreview(width, gutter, loader)
@@ -236,6 +253,13 @@ func (m *Model) previewLines(width, height int, gutter string, frameOrigin ...in
 		}
 	} else {
 		rows = uipreview.Rows(m.workspace.preview, height, width, m.paneCaretRow(), loaderRow)
+		if len(frameOrigin) > 0 && loader == nil {
+			lines := uipreview.Exact(m.workspace.preview, height, width, m.paneCaretRow())
+			m.layout.previewLinks = uifocus.ReadPaneLinks(lines, uifocus.Box{
+				X: m.focusPaneOriginX(), Y: frameOrigin[0] + height - len(lines),
+				Width: width, Height: len(lines), Valid: true,
+			})
+		}
 	}
 	if len(rows) == 0 {
 		return m.emptyPreview(width, gutter, loader)
@@ -295,7 +319,7 @@ func (m *Model) viewDetail(width int) string {
 		return uitheme.MutedStyle().Render("Select a session to inspect it.")
 	}
 	tool := sess.Tool
-	if s, ok := surfaceOf[*uidialogs.RenameSurface](m); ok && !s.IsGroup() && s.SessionID() == sess.ID {
+	if s, ok := surfaceOf[*uidialogs.RenameSurface](m); ok && s.SessionID() == sess.ID {
 		if picked := s.Tool(); picked != "" {
 			tool = picked
 		}
@@ -350,10 +374,6 @@ func (m *Model) viewGroupDetail(group string, width int) string {
 	}
 	title := lipgloss.NewStyle().Foreground(uitheme.ColorAccent2()).Bold(true).Render(uiframe.DisplayGroup(group))
 	head := uipreview.FitColumns([]string{title + "  " + uitheme.ChipStyle().Render(countLabel), title}, []string{""}, width)
-
-	if s, ok := surfaceOf[*uidialogs.RenameSurface](m); ok && s.IsGroup() && s.Path() == group {
-		return head + "\n" + m.viewRenameGroupFields(s, group, width)
-	}
 
 	path := m.workspace.groupPaths[group]
 	source := ""

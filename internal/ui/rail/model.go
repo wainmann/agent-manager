@@ -29,6 +29,7 @@ type Session struct {
 	LastStatusAt   time.Time
 	LaunchAt       time.Time
 	AgentSessionID string
+	Branch         string
 	ParentID       string
 	Prompt         string
 	PaneLine       string
@@ -40,6 +41,9 @@ type Session struct {
 	// ends; AfterTurnGlyph is root's mark for it.
 	AfterTurn      string
 	AfterTurnGlyph string
+	// Pending is the action this manager has queued on the row, worded as
+	// it is happening ("archiving"), until the action completes.
+	Pending string
 }
 
 // Snapshot is an immutable-by-convention inventory copied at the root
@@ -550,11 +554,12 @@ func addWithAncestors(set map[string]bool, path string) {
 
 func pathsWithSessions(paths map[string]bool, sessions map[string][]Session) map[string]bool {
 	kept := map[string]bool{}
-	for path := range paths {
-		for group := range sessions {
-			if InGroupSubtree(group, path) {
+	for group := range sessions {
+		// A walk stops at a kept path: the walk that kept it already went
+		// through every ancestor above it.
+		for path := group; path != "" && !kept[path]; path = ParentGroup(path) {
+			if paths[path] {
 				kept[path] = true
-				break
 			}
 		}
 	}

@@ -28,6 +28,9 @@ type Rule struct {
 // CLI is an agent CLI the manager runs in a session.
 type CLI struct {
 	Command string `toml:"command"`
+	// Icon is the CLI's one-cell mark in Nerd Fonts, empty when the font
+	// has none.
+	Icon string `toml:"icon"`
 	// MinimumVersion is the oldest release of the CLI the launch, revive,
 	// fork and catalog commands still work with. Empty skips the check.
 	MinimumVersion string `toml:"minimum_version"`
@@ -64,17 +67,19 @@ type CLI struct {
 	ForkKeys string `toml:"fork_keys"`
 	// SessionStore names the built-in capturer that reads back the id a tool
 	// minted itself when it has no SessionIDFlag ("codex", "opencode",
-	// "gemini", "hermes", "command-code", "muse", "antigravity", "omp" or "cursor").
+	// "gemini", "hermes", "command-code", "muse", "antigravity", "omp", "cursor"
+	// or "kiro").
 	SessionStore string `toml:"session_store"`
 	// MCP picks how the agent-manager MCP server is registered into this
 	// tool's sessions: "claude", "codex", "opencode", "grok", "gemini",
-	// "hermes", "command-code", "muse", "antigravity", "cursor" or "none".
+	// "hermes", "command-code", "muse", "antigravity", "cursor", "kiro",
+	// "copilot" or "none".
 	// Empty uses the tool's config key when it names a known style.
 	MCP string `toml:"mcp"`
 	// SessionReport names how the manager learns each conversation the
 	// running agent switches to, so revive resumes the one it was on: the
 	// agent reports it ("claude", "pi", "omp", "opencode", "command-code",
-	// "codex", "gemini"), or the manager reads it from what the CLI keeps
+	// "codex", "gemini", "copilot"), or the manager reads it from what the CLI keeps
 	// ("muse", "grok", "antigravity", "hermes"). "none" keeps the id
 	// captured at launch.
 	SessionReport  string `toml:"session_report"`
@@ -91,8 +96,13 @@ type CLI struct {
 	ChromeBlock string `toml:"chrome_block"`
 	// BusyLine marks work that outlives the turn which started it, such as
 	// background agents. Matching it in the newest turn keeps a turn-end
-	// summary from resolving to finished while that work runs.
+	// summary from resolving to finished while that work runs. Its groups,
+	// when it has any, count the units of work it waits on.
 	BusyLine string `toml:"busy_line"`
+	// BusyDone is the line a tool prints when one unit of that work ends.
+	// Once as many sit below the newest busy line as it counts, the work
+	// has drained even though no newer turn summary followed.
+	BusyDone string `toml:"busy_done"`
 	// LimitLine is a usage or rate-limit banner. Matching it in the newest
 	// turn is errored even when a turn-end summary or a limit dialog would
 	// otherwise settle the turn.
@@ -105,6 +115,10 @@ type CLI struct {
 	// still running. Its off frame captures that cell as a styled blank,
 	// which a read of the pane fills back in with this glyph.
 	BlinkingMarker string `toml:"blinking_marker"`
+	// Scrollbar matches the scrollbar a full-screen tool draws in the
+	// pane's last column, at the end of a row. A read of the pane removes it
+	// from the rows that reach that column, so it never joins a reply.
+	Scrollbar string `toml:"scrollbar"`
 	// ToolResult marks the row a tool call's result is drawn under, which
 	// a copied reply leaves out. Narrower than chrome_line, which every
 	// caller drops: the row quote keeps these.
@@ -121,6 +135,10 @@ type CLI struct {
 	// as an echoed prompt (opencode's command, its output and a written
 	// file share the prompt's gutter), so it never reads as the prompt.
 	ToolRow string `toml:"tool_row"`
+	// InputBox matches the tool's composer while it takes input. A tool that
+	// sets it holds typed text, and keeps a waiting hook, whenever the pane
+	// lacks it, so a dialog no rule knows still reads as one.
+	InputBox string `toml:"input_box"`
 	// DialogFooter is a line the tool draws under its input marker while a
 	// dialog owns the input box. It tells a dialog that reuses that marker
 	// for its selected option from a draft typed at a resting composer, so
@@ -392,13 +410,13 @@ func parse(clis, tools string) (Config, error) {
 	var shippedCLIs struct {
 		CLIs map[string]CLI `toml:"clis"`
 	}
-	if _, err := toml.Decode(clis, &shippedCLIs); err != nil {
+	if err := decodeKnown(clis, &shippedCLIs); err != nil {
 		return Config{}, err
 	}
 	var shippedTools struct {
 		Tools map[string]Tool `toml:"tools"`
 	}
-	if _, err := toml.Decode(tools, &shippedTools); err != nil {
+	if err := decodeKnown(tools, &shippedTools); err != nil {
 		return Config{}, err
 	}
 	for name := range shippedTools.Tools {
@@ -409,6 +427,19 @@ func parse(clis, tools string) (Config, error) {
 	cfg := Config{CLIs: shippedCLIs.CLIs, Tools: shippedTools.Tools}
 	cfg.applyDefaults()
 	return cfg, nil
+}
+
+// decodeKnown refuses a key the target has no field for, so a CLI declared
+// under [tools] fails to load rather than vanish from the pickers.
+func decodeKnown(source string, target any) error {
+	meta, err := toml.Decode(source, target)
+	if err != nil {
+		return err
+	}
+	if unknown := meta.Undecoded(); len(unknown) > 0 {
+		return fmt.Errorf("unknown key %q", unknown[0].String())
+	}
+	return nil
 }
 
 func (c *Config) applyDefaults() {

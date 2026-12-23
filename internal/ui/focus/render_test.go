@@ -74,6 +74,31 @@ func TestCursorPaintedOnItsRow(t *testing.T) {
 	}
 }
 
+func TestCursorOverlayKeepsWideGraphemesWhole(t *testing.T) {
+	for _, line := range []string{"abc", "你是谁", "a你b", "a😀b", "ae\u0301b", "a👩‍💻b", "1️⃣ab", "a1️⃣b", "\x1b[31m1️⃣ab\x1b[0m", "a\x1b[31m你\x1b[34mb\x1b[0m", "\x1b[31m你是谁\x1b[0m", "\x1b[你aa"} {
+		want := ansi.Strip(line)
+		for col := 0; col < ansi.StringWidth(line); col++ {
+			model := mouseModel(t, []string{line}, 20, caretAt(col, 0))
+			row := model.renderPaneRow(0, line, 20, litStyle(), litStyle())
+			if got := strings.TrimRight(ansi.Strip(row), " "); got != want {
+				t.Errorf("line %q, cursor column %d: got %q, want %q", line, col, got, want)
+			}
+		}
+	}
+}
+
+func TestCursorOverlayPreservesSurroundingANSI(t *testing.T) {
+	line := "\x1b[31mred\x1b[0m \x1b[34mblue\x1b[0m"
+	model := mouseModel(t, []string{line}, 20, caretAt(3, 0))
+	row := model.renderPaneRow(0, line, 20, litStyle(), litStyle())
+	redStart := strings.Index(row, "\x1b[31mred")
+	overlayStart := strings.Index(row, litStyle().Render(" "))
+	blueStart := strings.Index(row, "\x1b[34mblue")
+	if redStart < 0 || overlayStart < 0 || blueStart < 0 || redStart >= overlayStart || overlayStart >= blueStart {
+		t.Fatalf("cursor overlay missing or misplaced: %q", row)
+	}
+}
+
 // The cursor is drawn even when it sits past the end of a short line,
 // which is where a shell prompt leaves it most of the time.
 func TestCursorPastEndOfLine(t *testing.T) {
@@ -147,5 +172,39 @@ func TestTabbedRowSharesItsColumns(t *testing.T) {
 	model.Mouse(leftMotion(testOriginX+15, testOriginY), ctx)
 	if text := model.selectionText(); text != "github." {
 		t.Fatalf("dragging over the painted columns copied %q", text)
+	}
+}
+
+// While the terminal shows its own cursor at the caret, the pane paints none,
+// so the user sees one caret. The anchor stays on the same cell either way.
+func TestHostCursorReplacesThePaintedCaret(t *testing.T) {
+	for _, host := range []bool{false, true} {
+		var model Model
+		model.Enter(EnterContext{SessionID: "s1"})
+		model.ApplyPane(PaneUpdate{
+			SessionID: "s1",
+			Cursor:    Cursor{X: 2, Y: 0, Visible: true, PositionKnown: true},
+		}, "s1")
+		content := model.PrepareFrame(FrameContext{
+			Preview:        "prompt\n",
+			Width:          10,
+			Height:         1,
+			OriginX:        7,
+			OriginY:        5,
+			CaretRow:       0,
+			CursorStyle:    litStyle(),
+			SelectionStyle: lipgloss.NewStyle(),
+			HostCursor:     host,
+		})
+		painted := strings.Contains(content.Rows[0], litStyle().Render("o"))
+		if painted == host {
+			t.Fatalf("host cursor %v: painted caret = %v, row %q", host, painted, content.Rows[0])
+		}
+		if ansi.Strip(content.Rows[0]) != "prompt    " {
+			t.Fatalf("host cursor %v: row text = %q", host, ansi.Strip(content.Rows[0]))
+		}
+		if col, row, ok := model.CursorAnchor("s1"); !ok || col != 10 || row != 6 {
+			t.Fatalf("host cursor %v: anchor = (%d,%d,%v), want (10,6,true)", host, col, row, ok)
+		}
 	}
 }

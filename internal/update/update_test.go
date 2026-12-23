@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/atomicfile"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -37,6 +39,25 @@ func TestParseVersion(t *testing.T) {
 		got, ok := parseVersion(test.in)
 		if ok != test.valid || got != test.want {
 			t.Errorf("parseVersion(%q) = %v,%v want %v,%v", test.in, got, ok, test.want, test.valid)
+		}
+	}
+}
+
+func TestIsRelease(t *testing.T) {
+	cases := map[string]bool{
+		"0.47.1":                     true,
+		"v0.47.1":                    true,
+		"dev":                        false,
+		"v0.47.1-10-g1656b508":       false,
+		"v0.47.1-10-g1656b508-dirty": false,
+		"v0.47.1-0-g1656b508":        false,
+		"1656b508":                   false,
+		"v0.47.2-0.20261106234132-2bf7711b3b5d+dirty": false,
+		"": false,
+	}
+	for in, want := range cases {
+		if got := IsRelease(in); got != want {
+			t.Errorf("IsRelease(%q) = %v, want %v", in, got, want)
 		}
 	}
 }
@@ -64,10 +85,10 @@ func TestExtractChangesHumanizesGeneratedNotes(t *testing.T) {
 		"Project introduction",
 		"",
 		"## What's Changed",
-		"* fix(groups): make group creation immediate and reliable by @YoanWai in https://github.com/YoanWai/agent-manager/pull/191",
-		"* feat(config): add Pi as a built-in tool by @steveprentice in https://github.com/YoanWai/agent-manager/pull/201",
-		"* chore(deps): bump gopsutil by @dependabot[bot] in https://github.com/YoanWai/agent-manager/pull/210",
-		"* docs(readme): add a badge by @YoanWai in https://github.com/YoanWai/agent-manager/pull/211",
+		"* fix(groups): make group creation immediate and reliable by @YoanWai in https://github.com/wainmann/agent-manager/pull/191",
+		"* feat(config): add Pi as a built-in tool by @steveprentice in https://github.com/wainmann/agent-manager/pull/201",
+		"* chore(deps): bump gopsutil by @dependabot[bot] in https://github.com/wainmann/agent-manager/pull/210",
+		"* docs(readme): add a badge by @YoanWai in https://github.com/wainmann/agent-manager/pull/211",
 		"- feat(ui): add a [message browser](https://example.com) with `scrolling`",
 		"- feat(mcp-editor): expose tool capabilities",
 		"",
@@ -77,10 +98,10 @@ func TestExtractChangesHumanizesGeneratedNotes(t *testing.T) {
 
 	changes, total := extractChanges(body)
 	want := []Change{
-		{Kind: KindFix, Scope: "Groups", Text: "Make group creation immediate and reliable"},
+		{Kind: KindFix, Scope: "Groups", Text: "Make group creation immediate and reliable", Author: "@YoanWai"},
 		{Kind: KindFeature, Scope: "Config", Text: "Add Pi as a built-in tool", Author: "@steveprentice"},
 		{Kind: KindOther, Scope: "Deps", Text: "Bump gopsutil"},
-		{Kind: KindOther, Scope: "Readme", Text: "Add a badge"},
+		{Kind: KindOther, Scope: "Readme", Text: "Add a badge", Author: "@YoanWai"},
 		{Kind: KindFeature, Scope: "UI", Text: "Add a message browser with scrolling"},
 		{Kind: KindFeature, Scope: "MCP editor", Text: "Expose tool capabilities"},
 	}
@@ -129,20 +150,18 @@ func TestBetweenReturnsEverySkippedReleaseOldestFirst(t *testing.T) {
 func TestCheckFetchesStableCatalogAndFindsLatest(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `[
-			{"tag_name":"v0.9.0","html_url":"https://github.com/YoanWai/agent-manager/releases/tag/v0.9.0","body":"## What's Changed\n* fix(ui): newest","draft":false,"prerelease":false},
-			{"tag_name":"v0.11.0","html_url":"https://github.com/YoanWai/agent-manager/releases/tag/v0.11.0","body":"## What's Changed\n* feat(ui): actual latest","draft":false,"prerelease":false},
-			{"tag_name":"v0.12.0-rc.1","html_url":"https://github.com/YoanWai/agent-manager/releases/tag/v0.12.0-rc.1","body":"","draft":false,"prerelease":true},
-			{"tag_name":"v99.0.0","html_url":"https://github.com/YoanWai/agent-manager/releases/tag/v99.0.0","body":"","draft":true,"prerelease":false},
-			{"tag_name":"garbage","html_url":"https://github.com/YoanWai/agent-manager/releases/tag/garbage","body":"","draft":false,"prerelease":false}
+			{"tag_name":"v0.9.0","html_url":"https://github.com/wainmann/agent-manager/releases/tag/v0.9.0","body":"## What's Changed\n* fix(ui): newest","draft":false,"prerelease":false},
+			{"tag_name":"v0.11.0","html_url":"https://github.com/wainmann/agent-manager/releases/tag/v0.11.0","body":"## What's Changed\n* feat(ui): actual latest","draft":false,"prerelease":false},
+			{"tag_name":"v0.12.0-rc.1","html_url":"https://github.com/wainmann/agent-manager/releases/tag/v0.12.0-rc.1","body":"","draft":false,"prerelease":true},
+			{"tag_name":"v99.0.0","html_url":"https://github.com/wainmann/agent-manager/releases/tag/v99.0.0","body":"","draft":true,"prerelease":false},
+			{"tag_name":"garbage","html_url":"https://github.com/wainmann/agent-manager/releases/tag/garbage","body":"","draft":false,"prerelease":false}
 		]`)
 	}))
 	defer server.Close()
 	defer swapReleasesURL(server.URL)()
 
 	result, err := Check(context.Background(), t.TempDir(), "v0.8.0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if result.Latest != "v0.11.0" || len(result.Releases) != 2 {
 		t.Fatalf("unexpected result: %+v", result)
 	}
@@ -153,11 +172,11 @@ func TestCheckFetchesStableCatalogAndFindsLatest(t *testing.T) {
 
 func TestCleanChangeKeepsEveryTypeAndSplitsTheScope(t *testing.T) {
 	cases := map[string]Change{
-		"feat(ui): first-run setup by @YoanWai in https://github.com/YoanWai/agent-manager/pull/919":            {Kind: KindFeature, Scope: "UI", Text: "First-run setup"},
-		"perf(tmux): one spawn per poll by @a in https://github.com/YoanWai/agent-manager/pull/1":               {Kind: KindFix, Scope: "Tmux", Text: "One spawn per poll", Author: "@a"},
-		"test(e2e): await preview redraws by @ribeirojose in https://github.com/YoanWai/agent-manager/pull/862": {Kind: KindOther, Scope: "E2E", Text: "Await preview redraws", Author: "@ribeirojose"},
-		"ci: run staticcheck by @YoanWai in https://github.com/YoanWai/agent-manager/pull/910":                  {Kind: KindOther, Text: "Run staticcheck"},
-		"Untyped line by @b in https://github.com/YoanWai/agent-manager/pull/2":                                 {Kind: KindOther, Text: "Untyped line", Author: "@b"},
+		"feat(ui): first-run setup by @YoanWai in https://github.com/wainmann/agent-manager/pull/919":            {Kind: KindFeature, Scope: "UI", Text: "First-run setup", Author: "@YoanWai"},
+		"perf(tmux): one spawn per poll by @a in https://github.com/wainmann/agent-manager/pull/1":               {Kind: KindFix, Scope: "Tmux", Text: "One spawn per poll", Author: "@a"},
+		"test(e2e): await preview redraws by @ribeirojose in https://github.com/wainmann/agent-manager/pull/862": {Kind: KindOther, Scope: "E2E", Text: "Await preview redraws", Author: "@ribeirojose"},
+		"ci: run staticcheck by @YoanWai in https://github.com/wainmann/agent-manager/pull/910":                  {Kind: KindOther, Text: "Run staticcheck", Author: "@YoanWai"},
+		"Untyped line by @b in https://github.com/wainmann/agent-manager/pull/2":                                 {Kind: KindOther, Text: "Untyped line", Author: "@b"},
 	}
 	for bullet, want := range cases {
 		got, ok := cleanChange(bullet)
@@ -169,12 +188,12 @@ func TestCleanChangeKeepsEveryTypeAndSplitsTheScope(t *testing.T) {
 
 func TestFetchCarriesThePublishDate(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `[{"tag_name":"v0.50.0","html_url":"https://github.com/YoanWai/agent-manager/releases/tag/v0.50.0","body":"","published_at":"2026-10-30T15:55:28Z"}]`)
+		fmt.Fprint(w, `[{"tag_name":"v0.50.0","html_url":"https://github.com/wainmann/agent-manager/releases/tag/v0.50.0","body":"","published_at":"2026-10-30T15:55:28Z"}]`)
 	}))
 	defer server.Close()
 	defer swapReleasesURL(server.URL)()
 
-	releases, _, _, err := fetchReleases(context.Background(), "", requestBudget)
+	releases, _, err := fetchReleases(context.Background(), nil, requestBudget)
 	if err != nil || len(releases) != 1 {
 		t.Fatalf("releases=%+v err=%v", releases, err)
 	}
@@ -184,8 +203,15 @@ func TestFetchCarriesThePublishDate(t *testing.T) {
 }
 
 func TestCheckDevBuildSkips(t *testing.T) {
-	if result, err := Check(context.Background(), t.TempDir(), "dev"); err != nil || len(result.Releases) != 0 {
-		t.Fatalf("dev build should skip: %+v, %v", result, err)
+	for _, version := range []string{"dev", "v0.0.1-10-g1656b508-dirty"} {
+		dir := t.TempDir()
+		seedCache(t, dir, cache{CheckedAt: time.Now(), Releases: []Release{{Version: "v9.0.0"}}})
+		if result, err := Check(context.Background(), dir, version); err != nil || len(result.Releases) != 0 {
+			t.Fatalf("%s build should skip: %+v, %v", version, result, err)
+		}
+		if result := Cached(dir, version); result.Latest != "" {
+			t.Fatalf("%s build was offered %s", version, result.Latest)
+		}
 	}
 }
 
@@ -298,11 +324,6 @@ func TestRefreshBypassesFreshCatalog(t *testing.T) {
 func TestStaleCatalogUsesConditionalRequest(t *testing.T) {
 	dir := t.TempDir()
 	oldCheckedAt := time.Now().Add(-checkInterval - time.Minute)
-	seedCache(t, dir, cache{
-		CheckedAt: oldCheckedAt,
-		ETag:      `"catalog-1"`,
-		Releases:  []Release{testRelease("v0.8.2", "current")},
-	})
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -313,13 +334,19 @@ func TestStaleCatalogUsesConditionalRequest(t *testing.T) {
 	}))
 	defer server.Close()
 	defer swapReleasesURL(server.URL)()
+	current := []Release{testRelease("v0.8.2", "current")}
+	seedCache(t, dir, cache{
+		CheckedAt: oldCheckedAt,
+		Pages:     []releasePage{{URL: server.URL, ETag: `"catalog-1"`, Releases: current}},
+		Releases:  current,
+	})
 
 	result, err := Check(context.Background(), dir, "v0.8.2")
-	if err != nil || calls.Load() != 1 || len(result.Releases) != 1 {
+	if err != nil || calls.Load() != 1 || len(result.Releases) != 1 || result.Releases[0].Changes[0].Text != "current" {
 		t.Fatalf("result=%+v err=%v calls=%d", result, err, calls.Load())
 	}
 	written, ok := atomicfile.ReadJSON[cache](filepath.Join(dir, cacheFile))
-	if !ok || !written.CheckedAt.After(oldCheckedAt) || written.ETag != `"catalog-1"` || written.Parser != catalogParser {
+	if !ok || !written.CheckedAt.After(oldCheckedAt) || len(written.Pages) != 1 || written.Pages[0].ETag != `"catalog-1"` || written.Parser != catalogParser {
 		t.Fatalf("conditional refresh did not advance cache: %+v", written)
 	}
 }
@@ -370,31 +397,30 @@ func TestCatalogIsWrittenToItsOwnFile(t *testing.T) {
 }
 
 func TestCatalogFromAnotherParserIsRefetchedWithoutItsETag(t *testing.T) {
-	dir := t.TempDir()
-	stale, err := json.Marshal(cache{
-		CheckedAt: time.Now(),
-		Parser:    catalogParser + 1,
-		ETag:      `"other-parser"`,
-		Releases:  []Release{testRelease("v0.40.0", "kept for the first paint")},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	seedFile(t, dir, cacheFile, string(stale))
-	if got := Cached(dir, "v0.39.0"); got.Latest != "v0.40.0" {
-		t.Fatalf("another parser's releases still paint: %+v", got)
-	}
-
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if got := r.Header.Get("If-None-Match"); got != "" {
 			t.Errorf("If-None-Match = %q, want none: a not-modified answer would keep the other parse", got)
 		}
-		fmt.Fprint(w, `[{"tag_name":"v0.40.0","html_url":"https://github.com/YoanWai/agent-manager/releases/tag/v0.40.0","body":"## What's Changed\n* fix(ui): reparsed"}]`)
+		fmt.Fprint(w, `[{"tag_name":"v0.40.0","html_url":"https://github.com/wainmann/agent-manager/releases/tag/v0.40.0","body":"## What's Changed\n* fix(ui): reparsed"}]`)
 	}))
 	defer server.Close()
 	defer swapReleasesURL(server.URL)()
+
+	dir := t.TempDir()
+	other := []Release{testRelease("v0.40.0", "kept for the first paint")}
+	stale, err := json.Marshal(cache{
+		CheckedAt: time.Now(),
+		Parser:    catalogParser + 1,
+		Pages:     []releasePage{{URL: server.URL, ETag: `"other-parser"`, Releases: other}},
+		Releases:  other,
+	})
+	testenv.Must(t, err)
+	seedFile(t, dir, cacheFile, string(stale))
+	if got := Cached(dir, "v0.39.0"); got.Latest != "v0.40.0" {
+		t.Fatalf("another parser's releases still paint: %+v", got)
+	}
 
 	result, err := Check(context.Background(), dir, "v0.39.0")
 	if err != nil || calls.Load() != 1 {
@@ -430,7 +456,7 @@ func TestLegacyCatalogSeedsTheFirstPaint(t *testing.T) {
 		if got := r.Header.Get("If-None-Match"); got != "" {
 			t.Errorf("If-None-Match = %q, want none", got)
 		}
-		fmt.Fprint(w, `[{"tag_name":"v0.40.0","html_url":"https://github.com/YoanWai/agent-manager/releases/tag/v0.40.0","body":"## What's Changed\n* feat(ui): fetched"}]`)
+		fmt.Fprint(w, `[{"tag_name":"v0.40.0","html_url":"https://github.com/wainmann/agent-manager/releases/tag/v0.40.0","body":"## What's Changed\n* feat(ui): fetched"}]`)
 	}))
 	defer server.Close()
 	defer swapReleasesURL(server.URL)()
@@ -485,7 +511,7 @@ func TestParserOneCatalogPaintsUntilItIsRefetched(t *testing.T) {
 		if got := r.Header.Get("If-None-Match"); got != "" {
 			t.Errorf("If-None-Match = %q, want none: a not-modified answer would keep the parser 1 shape", got)
 		}
-		fmt.Fprint(w, `[{"tag_name":"v0.45.0","html_url":"https://github.com/YoanWai/agent-manager/releases/tag/v0.45.0","body":"## What's Changed\n* feat(ui): reparsed"}]`)
+		fmt.Fprint(w, `[{"tag_name":"v0.45.0","html_url":"https://github.com/wainmann/agent-manager/releases/tag/v0.45.0","body":"## What's Changed\n* feat(ui): reparsed"}]`)
 	}))
 	defer server.Close()
 	defer swapReleasesURL(server.URL)()
@@ -498,7 +524,7 @@ func TestParserOneCatalogPaintsUntilItIsRefetched(t *testing.T) {
 func testRelease(version string, changes ...string) Release {
 	release := Release{
 		Version:      version,
-		URL:          "https://github.com/YoanWai/agent-manager/releases/tag/" + version,
+		URL:          "https://github.com/wainmann/agent-manager/releases/tag/" + version,
 		TotalChanges: len(changes),
 	}
 	for _, text := range changes {
@@ -530,35 +556,31 @@ func seedCache(t *testing.T, dir string, value cache) {
 	t.Helper()
 	value.Parser = catalogParser
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	seedFile(t, dir, cacheFile, string(raw))
 }
 
 func seedFile(t *testing.T, dir, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 }
 
 const legacyCatalogJSON = `{
 	"checked_at": "2099-01-01T00:00:00Z",
 	"latest": "v0.40.0",
-	"url": "https://github.com/YoanWai/agent-manager/releases/tag/v0.40.0",
+	"url": "https://github.com/wainmann/agent-manager/releases/tag/v0.40.0",
 	"etag": "\"legacy-1\"",
 	"releases": [
-		{"version": "v0.40.0", "url": "https://github.com/YoanWai/agent-manager/releases/tag/v0.40.0",
+		{"version": "v0.40.0", "url": "https://github.com/wainmann/agent-manager/releases/tag/v0.40.0",
 		 "highlights": ["Pickers are here"], "thanks": ["@someone asked (#1)"],
 		 "changes": ["UI: A feature · @someone"], "total_changes": 1},
-		{"version": "v0.39.0", "url": "https://github.com/YoanWai/agent-manager/releases/tag/v0.39.0",
+		{"version": "v0.39.0", "url": "https://github.com/wainmann/agent-manager/releases/tag/v0.39.0",
 		 "changes": ["UI: Older"], "total_changes": 1}
 	]
 }`
 
 const parserOneCatalogJSON = `{"checked_at":"2099-01-01T00:00:00+02:00","parser":1,"etag":"W/\"parser-1\"","releases":[` +
-	`{"version":"v0.45.0","url":"https://github.com/YoanWai/agent-manager/releases/tag/v0.45.0",` +
+	`{"version":"v0.45.0","url":"https://github.com/wainmann/agent-manager/releases/tag/v0.45.0",` +
 	`"headline":"A first-run setup","summary":"A fresh install now opens a short setup.",` +
 	"\"highlights\":[\"`agent-manager export` and `import` move settings to another machine.\"]," +
 	`"thanks":["@subbeh built environment profiles (#832, #834)"],` +
@@ -570,7 +592,7 @@ func releaseServer(t *testing.T, calls *atomic.Int32, version string) *httptest.
 		calls.Add(1)
 		fmt.Fprintf(w, `[{"tag_name":%q,"html_url":%q,"body":"## What's Changed\n* fix(ui): refreshed"}]`,
 			version,
-			"https://github.com/YoanWai/agent-manager/releases/tag/"+version,
+			"https://github.com/wainmann/agent-manager/releases/tag/"+version,
 		)
 	}))
 }
@@ -716,7 +738,7 @@ func TestExtractThanksStopsAtTheCap(t *testing.T) {
 func TestCatalogCarriesHighlightsThroughTheCache(t *testing.T) {
 	body := `## Highlights\n- the list can take the whole terminal\n\n## Thank you\n- @pandysp asked for full screen in #357\n\n## What's Changed\n* feat(ui): full screen sessions mode`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, `[{"tag_name":"v0.34.0","html_url":"https://github.com/YoanWai/agent-manager/releases/tag/v0.34.0","body":"%s","draft":false,"prerelease":false}]`, body)
+		fmt.Fprintf(w, `[{"tag_name":"v0.34.0","html_url":"https://github.com/wainmann/agent-manager/releases/tag/v0.34.0","body":"%s","draft":false,"prerelease":false}]`, body)
 	}))
 	defer server.Close()
 	defer swapReleasesURL(server.URL)()
@@ -725,9 +747,7 @@ func TestCatalogCarriesHighlightsThroughTheCache(t *testing.T) {
 	wantHighlights := []Highlight{{Text: "The list can take the whole terminal"}}
 	wantThanks := []Thanks{{Handle: "@pandysp", Group: ThanksBuilt, Text: "asked for full screen in #357"}}
 	fetched, err := Check(context.Background(), dir, "v0.33.0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got := fetched.Releases[0].Highlights; !slices.Equal(got, wantHighlights) {
 		t.Fatalf("fetched highlights = %+v, want %+v", got, wantHighlights)
 	}
@@ -877,7 +897,7 @@ func TestTruncateCountsVisibleCharacters(t *testing.T) {
 func TestCatalogCarriesTheLeadThroughTheCache(t *testing.T) {
 	body := `## v0.40.0\n**Pickers are here!**\n\nA summary with ` + "`ctrl+x`" + `.\n\n## Highlights\n- a highlight\n\n## What's Changed\n* feat(ui): a feature`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, `[{"tag_name":"v0.40.0","html_url":"https://github.com/YoanWai/agent-manager/releases/tag/v0.40.0","body":"%s","draft":false,"prerelease":false}]`, body)
+		fmt.Fprintf(w, `[{"tag_name":"v0.40.0","html_url":"https://github.com/wainmann/agent-manager/releases/tag/v0.40.0","body":"%s","draft":false,"prerelease":false}]`, body)
 	}))
 	defer server.Close()
 	defer swapReleasesURL(server.URL)()
@@ -897,9 +917,7 @@ func TestCatalogFileWinsOverTheLegacyFile(t *testing.T) {
 	seedCache(t, dir, cache{CheckedAt: time.Now(), Releases: []Release{testRelease("v0.41.0", "from the catalog")}})
 	seedFile(t, dir, legacyCacheFile, legacyCatalogJSON)
 	catalogBytes, err := os.ReadFile(filepath.Join(dir, cacheFile))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 
 	if got := Cached(dir, "v0.39.0"); got.Latest != "v0.41.0" || len(got.Releases) != 1 {
 		t.Fatalf("Cached read the legacy file: %+v", got)
@@ -927,6 +945,9 @@ func TestParserNumberPinsTheReleaseShape(t *testing.T) {
 		1: {"version", "url", "headline", "summary", "highlights", "thanks", "changes.kind", "changes.text", "changes.author", "total_changes"},
 		2: {"version", "url", "published_at", "headline", "summary", "highlights.label", "highlights.text", "thanks.handle", "thanks.group", "thanks.text", "thanks.refs", "changes.kind", "changes.scope", "changes.text", "changes.author", "total_changes"},
 	}
+	shapes[3] = shapes[2]
+	shapes[4] = shapes[3]
+	shapes[5] = append([]string{"id"}, append(slices.Clone(shapes[4]), "changes_truncated")...)
 	want, ok := shapes[catalogParser]
 	if !ok {
 		t.Fatalf("catalogParser %d has no pinned shape: list Release's fields under it here", catalogParser)

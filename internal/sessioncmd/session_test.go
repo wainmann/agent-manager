@@ -14,8 +14,10 @@ import (
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/hooks"
+	"github.com/YoanWai/agent-manager/internal/mcpreg"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/google/uuid"
 )
@@ -131,8 +133,12 @@ func testConfigLoader(t *testing.T, doc string) func() (config.Config, error) {
 
 // unwrapExecFixtures drops the sh -c wrapper a POSIX launch needs to exec a
 // two-command fixture whole. A Windows launch types the line into the pane's
-// PowerShell without exec, which runs both commands as written.
-var unwrapExecFixtures = strings.NewReplacer(`sh -c \"`, "", `&& exec cat\"`, "&& cat")
+// PowerShell without exec, which runs both commands as written. PowerShell's
+// cat asks for a path on three lines under the prompt marker, which reads as
+// text in the prompt, so the resting stand-in holds its pane with a sleep.
+var unwrapExecFixtures = strings.NewReplacer(
+	`sh -c \"printf '❯ ' && exec cat\"`, "printf '❯ ' && Start-Sleep 3600",
+	`sh -c \"`, "", `&& exec cat\"`, "&& cat")
 
 func newStoreSessionHarness(t *testing.T) *sessionHarness {
 	t.Helper()
@@ -207,7 +213,11 @@ func newSessionHarness(t *testing.T) *sessionHarness {
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
-	callerDir := t.TempDir()
+	// Panes report the resolved spelling (macOS /private/var, Windows long names, not RUNNER~1).
+	callerDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve caller dir: %v", err)
+	}
 	caller := store.Session{
 		ID:     uuid.NewString()[:8],
 		Name:   "calling-agent",
@@ -251,17 +261,15 @@ func newSessionHarness(t *testing.T) *sessionHarness {
 
 func waitForSessionOutput(t *testing.T, sessions *Sessions, callerID, targetID, marker string) SessionScreen {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		screen, err := sessions.Read(callerID, targetID)
-		if err == nil && strings.Contains(screen.Output, marker) {
-			return screen
-		}
-		time.Sleep(25 * time.Millisecond)
+	var screen SessionScreen
+	var err error
+	if !testenv.WaitFor(3*time.Second, func() bool {
+		screen, err = sessions.Read(callerID, targetID)
+		return err == nil && strings.Contains(screen.Output, marker)
+	}) {
+		t.Fatalf("session never showed %q: output=%q err=%v", marker, screen.Output, err)
 	}
-	screen, err := sessions.Read(callerID, targetID)
-	t.Fatalf("session never showed %q: output=%q err=%v", marker, screen.Output, err)
-	return SessionScreen{}
+	return screen
 }
 
 func TestSessionsListCoversAgentsOnlyAndMarksTheCaller(t *testing.T) {
@@ -287,7 +295,7 @@ func TestSessionsListCoversAgentsOnlyAndMarksTheCaller(t *testing.T) {
 	if !seen[h.caller.ID].Self || seen[created.ID].Self {
 		t.Fatalf("self marking = %+v", listed)
 	}
-	if !seen[created.ID].Running || seen[created.ID].Name != "worker" {
+	if !seen[created.ID].Running || seen[created.ID].Name != "worker" || seen[created.ID].SpawnedBy != h.caller.ID || seen[h.caller.ID].SpawnedBy != "" {
 		t.Fatalf("listed spawn = %+v", seen[created.ID])
 	}
 }
@@ -328,14 +336,60 @@ func TestSessionsWithNoCallerListAndReadButStillRefuseToMessage(t *testing.T) {
 func harnessRuntime(t *testing.T, h *sessionHarness) Runtime {
 	t.Helper()
 	cfg, err := h.sessions.loadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return Runtime{
 		Config:   cfg,
 		Store:    h.store,
 		Driver:   h.driver,
 		Hooks:    hooks.NewManager(h.sessions.configDir),
 		Snapshot: h.store.SetSnapshot,
+	}
+}
+
+// A CLI that stops answering while the manager registers the MCP server must
+// not keep a spawn or a revive from starting the session: it starts without
+// the agent-manager tools and says so in the result.
+func TestSessionsStartThroughAMCPRegistrationThatTimesOut(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	bin := t.TempDir()
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "grok"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	saved := mcpreg.RegistrationTimeout
+	mcpreg.RegistrationTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { mcpreg.RegistrationTimeout = saved })
+
+	h := newSessionHarness(t)
+	h.sessions.loadConfig = testConfigLoader(t, sessionConfig+`
+[clis.slowmcp]
+command = "echo started"
+revive_command = "echo restarted"
+mcp = "grok"
+default_status = "idle"
+`)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "slow", Tool: "slowmcp"})
+	if err != nil {
+		t.Fatalf("Create failed on a registration timeout: %v", err)
+	}
+	if !strings.Contains(created.Warning, "grok MCP registration did not finish within 300ms") {
+		t.Fatalf("created.Warning = %q, want the timeout named", created.Warning)
+	}
+	if !strings.Contains(FormatSession(created), "warning: "+created.Warning) {
+		t.Fatalf("FormatSession = %q, want the warning shown", FormatSession(created))
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "started")
+
+	if _, err := h.sessions.Kill(h.caller.ID, created.ID); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	revived, err := h.sessions.Revive(h.caller.ID, created.ID)
+	if err != nil {
+		t.Fatalf("Revive failed on a registration timeout: %v", err)
+	}
+	if revived.Warning == "" {
+		t.Fatal("revived.Warning is empty, want the timeout named")
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "restarted")
+	if _, err := os.Stat(filepath.Join(hooks.NewManager(h.sessions.configDir).Dir(), "mcp-grok-registered")); !os.IsNotExist(err) {
+		t.Fatalf("a timed-out registration left a marker: %v", err)
 	}
 }

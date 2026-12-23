@@ -9,6 +9,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 	uiconnections "github.com/YoanWai/agent-manager/internal/ui/connections"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
+	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	uiterminal "github.com/YoanWai/agent-manager/internal/ui/terminal"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -42,9 +43,12 @@ type Root interface {
 	// CloseAsker closes the form or card a completed call came from, when
 	// it is still the one that asked.
 	CloseAsker(gen int, asker Asker)
-	// ClearAccepted clears the quick bar a send came from, when it still
-	// holds that draft.
-	ClearAccepted(composerGen int, draft string, closeAfterSend bool)
+	// CloseRename closes the name field a completed rename came from, when
+	// it still holds the name that was sent or names a group.
+	CloseRename(gen int, name string)
+	// RestoreRefused gives a refused prompt back to the quick bar it came
+	// from, unless that bar has moved on to a newer one.
+	RestoreRefused(composerGen int, submission spawn.Submission)
 	ReportErr(text string)
 	ReportDone(text string)
 }
@@ -56,12 +60,23 @@ func New(client *remote.Client, stored []store.Connection) State {
 }
 
 func (s *State) SetList(stored []store.Connection) {
+	list := connectionList(stored)
+	s.Connections.SetList(list)
+	s.Client.SetConnections(list)
+}
+
+func (s *State) AdoptOrder(stored []store.Connection) {
+	list := connectionList(stored)
+	s.Connections.AdoptOrder(list)
+	s.Client.SetConnections(list)
+}
+
+func connectionList(stored []store.Connection) []remote.Connection {
 	list := make([]remote.Connection, len(stored))
 	for i, conn := range stored {
 		list[i] = remote.Connection(conn)
 	}
-	s.Connections.SetList(list)
-	s.Client.SetConnections(list)
+	return list
 }
 
 func (s *State) Row(selection uirail.Selection) (uiconnections.Row, bool) {
@@ -103,6 +118,7 @@ func (s *State) RailHosts() []uirail.Host {
 			host.Sessions = append(host.Sessions, uirail.Session{
 				ID: sess.ID, Name: sess.Name, Tool: sess.Tool, Cwd: sess.Directory,
 				Group: sess.Group, Status: sess.Status, Archived: sess.Archived,
+				Branch: sess.Branch, AgentSessionID: sess.AgentSessionID,
 			})
 		}
 		for _, term := range state.Terminals {
@@ -132,6 +148,7 @@ func Facts(state remote.HostState) uiconnections.Host {
 		host.Sessions = append(host.Sessions, uiconnections.Session{
 			ID: sess.ID, Name: sess.Name, Tool: sess.Tool, Directory: sess.Directory,
 			Group: sess.Group, Status: sess.Status, Archived: sess.Archived,
+			Branch: sess.Branch, AgentSessionID: sess.AgentSessionID,
 		})
 	}
 	for _, term := range state.Snapshot.Terminals {
@@ -174,20 +191,27 @@ func (s *State) PollHost(host string) tea.Cmd {
 	if !s.StartRefresh(host, time.Now()) {
 		return nil
 	}
+	return s.refresh(host)
+}
+
+// Poll refreshes every connection whose own wait has passed. The workspace
+// poll calls it on every pass, off the update path.
+func (s *State) Poll() tea.Cmd {
+	var commands []tea.Cmd
+	now := time.Now()
+	for _, conn := range s.List() {
+		if s.StartPoll(conn.Name, now) {
+			commands = append(commands, s.refresh(conn.Name))
+		}
+	}
+	return tea.Batch(commands...)
+}
+
+func (s *State) refresh(host string) tea.Cmd {
 	client, gen := s.Client, s.Gen()
 	return func() tea.Msg {
 		return RefreshMsg{Host: host, Gen: gen, State: Facts(client.Refresh(context.Background(), host))}
 	}
-}
-
-// Poll refreshes every connection that has no refresh in flight. It rides
-// the workspace poll, off the update path.
-func (s *State) Poll() tea.Cmd {
-	var commands []tea.Cmd
-	for _, conn := range s.List() {
-		commands = append(commands, s.PollHost(conn.Name))
-	}
-	return tea.Batch(commands...)
 }
 
 // Follow tracks the selected row: a remote session or terminal it has not
@@ -216,7 +240,7 @@ func (s *State) Read() tea.Cmd {
 	}
 	client := s.Client
 	return func() tea.Msg {
-		text, err := client.ReadScreen(context.Background(), read.Ref, read.Terminal)
+		text, err := client.ReadScreen(read.Ctx, read.Ref, read.Terminal)
 		return PreviewMsg{Read: read, Text: text, Err: err}
 	}
 }
@@ -238,7 +262,11 @@ func (s *State) Route(root Root, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		root.RebuildRows()
-		return root.SyncPreview(), true
+		var owed tea.Cmd
+		if s.TakeOwed(msg.Host) {
+			owed = s.PollHost(msg.Host)
+		}
+		return tea.Batch(root.SyncPreview(), owed), true
 
 	case PreviewMsg:
 		s.Preview.Apply(msg.Read, msg.Text, msg.Err)
@@ -265,16 +293,24 @@ func (s *State) attachReady(root Root, msg AttachReadyMsg) tea.Cmd {
 }
 
 // attachDone reports how the attach ended and picks the host and its screen
-// back up.
+// back up. A key the host asked for and a failure on the way back share the
+// one status line.
 func (s *State) attachDone(root Root, msg AttachDoneMsg) tea.Cmd {
 	key, err := remote.AttachKey(msg.Err)
+	note := ""
+	switch key {
+	case "review":
+		note = "review opens only for sessions on this machine, not yet for one on " + msg.Host
+	case "editor":
+		note = "the editor opens only for sessions on this machine, not yet for one on " + msg.Host
+	}
 	switch {
+	case err != nil && note != "":
+		root.ReportErr(note + "; " + err.Error())
 	case err != nil:
 		root.ReportErr(msg.Host + ": attach ended: " + err.Error())
-	case key == "review":
-		root.ReportErr("review opens only for sessions on this machine, not yet for one on " + msg.Host)
-	case key == "editor":
-		root.ReportErr("the editor opens only for sessions on this machine, not yet for one on " + msg.Host)
+	case note != "":
+		root.ReportErr(note)
 	}
 	return tea.Batch(s.PollHost(msg.Host), s.Read())
 }

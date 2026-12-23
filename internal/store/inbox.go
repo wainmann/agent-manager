@@ -24,6 +24,13 @@ type InboxMessage struct {
 	ClaimedAt   time.Time
 	DeliveredAt time.Time
 	DroppedAt   time.Time
+	// UnsubmittedAt is set on a dropped message whose paste was last seen
+	// unsent in the recipient's composer, or whose recipient came to rest
+	// without a turn on it.
+	UnsubmittedAt time.Time
+	// SubmittedAt is when a message still waiting on its recipient's turn
+	// was sent with Enter. It is zero again once that wait is settled.
+	SubmittedAt time.Time
 	ReadAt      time.Time
 }
 
@@ -33,8 +40,6 @@ type InboxLimits struct {
 	RateCap      int
 	RateWindow   time.Duration
 	DedupeWindow time.Duration
-	PairCap      int
-	PairWindow   time.Duration
 }
 
 var DefaultInboxLimits = InboxLimits{
@@ -42,8 +47,6 @@ var DefaultInboxLimits = InboxLimits{
 	RateCap:      5,
 	RateWindow:   time.Minute,
 	DedupeWindow: 10 * time.Minute,
-	PairCap:      8,
-	PairWindow:   10 * time.Minute,
 }
 
 // PollerHeartbeatKey is stamped by the manager while it polls. A session
@@ -130,7 +133,6 @@ var (
 	ErrInboxFull        = errors.New("the recipient's queue is full; wait for it to read what is already queued")
 	ErrInboxRateLimited = errors.New("too many messages to this session in the last minute")
 	ErrInboxDuplicate   = errors.New("an identical message is already queued or was just sent")
-	ErrInboxPairLimited = errors.New("these two sessions have exchanged too many messages recently; wait before sending again")
 )
 
 // Enqueue appends one message. Every limit rides the INSERT itself, so a
@@ -139,7 +141,6 @@ func (s *Store) Enqueue(msg InboxMessage, limits InboxLimits) (int64, error) {
 	sentAt := encodeTime(msg.SentAt)
 	rateFrom := encodeTime(msg.SentAt.Add(-limits.RateWindow))
 	dedupeFrom := encodeTime(msg.SentAt.Add(-limits.DedupeWindow))
-	pairFrom := encodeTime(msg.SentAt.Add(-limits.PairWindow))
 	res, err := s.db.Exec(`
 INSERT INTO session_inbox (session_id, sender_id, sender_name, body, fingerprint, sent_at)
 SELECT ?, ?, ?, ?, ?, ?
@@ -148,17 +149,11 @@ WHERE (SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND delivered_at 
   AND NOT EXISTS (
     SELECT 1 FROM session_inbox
      WHERE session_id = ? AND sender_id = ? AND fingerprint = ? AND sent_at >= ?
-  )
-  AND (? < 1 OR (
-    SELECT COUNT(*) FROM session_inbox
-     WHERE sent_at >= ?
-       AND ((session_id = ? AND sender_id = ?) OR (session_id = ? AND sender_id = ?))
-  ) < ?)`,
+  )`,
 		msg.SessionID, msg.SenderID, msg.SenderName, msg.Body, msg.Fingerprint, sentAt,
 		msg.SessionID, limits.QueueCap,
 		msg.SessionID, msg.SenderID, rateFrom, limits.RateCap,
-		msg.SessionID, msg.SenderID, msg.Fingerprint, dedupeFrom,
-		limits.PairCap, pairFrom, msg.SessionID, msg.SenderID, msg.SenderID, msg.SessionID, limits.PairCap)
+		msg.SessionID, msg.SenderID, msg.Fingerprint, dedupeFrom)
 	if err != nil {
 		return 0, err
 	}
@@ -200,33 +195,20 @@ func (s *Store) rejectedEnqueue(msg InboxMessage, limits InboxLimits) error {
 	if duplicate > 0 {
 		return ErrInboxDuplicate
 	}
-	if limits.PairCap > 0 {
-		var pair int
-		if err := s.db.QueryRow(
-			`SELECT COUNT(*) FROM session_inbox
-			  WHERE sent_at >= ?
-			    AND ((session_id = ? AND sender_id = ?) OR (session_id = ? AND sender_id = ?))`,
-			encodeTime(msg.SentAt.Add(-limits.PairWindow)),
-			msg.SessionID, msg.SenderID, msg.SenderID, msg.SessionID).Scan(&pair); err != nil {
-			return err
-		}
-		if pair >= limits.PairCap {
-			return ErrInboxPairLimited
-		}
-	}
 	return errors.New("message was not queued")
 }
 
-// HeadMessage returns the oldest message still waiting for delivery.
+// HeadMessage returns the oldest message still waiting: for delivery, or
+// for the turn that settles one sent with Enter.
 func (s *Store) HeadMessage(sessionID string) (InboxMessage, bool, error) {
 	msg := InboxMessage{SessionID: sessionID}
-	var sentAt, claimedAt int64
+	var sentAt, claimedAt, submittedAt int64
 	err := s.db.QueryRow(`
-SELECT id, sender_id, sender_name, body, fingerprint, sent_at, claimed_at
+SELECT id, sender_id, sender_name, body, fingerprint, sent_at, claimed_at, submitted_at
   FROM session_inbox
- WHERE session_id = ? AND delivered_at = 0
+ WHERE session_id = ? AND (delivered_at = 0 OR submitted_at != 0)
  ORDER BY id LIMIT 1`, sessionID).
-		Scan(&msg.ID, &msg.SenderID, &msg.SenderName, &msg.Body, &msg.Fingerprint, &sentAt, &claimedAt)
+		Scan(&msg.ID, &msg.SenderID, &msg.SenderName, &msg.Body, &msg.Fingerprint, &sentAt, &claimedAt, &submittedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return InboxMessage{}, false, nil
 	}
@@ -235,11 +217,10 @@ SELECT id, sender_id, sender_name, body, fingerprint, sent_at, claimed_at
 	}
 	msg.SentAt = decodeTime(sentAt)
 	msg.ClaimedAt = decodeTime(claimedAt)
+	msg.SubmittedAt = decodeTime(submittedAt)
 	return msg, true, nil
 }
 
-// ClaimMessage takes ownership of one message before it is typed. A
-// concurrent append cannot invalidate this compare-and-set the way it can
 // invalidate the pending-input one, because the guard is a single row.
 func (s *Store) ClaimMessage(id int64, at time.Time) (bool, error) {
 	res, err := s.db.Exec(
@@ -250,6 +231,37 @@ func (s *Store) ClaimMessage(id int64, at time.Time) (bool, error) {
 	}
 	affected, err := res.RowsAffected()
 	return affected == 1, err
+}
+
+// MarkSubmitted records a claimed message sent with Enter to a recipient
+// that reports its turns, which may still turn it away. It is stamped
+// delivered as well, at the time it was sent: that is how a manager from
+// before this state reads it, and what it turns out to be unless
+// RetireSubmitted says otherwise.
+func (s *Store) MarkSubmitted(id int64, at time.Time) error {
+	stamp := encodeTime(at)
+	_, err := s.db.Exec(
+		`UPDATE session_inbox SET delivered_at = ?, submitted_at = ? WHERE id = ? AND claimed_at != 0 AND delivered_at = 0`,
+		stamp, stamp, id)
+	return err
+}
+
+// ConfirmSubmitted settles a submitted message as delivered, which its
+// delivery stamp already says.
+func (s *Store) ConfirmSubmitted(id int64) error {
+	_, err := s.db.Exec(`UPDATE session_inbox SET submitted_at = 0 WHERE id = ? AND submitted_at != 0`, id)
+	return err
+}
+
+// RetireSubmitted settles a submitted message as unsubmitted: its recipient
+// came to rest without a turn on it. It is dropped as well, as
+// MarkUnsubmitted drops a paste left in the composer.
+func (s *Store) RetireSubmitted(id int64, at time.Time) error {
+	stamp := encodeTime(at)
+	_, err := s.db.Exec(
+		`UPDATE session_inbox SET dropped_at = ?, unsubmitted_at = ?, submitted_at = 0 WHERE id = ? AND submitted_at != 0`,
+		stamp, stamp, id)
+	return err
 }
 
 func (s *Store) MarkDelivered(id int64, at time.Time) error {
@@ -271,6 +283,17 @@ func (s *Store) MarkDropped(id int64, at time.Time) error {
 	return err
 }
 
+// MarkUnsubmitted retires a message whose paste reached the composer and
+// was last seen there unsent. It is dropped as well, so a manager from
+// before this state reads it as dropped and never types it again.
+func (s *Store) MarkUnsubmitted(id int64, at time.Time) error {
+	stamp := encodeTime(at)
+	_, err := s.db.Exec(
+		`UPDATE session_inbox SET delivered_at = ?, dropped_at = ?, unsubmitted_at = ? WHERE id = ? AND delivered_at = 0`,
+		stamp, stamp, stamp, id)
+	return err
+}
+
 // MarkRead acks every message a session received from one sender. A reply
 // is the ack: the recipient answering proves it read them. A dropped
 // message was never in front of it to read.
@@ -286,11 +309,11 @@ UPDATE session_inbox SET read_at = ?
 // confirm delivery without reading the recipient's screen.
 func (s *Store) Message(id int64, senderID string) (InboxMessage, error) {
 	msg := InboxMessage{ID: id, SenderID: senderID}
-	var sentAt, claimedAt, deliveredAt, droppedAt, readAt int64
+	var sentAt, claimedAt, deliveredAt, droppedAt, unsubmittedAt, submittedAt, readAt int64
 	err := s.db.QueryRow(`
-SELECT session_id, sender_name, body, fingerprint, sent_at, claimed_at, delivered_at, dropped_at, read_at
+SELECT session_id, sender_name, body, fingerprint, sent_at, claimed_at, delivered_at, dropped_at, unsubmitted_at, submitted_at, read_at
   FROM session_inbox WHERE id = ? AND sender_id = ?`, id, senderID).
-		Scan(&msg.SessionID, &msg.SenderName, &msg.Body, &msg.Fingerprint, &sentAt, &claimedAt, &deliveredAt, &droppedAt, &readAt)
+		Scan(&msg.SessionID, &msg.SenderName, &msg.Body, &msg.Fingerprint, &sentAt, &claimedAt, &deliveredAt, &droppedAt, &unsubmittedAt, &submittedAt, &readAt)
 	if err != nil {
 		return InboxMessage{}, err
 	}
@@ -298,16 +321,19 @@ SELECT session_id, sender_name, body, fingerprint, sent_at, claimed_at, delivere
 	msg.ClaimedAt = decodeTime(claimedAt)
 	msg.DeliveredAt = decodeTime(deliveredAt)
 	msg.DroppedAt = decodeTime(droppedAt)
+	msg.UnsubmittedAt = decodeTime(unsubmittedAt)
+	msg.SubmittedAt = decodeTime(submittedAt)
 	msg.ReadAt = decodeTime(readAt)
 	return msg, nil
 }
 
 // QueuedCount is how many messages a session has waiting, which the sender
-// reports as a queue position and the list view shows as a badge.
+// reports as a queue position and the list view shows as a badge. One still
+// waiting on its recipient's turn counts: the next waits behind it.
 func (s *Store) QueuedCount(sessionID string) (int, error) {
 	var queued int
 	err := s.db.QueryRow(
-		`SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND delivered_at = 0`,
+		`SELECT COUNT(*) FROM session_inbox WHERE session_id = ? AND (delivered_at = 0 OR submitted_at != 0)`,
 		sessionID).Scan(&queued)
 	return queued, err
 }
@@ -326,7 +352,7 @@ SELECT EXISTS(SELECT 1 FROM session_inbox WHERE session_id = ? AND sender_id = ?
 // poller's per-tick refresh.
 func (s *Store) QueuedCounts() (map[string]int, error) {
 	rows, err := s.db.Query(
-		`SELECT session_id, COUNT(*) FROM session_inbox WHERE delivered_at = 0 GROUP BY session_id`)
+		`SELECT session_id, COUNT(*) FROM session_inbox WHERE delivered_at = 0 OR submitted_at != 0 GROUP BY session_id`)
 	if err != nil {
 		return nil, err
 	}

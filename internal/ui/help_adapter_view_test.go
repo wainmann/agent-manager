@@ -9,8 +9,12 @@ import (
 	"github.com/YoanWai/agent-manager/internal/diff"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
+	"github.com/YoanWai/agent-manager/internal/tmux"
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
 	uihelp "github.com/YoanWai/agent-manager/internal/ui/help"
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
+	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	uireview "github.com/YoanWai/agent-manager/internal/ui/review"
 	uistartup "github.com/YoanWai/agent-manager/internal/ui/startup"
 	uisurface "github.com/YoanWai/agent-manager/internal/ui/surface"
@@ -21,6 +25,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func typeHelpSearch(m *Model, query string, finish bool) {
@@ -64,6 +70,30 @@ func TestHelpArrowStepRowsFollowSetting(t *testing.T) {
 				t.Errorf("arrow step enabled = %v: %q in %q = %v", enabled, row.key, row.title, got)
 			}
 		}
+	}
+}
+
+// The attached ← row follows the host the selected row attaches on, so a
+// Windows manager names it for a session on a Linux or macOS host.
+func TestHelpAttachedBackFollowsTheSelectedRowsHost(t *testing.T) {
+	m := connectedModel(t, &fakeSSH{})
+	m.prefs.arrowStep, m.prefs.arrowAttach = true, true
+	host := helpHost{m}
+	m.rail.Focus(boxSession("s1"))
+	if !host.KeyTables().AttachedBack {
+		t.Error("a remote row should name the attached ←")
+	}
+	m.rail.Focus(uirail.Selection{Kind: uirail.GroupRow})
+	if selection, _ := m.rail.Selected(); selection.Remote() {
+		t.Fatalf("selection %+v, want a local row", selection)
+	}
+	if got := host.KeyTables().AttachedBack; got != tmux.AttachedPromptHead {
+		t.Errorf("local row AttachedBack = %v, want this platform's %v", got, tmux.AttachedPromptHead)
+	}
+	m.prefs.arrowAttach = false
+	m.rail.Focus(boxSession("s1"))
+	if host.KeyTables().AttachedBack {
+		t.Error("→ focus should keep ← to focus on a remote row too")
 	}
 }
 
@@ -137,6 +167,8 @@ func TestHelpContentAndLayout(t *testing.T) {
 		{name: "search_ime", model: helpModel(), assertCursor: true},
 		{name: "review", model: helpModel()},
 		{name: "narrow_error", model: helpModel()},
+		{name: "global_compatible", model: helpModel()},
+		{name: "search_ime_compatible", model: helpModel(), assertCursor: true},
 	}
 	tests[1].model.layout.width, tests[1].model.layout.height = 100, 28
 	tests[1].model.focus.imeCursor = &uiframe.CursorAnchor{}
@@ -146,12 +178,16 @@ func TestHelpContentAndLayout(t *testing.T) {
 	tests[3].model.errBar = errBar{text: "refresh failed"}
 	typeHelpSearch(tests[3].model, "zzzz", true)
 
+	tests[4].model.prefs.glyphMode = presentation.GlyphModeBasic
+	tests[5].model.prefs.glyphMode = presentation.GlyphModeBasic
+	tests[5].model.layout.width, tests[5].model.layout.height = 100, 28
+	tests[5].model.focus.imeCursor = &uiframe.CursorAnchor{}
+	typeHelpSearch(tests[5].model, "中文", false)
+
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			golden, err := os.ReadFile(filepath.Join("testdata", "help", test.name+".txt"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			got := readableHelpFrame(preparedView(test.model))
 			want := strings.TrimSuffix(string(golden), "\n")
 			if got != want {
@@ -385,8 +421,8 @@ func TestHelpModeOwnsKeysBeforeListOverlays(t *testing.T) {
 func TestHelpContextForwardsCustomSessionAndListTablesThroughView(t *testing.T) {
 	m := helpModel()
 	m.layout.height = 160
-	m.services.listKeys = m.services.listKeys.With(keybind.NewSession, bindingOf(t, "N"))
-	m.services.keys = sessionOf(t, []string{"f9"}, []string{"ctrl+g"}, []string{"alt+e"})
+	m.services.listKeys = m.services.listKeys.With(keybind.NewSession, keybindtest.Binding(t, "N"))
+	m.services.keys = keybindtest.Session(t, []string{"f9"}, []string{"ctrl+g"}, []string{"alt+e"})
 	frame := ansi.Strip(preparedView(m))
 	hasRow := func(key, description string) bool {
 		for _, line := range strings.Split(frame, "\n") {
@@ -559,7 +595,7 @@ func helpOpen(m *Model) bool {
 
 func TestHelpCloseFollowsSavedBindingWithoutStealingSearch(t *testing.T) {
 	m := helpModel()
-	m.services.listKeys = m.services.listKeys.With(keybind.Help, bindingOf(t, "H", "f2"))
+	m.services.listKeys = m.services.listKeys.With(keybind.Help, keybindtest.Binding(t, "H", "f2"))
 	m.handleKey(runeKey("?"))
 	if !m.helpOpen() {
 		t.Fatal("old help binding closed dialog")
@@ -575,7 +611,7 @@ func TestHelpCloseFollowsSavedBindingWithoutStealingSearch(t *testing.T) {
 		t.Fatal("saved help binding did not close dialog")
 	}
 	m.openHelp()
-	m.services.listKeys = m.services.listKeys.With(keybind.Help, bindingOf(t))
+	m.services.listKeys = m.services.listKeys.With(keybind.Help, keybindtest.Binding(t))
 	m.handleKey(runeKey("?"))
 	if !m.helpOpen() {
 		t.Fatal("disabled help binding retained old alias")
@@ -592,7 +628,7 @@ func TestHelpCloseFollowsSavedBindingWithoutStealingSearch(t *testing.T) {
 
 func TestHelpToggleDoesNotOverrideDocs(t *testing.T) {
 	m := helpModel()
-	m.services.listKeys = m.services.listKeys.With(keybind.Help, bindingOf(t, "o"))
+	m.services.listKeys = m.services.listKeys.With(keybind.Help, keybindtest.Binding(t, "o"))
 	_, cmd := m.handleKey(runeKey("o"))
 	if !m.helpOpen() || cmd == nil {
 		t.Fatal("toggle stole local docs action")

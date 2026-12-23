@@ -66,8 +66,12 @@ func (s *Saved) Click(h surface.Host, line int) tea.Cmd {
 }
 
 func (s *Saved) Wheel(_ surface.Host, arrow tea.KeyMsg) tea.Cmd {
-	cmd, _ := s.list.Key(arrow)
-	return cmd
+	step := 1
+	if arrow.Type == tea.KeyUp {
+		step = -1
+	}
+	s.list.Wheel(step)
+	return nil
 }
 
 // View is the list's card, which takes the frame while it is up.
@@ -78,7 +82,7 @@ func (s *Saved) View(h surface.Host, _ string) string {
 	return h.CardSized(width, "saved prompts", strings.Join(lines, "\n"), [][2]string{{"↵", "paste"}, {"esc", "close"}})
 }
 
-func (s *Saved) Footer() [][2]string { return s.list.Hint("paste", "close") }
+func (s *Saved) Footer() [][2]string { return s.list.Hint("paste", "close", s.styles.GlyphMode) }
 
 func (s *Saved) Owner() surface.Owner { return surface.Manager }
 

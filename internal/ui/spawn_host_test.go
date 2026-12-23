@@ -3,6 +3,14 @@ package ui
 import (
 	"errors"
 
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
 	"github.com/YoanWai/agent-manager/internal/config"
 	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
@@ -10,11 +18,8 @@ import (
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-	"os"
-	"path/filepath"
-	"strings"
-	"sync"
-	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestDefaultToolFallsBackWhenSettingStale(t *testing.T) {
@@ -129,7 +134,7 @@ func TestSpawnWorktreeBranchesFromTheGroupBase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if got, want := gitOutput(t, sessions[0].Cwd, "rev-parse", "HEAD"), gitOutput(t, repo, "rev-parse", "develop"); got != want {
+	if got, want := testenv.GitOutput(t, sessions[0].Cwd, "rev-parse", "HEAD"), testenv.GitOutput(t, repo, "rev-parse", "develop"); got != want {
 		t.Fatalf("worktree starts at %s, want the inherited base develop at %s", got, want)
 	}
 }
@@ -159,7 +164,7 @@ func TestFormShowsAndFetchesTheWorktreeBase(t *testing.T) {
 		t.Fatalf("form should name the base while it fetches, got %q", view)
 	}
 	m.recordBaseFetch(next().(uilaunch.BaseFetchedMsg))
-	if got, want := gitOutput(t, clone, "rev-parse", "origin/main"), gitOutput(t, remote, "rev-parse", "HEAD"); got != want {
+	if got, want := testenv.GitOutput(t, clone, "rev-parse", "origin/main"), testenv.GitOutput(t, remote, "rev-parse", "HEAD"); got != want {
 		t.Fatalf("origin/main = %s after the fetch, want %s", got, want)
 	}
 	// The repo answer lasts worktreeLookupTTL, which a slow fetch can
@@ -179,7 +184,7 @@ func TestSettingsFetchOnSpawnTurnsTheFetchOff(t *testing.T) {
 	clone := filepath.Join(t.TempDir(), "clone")
 	runGit(t, remote, "clone", "-q", remote, clone)
 	runGit(t, remote, "commit", "-q", "--allow-empty", "-m", "after the clone")
-	cached := gitOutput(t, clone, "rev-parse", "origin/main")
+	cached := testenv.GitOutput(t, clone, "rev-parse", "origin/main")
 
 	m.openSettings()
 	for m.settingsCard().State().Field != uisettings.FieldBaseFetch {
@@ -209,7 +214,7 @@ func TestSettingsFetchOnSpawnTurnsTheFetchOff(t *testing.T) {
 	if view := m.viewForm(); !strings.Contains(view, "origin/main (auto)") || strings.Contains(view, "fetch") {
 		t.Fatalf("the base row should name the base alone, got %q", view)
 	}
-	if got := gitOutput(t, clone, "rev-parse", "origin/main"); got != cached {
+	if got := testenv.GitOutput(t, clone, "rev-parse", "origin/main"); got != cached {
 		t.Fatalf("origin/main moved to %s with the fetch off, want %s", got, cached)
 	}
 }
@@ -231,8 +236,13 @@ func TestFormMarksAFailedBaseFetch(t *testing.T) {
 	m.handleMsg(m.formWorktreeProbeCmd(false)())
 	next := m.recordBaseFetch(m.refreshSpawnBase()().(uilaunch.BaseFetchedMsg))
 	m.recordBaseFetch(next().(uilaunch.BaseFetchedMsg))
+	dir := m.formSpawnDir()
+	answer := m.ledger.spawner.WorktreeRepos[dir]
+	answer.At = time.Now().Add(-24 * time.Hour)
+	m.ledger.spawner.WorktreeRepos[dir] = answer
+
 	if view := m.viewForm(); !strings.Contains(view, "origin/main (auto) · fetch failed") {
-		t.Fatalf("form should say the base was not refreshed, got %q", view)
+		t.Fatalf("form should say the base was not refreshed, got %q (repo=%+v fetch=%+v)", view, answer, m.ledger.spawner.BaseFetch(dir, m.groupBase(m.selectedGroupPath())))
 	}
 }
 
@@ -361,35 +371,65 @@ func TestFormLastWorktreeYieldsToGroupDefault(t *testing.T) {
 	}
 }
 
-func TestFormHiddenLastToolFallsBackToSettings(t *testing.T) {
+func TestFormHiddenLastToolFallsBackToFirstEnabled(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	m.openForm()
 	pickFormTool(t, m, "ready-tool")
 	m.form().SeedWorktree(true)
 	submitFormSession(t, m, "first")
-	if err := m.services.store.SetHiddenTools(map[string]bool{"ready-tool": true}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetHiddenTools(map[string]bool{"ready-tool": true}))
 
 	m.applyTestMsg(t, m.openForm()())
 	if got := m.form().Tool(); got != "claude" {
-		t.Fatalf("hidden last tool should fall back to settings, got %q", got)
+		t.Fatalf("hidden last tool should fall back to the first enabled CLI, got %q", got)
 	}
 	if m.form().Worktree() {
 		t.Fatal("hidden last tool should fall back to the settings worktree default")
 	}
 }
 
-func TestSettingsDefaultIgnoresLastSpawn(t *testing.T) {
+func TestLastSpawnToolBecomesSettingsDefault(t *testing.T) {
 	m := buildModel(t)
 	m.openForm()
 	pickFormTool(t, m, "ready-tool")
 	submitFormSession(t, m, "first")
 
+	if tool, err := m.services.store.DefaultTool(); err != nil || tool != "ready-tool" {
+		t.Fatalf("stored default tool = %q, %v; want the last spawn, ready-tool", tool, err)
+	}
 	m.openSettings()
-	if got := m.settingsCard().State().ToolNames[m.settingsCard().State().ToolIndex]; got != "claude" {
-		t.Fatalf("settings default tool = %q, want stored default", got)
+	if got := m.settingsCard().State().ToolNames[m.settingsCard().State().ToolIndex]; got != "ready-tool" {
+		t.Fatalf("settings default tool = %q, want the last spawn", got)
+	}
+
+	_, close := m.closeSettings()
+	m.applyCmd(t, close)
+	testenv.Must(t, m.services.store.SetDefaultTool("claude"))
+	m.applyTestMsg(t, m.openForm()())
+	if got := m.form().Tool(); got != "claude" {
+		t.Fatalf("form tool = %q, want the default changed in settings after the spawn", got)
+	}
+}
+
+func TestQuickSpawnToolBecomesSettingsDefault(t *testing.T) {
+	m := buildModel(t)
+	testenv.Must(t, m.services.store.CreateGroup("backend", t.TempDir()))
+	m.applyCmd(t, m.refreshCmd())
+	m.selectGroupRow(t, "backend")
+	m.openQuickMode()
+	setQuickTool(m, slices.Index(quickTools(m), "ready-tool"))
+	m.quick().Input.SetValue("build it")
+	_, cmd := m.submitQuick()
+	m.applyCmd(t, cmd)
+
+	if tool, err := m.services.store.DefaultTool(); err != nil || tool != "ready-tool" {
+		t.Fatalf("stored default tool = %q, %v; want the quick bar spawn, ready-tool", tool, err)
+	}
+	m.closeQuick()
+	m.openQuickMode()
+	if got := m.quick().Tool(); got != "ready-tool" {
+		t.Fatalf("reopened quick bar tool = %q, want the last spawn", got)
 	}
 }
 
@@ -457,9 +497,7 @@ func TestWorktreeCapabilityExpiresSoAFreshRepoIsSeen(t *testing.T) {
 	root := t.TempDir()
 	dir, seed := filepath.Join(root, "repo"), filepath.Join(root, "seed")
 	for _, path := range []string{dir, seed} {
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(path, 0o755))
 	}
 	// git init can outlast worktreeLookupTTL on Windows, so the repo is built
 	// before the answer is cached and only moved into place after.
@@ -470,9 +508,7 @@ func TestWorktreeCapabilityExpiresSoAFreshRepoIsSeen(t *testing.T) {
 	if capable, known := m.cachedWorktreeCapability(dir); !known || capable {
 		t.Fatalf("plain directory cache = capable %t known %t", capable, known)
 	}
-	if err := os.Rename(filepath.Join(seed, ".git"), filepath.Join(dir, ".git")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Rename(filepath.Join(seed, ".git"), filepath.Join(dir, ".git")))
 	if capable, known := m.cachedWorktreeCapability(dir); !known || capable {
 		t.Fatalf("fresh cache changed without a probe: capable %t known %t", capable, known)
 	}
@@ -567,9 +603,7 @@ func TestFormWorktreeStaysOnInRepoDir(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(repo, 0o755))
 	initGitRepo(t, repo)
 	if err := m.services.store.SetSetting(uisettings.WorktreeSetting, "on"); err != nil {
 		t.Fatalf("set setting: %v", err)
@@ -601,5 +635,111 @@ func TestSpawnBasePreviewNamesAFailedLookup(t *testing.T) {
 	m.recordBaseFetch(uilaunch.BaseFetchedMsg{Key: key})
 	if got := ansi.Strip(m.spawnBaseLabel(key.Dir, "")); got != "HEAD (auto)" {
 		t.Fatalf("label = %q, want HEAD (auto) when the repo names no default", got)
+	}
+}
+
+// A spawn accepted right before a quit completes during the drain and its
+// pick must still reach the store; a save enqueued then is the quit's
+// causal followup, not user work a drain refuses.
+func TestQuitDrainsTheSpawnedDefaultToolSave(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openForm()
+	pickFormTool(t, m, "ready-tool")
+	m.form().SetName("first")
+	m.form().SetDir(t.TempDir())
+	// The submit command runs the queued spawn, so the test leaves it
+	// unrun and the quit below drains a spawn in flight.
+	_, _ = m.submitForm()
+	if m.effects.Main.Active == nil {
+		t.Fatal("the spawn is not on the lane")
+	}
+	_, _ = m.requestQuit()
+	m.drainEffects(t)
+	if len(m.effects.Main.Pending) != 0 {
+		t.Fatal("quit accepted new user work")
+	}
+	if _, ok := m.nextEffectCmd()().(tea.QuitMsg); !ok {
+		t.Fatal("drained queue did not quit")
+	}
+	if tool, err := m.services.store.DefaultTool(); err != nil || tool != "ready-tool" {
+		t.Fatalf("stored default tool after quit = %q, %v; want the completed spawn, ready-tool", tool, err)
+	}
+}
+
+// A failed save reconciles the cache to the store only while its own pick is
+// still the newest: a newer pick owns the cache, and a failed readback knows
+// nothing to reconcile it to.
+func TestFailedChoiceSaveOnlyReconcilesItsOwnPick(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	key := uisettings.DefaultToolSetting
+	m.saveChoiceSetting(key, "opencode")
+	m.saveChoiceSetting(key, "claude")
+	newest := m.settings.ChoiceGen[key]
+	saveErr := errors.New("disk full")
+
+	m.applyChoiceSave(
+		uilaunch.ChoiceSaveRequest{Key: key, Value: "opencode", Generation: newest - 1},
+		uilaunch.ChoiceSaveResult{Stored: "opencode", Valid: true}, saveErr)
+	if got := m.settings.Cache.Value(key); got != "claude" {
+		t.Fatalf("cached %s = %q after a stale failure, want the newer pick claude", key, got)
+	}
+
+	m.applyChoiceSave(
+		uilaunch.ChoiceSaveRequest{Key: key, Value: "claude", Generation: newest},
+		uilaunch.ChoiceSaveResult{}, saveErr)
+	if got := m.settings.Cache.Value(key); got != "claude" {
+		t.Fatalf("cached %s = %q after a failed readback, want the pick kept", key, got)
+	}
+
+	m.applyChoiceSave(
+		uilaunch.ChoiceSaveRequest{Key: key, Value: "claude", Generation: newest},
+		uilaunch.ChoiceSaveResult{Stored: "codex", Valid: true}, saveErr)
+	if got := m.settings.Cache.Value(key); got != "codex" {
+		t.Fatalf("cached %s = %q, want the stored codex after the failure read back", key, got)
+	}
+}
+
+// Each pick starts a generation of its own, so a completion can tell which
+// one it belongs to.
+func TestChoiceSaveStampsANewGeneration(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	key := uisettings.DefaultToolSetting
+	before := m.settings.ChoiceGen[key]
+	m.saveChoiceSetting(key, "claude")
+	m.saveChoiceSetting(key, "opencode")
+	if got := m.settings.ChoiceGen[key]; got != before+2 {
+		t.Fatalf("generation = %d, want %d after two picks", got, before+2)
+	}
+}
+
+// A Settings save that replaces default_tool outranks a picker save still on
+// the lane: the picker's failed completion must not restore the older pick.
+func TestSettingsSaveOutranksAPendingPickerSave(t *testing.T) {
+	m := buildModel(t)
+	key := uisettings.DefaultToolSetting
+	m.saveChoiceSetting(key, "opencode")
+	picker := m.settings.ChoiceGen[key]
+
+	m.openSettings()
+	d := m.settingsCard().State()
+	d.Field = uisettings.FieldTool
+	m.cycleSetting(1)
+	chosen := d.ToolNames[d.ToolIndex]
+	if chosen == "opencode" {
+		t.Fatalf("settings row picked %q, want a tool the picker did not choose", chosen)
+	}
+	m.applyCmd(t, m.captureSettingsSave(d, true, false))
+	if got := m.settings.Cache.Value(key); got != chosen {
+		t.Fatalf("cached %s = %q, want the settings pick %q", key, got, chosen)
+	}
+
+	m.applyChoiceSave(
+		uilaunch.ChoiceSaveRequest{Key: key, Value: "opencode", Generation: picker},
+		uilaunch.ChoiceSaveResult{Stored: "opencode", Valid: true}, errors.New("disk full"))
+	if got := m.settings.Cache.Value(key); got != chosen {
+		t.Fatalf("cached %s = %q after the stale picker failure, want %q", key, got, chosen)
 	}
 }

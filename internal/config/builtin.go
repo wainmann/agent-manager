@@ -21,6 +21,7 @@ const builtinCLIs = `# Rules are matched top-down against the visible pane text 
 
 [clis.claude]
 command = "claude"
+icon = "\uEC82"
 session_report = "claude"
 # revive (v) launches a new session with this id, so it can later resume
 # that exact conversation regardless of what else ran in the directory
@@ -45,14 +46,21 @@ chrome_line = "^\\s*[─q]{4,}.*$|^[\\s─q]*$|^\\s*✔ Update installed · Rest
 # a prompt echo or queued message owns its wrapped rows and the send-now
 # hint; the spinner owns the tip, effort badge and notices drawn under it;
 # the welcome logo owns the version, model and directory beside it
-chrome_block = "^❯ |^[✻✳✶✽✢·✦✧+*] \\S+…|^\\s*▐▛███▛█ "
-blocked_line = "Interrupted ·"
+chrome_block = "^❯ |^[✻✳✶✽✢·✦✧+*] (?:\\S+…|\\S[^…]*… \\()|^\\s*▐▛███▛█ "
+# Esc cuts a turn short with the interrupt banner, or on a question dialog
+# with the decline; neither fires a hook
+blocked_line = "Interrupted ·|^[●⏺] (?:User declined to answer questions|Declined to answer Claude's questions)"
 # recap blocks ("※ recap: …") render below the turn-end summary
 trailing_note = "^※"
 # a question dialog draws its selected option on the composer's own row
 # ("❯ 1. Spaces"), where a numbered draft would sit; this footer under it
-# is what tells the two apart
-dialog_footer = "(?m)^\\s*Enter to select\\b"
+# is what tells the two apart; on the free-text row vim mode leads it with
+# the editor mode ("-- INSERT -- · Enter to select")
+dialog_footer = "(?m)^(?:.* · )?Enter to select\\b"
+# the composer is a ❯ row at the left edge right under its top border; every
+# dialog, the transcript view and the startup screens draw something else
+# there, and so does shell mode (!), which would run a message as a command
+input_box = "(?m)^[─q]{4,}.*\\n❯"
 # a permission ask replaces the composer and indents its selected option
 # one column, so the prompt echo stays the newest cutoff and the question
 # sits below it; the trust dialog asks before any composer exists and
@@ -64,7 +72,12 @@ dialog_question = "(?m)^ (?:Quick safety check: )?((?:Do you want|Is this a proj
 # moved to the background ("· 1 MCP task still running"). Shells and
 # monitors can outlive their use, so they do not count, and neither does a
 # mixed "· 2 background tasks still running", which names no kind.
-busy_line = "^[✻✳✶✽✢·✦✧+*] (?:Waiting for \\d+ (?:background agents?(?: and \\d+ dynamic workflows?)?|dynamic workflows?) to finish|.* · \\d+ MCP tasks? still running)"
+# The groups count agents and workflows, which each print a line when they
+# end ("● Agent "Run tests" finished · 9s", "⏺ Dynamic workflow "…" completed");
+# the line is redrawn only when the count changes, so an agent whose report
+# woke the main agent can end after that turn with no newer summary below.
+busy_line = "^[✻✳✶✽✢·✦✧+*] (?:Waiting for (\\d+) (?:background agents?(?: and (\\d+) dynamic workflows?)?|dynamic workflows?) to finish|.* · \\d+ MCP tasks? still running)"
+busy_done = "^[●⏺] (?:Agent|Dynamic workflow) \""
 # a usage/rate-limit banner sits above the turn-end summary
 limit_line = "(?m)You've hit your .+limit"
 # every message and tool call opens on a bullet at the left edge; the
@@ -77,16 +90,36 @@ blinking_marker = "⏺"
 tool_result = "^\\s*⎿"
 # a submitted prompt echoes into the transcript on its own ❯ line
 user_echo = "^❯ "
-# the composer's placeholder while messages sit queued; without it the
-# wording reads back as a typed draft
-input_placeholder = "^Press up to (?:edit queued messages|select a queued message)"
+# the composer's placeholder while messages sit queued, and the example a
+# new session opens on; without it the wording reads back as a typed draft
+# where no faint pen marks it, as under NO_COLOR
+input_placeholder = "^(?:Press up to (?:edit queued messages|select a queued message)|Try \"[^\"]+\"$)"
 rules = [
-  # selection dialogs (trust prompt, permission asks, questions) block on the user
-  { state = "waiting", pattern = "Enter to confirm" },
-  { state = "waiting", pattern = "(?m)^[ \\x{A0}]*❯[ \\x{A0}]+\\d+\\." },
+  # selection dialogs (trust prompt, permission asks, questions) block on the user;
+  # a live dialog indents at most one column, while a message quoting one sits
+  # under its bullet at two or more
+  # 2.1.341 put the key hints in lower case
+  { state = "waiting", pattern = "(?m)^[ \\x{A0}]?[Ee]nter to confirm" },
+  { state = "waiting", pattern = "(?m)^[ \\x{A0}]?❯[ \\x{A0}]+\\d+\\." },
+  # a multi-select or multi-question dialog keeps this tab bar on every
+  # screen, its Submit row and review screen included, which carry neither
+  # a numbered selected option nor always a footer
+  { state = "waiting", pattern = "(?m)^←  .*✔ Submit  →" },
+  # an MCP server's elicitation dialogs (a form, a URL to open) start their
+  # title this way, and a narrow pane wraps or cuts the rest; they indent two
+  # columns like a quote, so the top border at column 0, which no message
+  # draws, marks one live
+  { state = "waiting", pattern = "(?m)^[─q]{4,}.*\\n  MCP server\\s+“" },
+  # since 2.1.339 a question dialog indents like a quote too, under a title
+  # row ("Ask · Pet", or a tab per question) that plan mode puts below the
+  # plan's path
+  { state = "waiting", pattern = "(?m)^[─q]{4,}.*\\n(?:  Planning: (?:.+\\n)+\\s*\\n)?  Ask(?: · |  )" },
+  # the fullscreen renderer's plan approval, under a top border of its own
+  { state = "waiting", pattern = "(?m)^▔{4,}.*\\n   Ready to code\\?" },
   # spinner row of an active turn, any duration format:
   # "✳ Drizzling… (6s · thinking)" / "✽ Zigzagging… (3m 18s · ↓ 1.4k tokens)"
-  { state = "working", pattern = "(?m)^[✻✳✶✽✢·✦✧+*] \\S+… \\(" },
+  # "✽ Compacting conversation… (23s · ↓ 1.6k tokens)"
+  { state = "working", pattern = "(?m)^[✻✳✶✽✢·✦✧+*] \\S[^…\\n]*… \\(" },
   { state = "working", pattern = "esc to interrupt" },
   { state = "errored", pattern = "(?im)^\\s*error:" },
 ]
@@ -96,6 +129,7 @@ rules = [
 # so the model, the MCP config and the session id reach it only through a
 # private server
 command = "opencode --standalone"
+icon = "\U000F0A14"
 session_report = "opencode"
 # opencode mints its own session id; capture it after launch and resume it
 session_store = "opencode"
@@ -135,7 +169,10 @@ turn_end = "^\\s*[^┃·\\n]+ · [^·\\n]+ · \\d[\\dhms. ]*(?: · [\\d.]+ tok/s
 # a wide pane carries a side panel (getting started, context, MCP) whose
 # rows start far to the right of any transcript text
 chrome_line = "^\\s*(┃.*)?$|^\\s{60,}\\S.*$"
-input_placeholder = "^Ask anything\\.\\.\\."
+# the hint names an example prompt it rotates through ("Ask anything…
+# "Fix a TODO in the codebase""), or a command in shell mode; its pen is the
+# theme's muted color, so the words are what tell it from a draft
+input_placeholder = "^(?:Ask anything|Run a command)(?:…|\\.\\.\\.)"
 # a submitted prompt echoes into the transcript inside the same ┃ gutter
 # the composer draws; the composer's own block hugs the cutoff and is
 # trimmed before the echo is read
@@ -163,6 +200,7 @@ rules = [
 
 [clis.codex]
 command = "codex"
+icon = "\uEC81"
 session_report = "codex"
 # codex mints its own session id; capture it after launch and resume it
 session_store = "codex"
@@ -180,13 +218,15 @@ activity_cutoff = "(?m)^›"
 # a completed turn closes on a dim label ("  02:41", "  done 2:41 AM",
 # "  Worked for 1m 5s · 02:41", "  Sep 3 at 02:41"), with the opt-in runtime
 # metrics after it ("· Local tools: 2 calls (1.2s) • Inference: ..."); 0.159
-# joins those parts with "•" and reads a sub-second turn as "<1s"; releases
-# before 0.154 drew a "─ Worked for 12s ─" or bare divider instead
-turn_end = "(?m)^(?:─+ Worked for [\\dhms. ]+─+|─+|  (?:Worked for (?:<1s|[\\dhms ]+) [·•] )?(?:done )?(?:[A-Z][a-z]{2} \\d{1,2}(?:, \\d{4})? at )?\\d{1,2}:\\d{2}(?: [AP]M)?(?: [·•] (?:Local tools: |Inference: |WebSocket: |Streams?: |\\d+ events received |Responses API |TTFT: |TBT: )[^\\n]*)?)$"
+# joins those parts with "•" and reads a sub-second turn as "<1s"; 0.179
+# heads the final reply with "▸ Worked for 39s • 13:55"; releases before
+# 0.154 drew a "─ Worked for 12s ─" or bare divider instead
+turn_end = "(?m)^(?:─+ Worked for [\\dhms. ]+─+|─+|(?:  |▸ )(?:Worked for (?:<1s|[\\dhms ]+) [·•] )?(?:done )?(?:[A-Z][a-z]{2} \\d{1,2}(?:, \\d{4})? at )?\\d{1,2}:\\d{2}(?: [AP]M)?(?: [·•] (?:Local tools: |Inference: |WebSocket: |Streams?: |\\d+ events received |Responses API |TTFT: |TBT: )[^\\n]*)?)$"
 # hint rows (usage warning, tip, scroll and copy notices) sit right-aligned
 # between the transcript and the composer; a background terminal still open
-# after the turn adds its own row there
-chrome_line = "^\\s*─*\\s*$|^\\s+(?:⚠|↓|Tip: |Copied |\\d+ background terminals? running · )"
+# after the turn adds its own row there; 0.179's summary header also sits
+# ahead of the final reply it introduces
+chrome_line = "^\\s*─*\\s*$|^\\s+(?:⚠|↓|Tip: |Copied |\\d+ background terminals? running · )|^▸ Worked for .*$"
 # a message queued during a turn is drawn under the running step, with its
 # edit hint, until the turn picks it up; a message sent with Enter shows under
 # "Messages to be submitted after next tool call" (or "at end of turn")
@@ -218,14 +258,14 @@ rules = [
   { state = "waiting", pattern = "(?m)^[ \\t]*enter [a-z]+(?: [a-z]+)* · esc [a-z][^\\n]*\\s*\\z" },
   { state = "waiting", pattern = "(?m)^[ \\t]*Hooks need review\\b" },
   { state = "waiting", pattern = "(?m)^[ \\t]*enter(?:/esc)? (?:confirm|continue)\\b[^\\n]*\\s*\\z" },
-  # active status row is the final row above the input box; anchoring its full
-  # shape keeps an answer that quotes "esc to interrupt" from looking active
-  { state = "working", pattern = "(?m)^[ \\t]*(?:• )?[^\\n]*\\([\\dhms. ]+ [•·] esc to interrupt\\)(?: · [^\\n]*)?[ \\t]*\\n(?:[ \\t]+└[^\\n]*\\n(?:[ \\t]{4}[^\\n]*\\n)*)?(?:[ \\t]*\\n|[ \\t]+(?:⚠|↓|Tip: |Copied )[^\\n]*\\n)*[ \\t\\n]*\\z" },
+  # A cut status row keeps its spinner or timer prefix above the composer.
+  { state = "working", pattern = "(?m)^(?:[ \\t]*(?:• )?[^\\n]*\\([\\dhms. ]+ [•·] esc to interrupt\\)(?: · [^\\n]*)?|[ \\t]*[^\\n]*\\(\\d[\\dhms. ]*(?: [•·][^\\n]*)?…|[•◦] [^\\n]*…)[ \\t]*\\n(?:[ \\t]+└[^\\n]*\\n(?:[ \\t]{4}[^\\n]*\\n)*)*(?:[ \\t]*\\n|[ \\t]+(?:⚠|↓|Tip: |Copied |\\d+ background terminals? running · )[^\\n]*\\n|• (?:Queued(?: |\\n[ \\t]+)follow-up|Messages(?: |\\n[ \\t]+)to)\\b[^\\n]*\\n(?:[ \\t]+[^\\n]*\\n)*)*[ \\t\\n]*\\z" },
   { state = "errored", pattern = "(?im)^\\s*■.*\\berror\\b" },
 ]
 
 [clis.muse]
 command = "muse"
+icon = "\U000F0F49"
 session_report = "muse"
 session_store = "muse"
 resume_by_id_command = "muse resume {id}"
@@ -255,6 +295,7 @@ rules = [
 
 [clis.grok]
 command = "grok"
+icon = "\uEB72"
 session_report = "grok"
 # runs inline while the manager's control client is attached, and keeps its
 # scrollback through a height shrink
@@ -306,6 +347,7 @@ rules = [
 
 [clis.gemini]
 command = "gemini"
+icon = "\uF51B"
 session_report = "gemini"
 # revive (v) launches a new session with this id, so it can later resume
 # that exact conversation regardless of what else ran in the directory
@@ -344,7 +386,9 @@ chrome_block = "^\\s*Queued \\(press ↑ to edit\\):"
 dialog_question = "(?m)^│ ([^?│\\s][^│]*\\?)\\s*│\\s*$"
 # model replies open on a "✦ " glyph
 message_start = "^\\s*✦ "
-input_placeholder = "^Type your message or @path/to/file"
+# the hint follows the mode: shell mode and the vim modes each name their
+# own; its pen is the theme's secondary color
+input_placeholder = "^(?:Type your (?:message or |shell command)|Press '(?:i|Esc)' for (?:INSERT|NORMAL) mode)"
 # a submitted prompt echoes into the transcript on its own "> " line
 user_echo = "^\\s*> "
 rules = [
@@ -362,6 +406,7 @@ rules = [
 # Antigravity CLI (agy), Google's successor to Gemini CLI
 [clis.antigravity]
 command = "agy"
+icon = "\U000F0C50"
 # 1.3.4 is the first agy that takes a model's base id without --effort.
 minimum_version = "1.3.4"
 session_report = "antigravity"
@@ -407,6 +452,7 @@ rules = [
 [clis.hermes]
 # The classic REPL exposes stable prompt markers for status and prompt delivery.
 command = "hermes --cli"
+icon = "\U000F0702"
 session_report = "hermes"
 # Hermes creates its session id on first input and records it in state.db.
 session_store = "hermes"
@@ -417,7 +463,8 @@ resume_picker_command = "hermes --cli {choice} sessions browse"
 revive_command = "hermes --cli --continue"
 # hermes lists no effort levels, so the effort is typed
 catalog = "hermes"
-catalog_command = "hermes serve --skip-build --port 0"
+# Start a probe backend even when Hermes already has a host backend running.
+catalog_command = "hermes serve --skip-build --port 0 --isolated"
 model_args = "--provider {provider} -m {model}"
 effort_args = "--reasoning {effort}"
 profile_args = "-p {profile}"
@@ -446,6 +493,7 @@ rules = [
 
 [clis.pi]
 command = "pi"
+icon = "\uE22C"
 # 0.84.3 is the first pi whose set_model stays in the session. Earlier
 # releases save every model the catalog asks about as the user's default.
 minimum_version = "0.84.3"
@@ -490,6 +538,7 @@ rules = [
 
 [clis.omp]
 command = "omp"
+icon = "\U000F03FF"
 session_report = "omp"
 # omp mints its own UUIDv7 and writes the session file once the first
 # reply lands; capture it from ~/.omp/agent/sessions and resume it
@@ -508,6 +557,10 @@ default_status = "finished"
 # caret sits on. The activity region starts at the pane origin, as for pi,
 # so the rules below decide every state and a reflow is never streaming.
 input_prefix = "^╰─ ?"
+# an empty composer docks a tip at its right edge, with the key in an accent
+# pen: the effort key before the first message, the agents key while
+# subagents run
+input_placeholder = "^(?:\\S+ to change thinking effort|\\S+ to see \\d+ running agents?)$"
 activity_cutoff = "(?ms)\\A.*^╰─(?:[ \\t][^\\n]*)?$"
 # rules, the status band, and the session title omp docks at the right edge
 chrome_line = "^[ \\t]*─{8,}[ \\t]*$|^ [^ \\n](?: \\d+[smh])? [^\\n]*─{4,}[^\\n]*$|^[ \\t]{20,}\\S[^\\n]*$"
@@ -530,6 +583,7 @@ rules = [
 
 [clis.command-code]
 command = "cmd"
+icon = "\U000F0633"
 session_report = "command-code"
 # command-code mints its own session id; capture it after launch and resume it
 session_store = "command-code"
@@ -581,6 +635,7 @@ rules = [
 
 [clis.cursor]
 command = "cursor-agent"
+icon = "\uEC5C"
 session_report = "none"
 # Cursor mints the chat id after launch. The capturer reads meta.json.
 session_store = "cursor"
@@ -603,6 +658,86 @@ rules = [
   { state = "waiting", pattern = "(?m)^[ \\t]*(?:Run this command|Run this MCP tool|Write to this file|Delete this file|Read this file|Allow this web search|Allow this web fetch|Proceed with this edit)\\?(?:\\n[^\\n]*){0,6}\\n[ \\t]*→ [^\\n]*\\([yn]\\)(?:\\n[^\\n]*){0,6}(?:\\n[ \\t]*)*\\z" },
   { state = "working", pattern = "(?m)^[ \\t]*│[ \\t]*⏳ Trusting workspace" },
   { state = "working", pattern = "(?m)(?:^[ \\t]*\\p{Braille}{2}\\s+(?:Working|Running)\\b|^[ \\t]*→ [^\\n]*ctrl\\+c to stop)(?:\\n[^\\n]*){0,16}(?:\\n[ \\t]*)*\\z" },
+]
+
+[clis.kiro]
+command = "kiro-cli chat"
+icon = "\uEEFE"
+# 3.x runs the V3 terminal UI these rules read.
+minimum_version = "3.1.0"
+session_report = "none"
+# Kiro mints the session id. The capturer reads it from --list-sessions.
+session_store = "kiro"
+resume_by_id_command = "kiro-cli chat --resume-id {id}"
+resume_picker_command = "kiro-cli chat --resume-picker"
+revive_command = "kiro-cli chat --resume"
+mcp = "kiro"
+# The busy timer lives on the composer row, which a turn_end scope would
+# cut from what the rules read, so a closed turn rests on the default.
+default_status = "idle"
+activity_cutoff = "(?m)^› "
+input_placeholder = "^(?:ask a question or describe a task ↵|Kiro is working · .+)$"
+message_start = "^• "
+user_echo = "^  › (.+)$"
+# rules, the status bar, the credits row closing a turn, the banner and the hint row
+chrome_line = "^─{8,}$|^\\S[^·\\n]* · [^·\\n]+ · \\S+ \\d+%|^▸ Credits: .+ \\| Time: .+$|^[ \\t]*\\p{Braille}{2,}|^[ \\t]*(?:Welcome to Kiro CLI V\\d+|Learn more: https://kiro\\.dev/\\S*|kiro-cli --v2 +Launch the previous experience instead)$|^KIRO$|^▸ What's new(?:[ \\t]+ctrl\\+o to expand)?$|^[ \\t]+/sessions to resume · /copy to clipboard$"
+# The dialogs replace the composer, so a live one has no composer row and
+# no column-zero rule below its footer. A quoted one always has both.
+rules = [
+  { state = "waiting", pattern = "(?m)^ Trust this workspace\\?[ \\t]*\\n(?:[^\\n]*\\n){1,24}? esc to exit · ↑↓ to navigate · ↵ to select[ \\t]*(?:\\n(?:[^─›\\n][^\\n]*)?)*\\z" },
+  { state = "waiting", pattern = "(?m)^ [^\\n]*\\S requires approval[ \\t]*\\n(?:[^\\n]*\\n){1,16}? esc to close · ↑↓ to navigate · ↵ to select[^\\n]*(?:\\n(?:[^─›\\n][^\\n]*)?)*\\z" },
+  { state = "waiting", pattern = "(?m)^ /sessions[ \\t]*\\n(?:[^\\n]*\\n)*? ↑↓ to navigate · ↵ to select · ctrl\\+p to preview · \\+ to view all controls[ \\t]*(?:\\n(?:[^─›\\n][^\\n]*)?)*\\z" },
+  { state = "working", pattern = "(?m)^›[ \\t]+Kiro is working · [^\\n]*(?:\\n(?:[^›\\n][^\\n]*)?)*\\z" },
+]
+
+[clis.copilot]
+command = "copilot"
+icon = "\uEC1E"
+# 1.0.51 is the first release whose --session-id starts a new session under
+# the id it is given.
+minimum_version = "1.0.51"
+# a plugin of the manager's own reports each conversation at its next prompt
+session_report = "copilot"
+session_id_flag = "--session-id"
+resume_by_id_command = "copilot --resume {id}"
+resume_picker_command = "copilot --resume"
+revive_command = "copilot --continue"
+prompt_flag = "-i"
+# ACP lists the models a plan offers, each with its reasoning levels. A plan
+# with only Copilot Fusion (Copilot Free) lists none.
+catalog = "acp"
+catalog_command = "copilot --acp"
+model_args = "--model {model}"
+effort_args = "--reasoning-effort {effort}"
+default_status = "idle"
+# The composer is the only "❯" row at column zero: an echoed prompt, a
+# thought summary and a dialog's selected option are all indented.
+activity_cutoff = "(?m)^❯"
+# the transcript's scrollbar, in the pane's last column
+scrollbar = "[ \\t]+┃$"
+# The workspace row above the composer counts the session's AI credits,
+# which tick after every turn. The header box, its blinking mascot and the
+# tab bar are frame too; the box starts at the left edge, where a table in a
+# reply is indented under its bullet.
+chrome_line = "^\\s*[│─╭╮╰╯├┤]*\\s*$|^│.*│\\s*$|^ \\S.*\\s(?:Run on: .+|Session: [\\d.]+ AIC used)$|^\\s*\\[?Current\\]?\\s+\\[?Sessions\\]?\\s"
+message_start = "^ [●✗$] "
+# a submitted prompt echoes indented, with the time it was sent at the
+# right edge of its first row, one space after the text when the prompt wraps
+user_echo = "^ ❯ (.*?)\\s+\\d{1,2}:\\d{2}$"
+# the trust prompt and the permission asks replace the composer with a box
+dialog_question = "(?m)^│ ((?:Do you want|Do you trust)[^?\\n]*\\?)"
+rules = [
+  # the trust prompt and every permission ask draw this footer as the last
+  # row of a box that replaces the composer
+  { state = "waiting", pattern = "(?m)^│ ↑/↓ to navigate · enter to select · esc to cancel[ \\t]*│[ \\t]*\\n╰─+╯[ \\t]*(?:\\n[ \\t]*)*\\z" },
+  # the ask_user form replaces the composer, its own input indented
+  { state = "waiting", pattern = "(?m)^ Copilot needs information\\.[ \\t]*(?:\\n(?:[^❯\\n][^\\n]*)?)*\\z" },
+  # the session picker that --resume opens
+  { state = "waiting", pattern = "(?m)^ / search · ↑/↓ navigate\\b" },
+  # the footer under the composer while a turn runs, its spinner first
+  { state = "working", pattern = "(?m)^ \\S Working\\b[^\\n]*(?:\\n[ \\t]*)*\\z" },
+  # a failed turn leaves its "✗" row as the last thing above the composer
+  { state = "errored", pattern = "(?m)^ ✗ [^\\n]*(?:\\n   \\S[^\\n]*)*(?:\\n[ \\t]*)*\\n \\S[^\\n]*\\n─{8,}[ \\t]*\\n❯[^\\n]*(?:\\n[^─\\n][^\\n]*)*\\n─{8,}[ \\t]*\\n[^\\n]*(?:\\n[ \\t]*)*\\z" },
 ]
 `
 

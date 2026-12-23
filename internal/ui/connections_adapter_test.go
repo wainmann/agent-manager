@@ -15,16 +15,18 @@ import (
 	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
 	uiquick "github.com/YoanWai/agent-manager/internal/ui/quick"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
+	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // runRemoteCmd runs what an action returned and every effect it queued.
@@ -65,6 +67,9 @@ func TestRemoteActionsBuildTheirRemoteCall(t *testing.T) {
 	}{
 		{"kill an agent", boxSession("s1"), uirail.Kill, []string{"kill", "--json", "--", "s1"}, "killed api on box"},
 		{"kill a terminal closes it", boxSession("t1"), uirail.Kill, []string{"terminal", "close", "--", "t1"}, "killed sh on box"},
+		{"delete an agent", boxSession("s1"), uirail.Delete, []string{"delete", "--json", "--", "s1"}, "deleted api on box"},
+		{"delete an archived agent", boxSession("s3"), uirail.Delete, []string{"delete", "--json", "--", "s3"}, "deleted shelved on box"},
+		{"delete a terminal closes it", boxSession("t1"), uirail.Delete, []string{"terminal", "close", "--", "t1"}, "killed sh on box"},
 		{"revive", boxSession("s2"), uirail.Revive, []string{"revive", "--json", "--", "s2"}, "revived old on box"},
 		{"archive", boxSession("s1"), uirail.Archive, []string{"archive", "--json", "--", "s1"}, "archived api on box"},
 		{"restore", boxSession("s3"), uirail.Restore, []string{"archive", "--restore", "--json", "--", "s3"}, "restored shelved on box"},
@@ -75,9 +80,7 @@ func TestRemoteActionsBuildTheirRemoteCall(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeSSH{}
 			m := connectedModel(t, fake)
-			if err := m.services.store.SetRemoteTerminalOpener("box", "t1", "cafe"); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.services.store.SetRemoteTerminalOpener("box", "t1", "cafe"))
 			m.rail.Focus(tc.target)
 			_, cmd := m.runRailIntent(uirail.Intent{Kind: tc.kind, Target: tc.target})
 			m.runRemoteCmd(t, m.answerRemote(t, fake, cmd, "y"))
@@ -114,9 +117,22 @@ func TestRemoteActionsAlreadyInPlaceDoNothing(t *testing.T) {
 	}
 }
 
+// A copy menu value on a remote row is already in the rail, so it goes to
+// this machine's clipboard with no call to the host.
+func TestRemoteCopyValueMakesNoCall(t *testing.T) {
+	fake := &fakeSSH{}
+	m := connectedModel(t, fake)
+	intent := uirail.Intent{Kind: uirail.CopyValue, Target: boxSession("s1"), Copy: uirail.Copy{What: "name", Value: "api", Session: "api"}}
+	if _, cmd := m.runRailIntent(intent); cmd == nil || !m.remoteIdle() || m.errBar.text != "" {
+		t.Fatalf("copy on a remote row: cmd=%v idle=%v status=%q", cmd != nil, m.remoteIdle(), m.errBar.text)
+	}
+	if calls := fake.taken(); len(calls) != 0 {
+		t.Fatalf("calls = %q, want none", calls)
+	}
+}
+
 func TestUnsupportedRemoteActionsAreRefusedWithoutIO(t *testing.T) {
 	refused := map[uirail.ActionKind]string{
-		uirail.RenameAction: "rename", uirail.MoveToGroup: "move", uirail.Delete: "delete",
 		uirail.Restart: "restart", uirail.Fork: "fork", uirail.OpenReview: "review",
 		uirail.OpenEditor: "the editor", uirail.CopyReply: "copy reply", uirail.MarkIdle: "mark idle",
 		uirail.CancelEnd: "cancel end", uirail.KillAll: "kill all",
@@ -138,6 +154,16 @@ func TestUnsupportedRemoteActionsAreRefusedWithoutIO(t *testing.T) {
 		m.clearErr()
 		if _, cmd := m.runRailIntent(uirail.Intent{Kind: uirail.Kill, Target: target}); cmd != nil || m.errBar.text != "kill isn't available on SSH connections yet" {
 			t.Fatalf("kill on %+v: status %q", target, m.errBar.text)
+		}
+	}
+	for target, want := range map[uirail.Selection]string{
+		boxRow:           "box is a connection, not a group to move",
+		boxGroup:         "moving a group isn't available on SSH connections yet",
+		boxSession("t1"): "moving or nesting a terminal isn't available on SSH connections yet",
+	} {
+		m.clearErr()
+		if _, cmd := m.runRailIntent(uirail.Intent{Kind: uirail.MoveToGroup, Target: target}); cmd != nil || moveOpen(m) || m.errBar.text != want {
+			t.Fatalf("move on %+v: status %q, want %q", target, m.errBar.text, want)
 		}
 	}
 	if calls := fake.taken(); len(calls) != 0 {
@@ -164,12 +190,19 @@ func TestOfflineHostRefusesCallsWithItsError(t *testing.T) {
 	state := hostState(m, "box")
 	state.OK, state.Failures, state.Attempted, state.Err = false, 1, time.Now(), "box: unreachable over SSH: connection refused"
 	setHost(m, "box", state)
-	_, cmd := m.runRailIntent(uirail.Intent{Kind: uirail.Kill, Target: boxSession("s1")})
-	if cmd != nil || !m.remoteIdle() || len(fake.taken()) != 0 {
-		t.Fatal("a call to an offline host went out")
+	for name, kind := range map[string]uirail.ActionKind{"kill": uirail.Kill, "move": uirail.MoveToGroup} {
+		m.clearErr()
+		_, cmd := m.runRailIntent(uirail.Intent{Kind: kind, Target: boxSession("s1")})
+		if cmd != nil || !m.remoteIdle() || len(fake.taken()) != 0 || moveOpen(m) {
+			t.Fatalf("%s on an offline host went out or opened a card", name)
+		}
+		if m.errBar.text != "box: unreachable over SSH: connection refused" {
+			t.Fatalf("%s: status = %q", name, m.errBar.text)
+		}
 	}
-	if m.errBar.text != "box: unreachable over SSH: connection refused" {
-		t.Fatalf("status = %q", m.errBar.text)
+	m.clearErr()
+	if _, cmd := m.runRailIntent(uirail.Intent{Kind: uirail.Delete, Target: boxGroup}); cmd != nil || confirmOpen(m) || m.errBar.text != "box: unreachable over SSH: connection refused" {
+		t.Fatalf("group delete on an offline host: confirm %v, status %q", confirmOpen(m), m.errBar.text)
 	}
 }
 
@@ -346,6 +379,70 @@ func TestRemoteLifecycleAsksFirstAndNoSendsNothing(t *testing.T) {
 	}
 }
 
+// The host's delete takes the terminals nested under the agent, archived
+// ones too, so its confirm counts them the way a local delete does.
+func TestRemoteDeleteConfirmCountsTheTerminalsItTakes(t *testing.T) {
+	fake := &fakeSSH{}
+	m := listedModel(t, fake)
+	fake.snapshot.Terminals = append(fake.snapshot.Terminals,
+		sessioncmd.Terminal{ID: "t2", Name: "api-sh", Group: "web", Status: "idle", Running: true, ParentID: "s1"},
+		sessioncmd.Terminal{ID: "t3", Name: "api-log", Group: "web", Status: "dead", ParentID: "s1", Archived: true},
+		sessioncmd.Terminal{ID: "t4", Name: "shelved-sh", Group: "web", Status: "dead", ParentID: "s3", Archived: true})
+	setHost(m, "box", uilink.Facts(remote.HostState{OK: true, Snapshot: fake.snapshot}))
+	for id, want := range map[string]string{
+		"s1": "delete api on box and 2 terminals? kills their tmux sessions there.",
+		"s2": "delete old on box? kills its tmux session there.",
+		"s3": "delete shelved on box and 1 terminal? kills their tmux sessions there.",
+	} {
+		m.runRailIntent(uirail.Intent{Kind: uirail.Delete, Target: boxSession(id)})
+		if !confirmOpen(m) || pendingConfirm(m).prompt.Label != want {
+			t.Fatalf("delete %s: label %q, want %q", id, pendingConfirm(m).prompt.Label, want)
+		}
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	}
+	if calls := fake.taken(); len(calls) != 0 {
+		t.Fatalf("calls before an answer = %q", calls)
+	}
+}
+
+// d on a remote group asks with that host's counts, worded like the local
+// group delete, and the yes sends the ids of the sessions it counted, so the
+// host refuses when its sessions changed since.
+func TestRemoteGroupDeleteAsksWithTheHostsCountsAndSendsThem(t *testing.T) {
+	fake := &fakeSSH{}
+	m := listedModel(t, fake)
+	fake.snapshot.Groups = append(fake.snapshot.Groups, sessioncmd.Group{Path: "web/ui"})
+	fake.snapshot.Sessions = append(fake.snapshot.Sessions, sessioncmd.Session{ID: "s4", Name: "ui", Tool: "claude", Group: "web/ui", Status: "idle", Running: true})
+	setHost(m, "box", uilink.Facts(remote.HostState{OK: true, Snapshot: fake.snapshot}))
+	m.rail.Focus(boxGroup)
+	_, cmd := m.runRailIntent(uirail.Intent{Kind: uirail.Delete, Target: boxGroup})
+	prompt := pendingConfirm(m).prompt
+	if want := "delete group web on box (1 subgroups, 5 sessions incl. archived)? kills their tmux sessions there."; !confirmOpen(m) || prompt.Label != want || !prompt.Group || prompt.Action != uidialogs.ConfirmDelete {
+		t.Fatalf("confirm %v = %+v, want %q", confirmOpen(m), prompt, want)
+	}
+	m.runRemoteCmd(t, m.answerRemote(t, fake, cmd, "y"))
+	if want := []string{"delete-group", "--json", "--with-sessions=s1,s2,s3,s4,t1", "--", "web"}; len(fake.taken()) != 1 || !slices.Equal(fake.taken()[0], want) {
+		t.Fatalf("calls = %q, want one %q", fake.taken(), want)
+	}
+	if m.errBar.text != "deleted group web on box" {
+		t.Fatalf("status = %q", m.errBar.text)
+	}
+}
+
+// The archived view's d deletes only the archived rows under a group, which
+// the host has no call for, so it refuses rather than delete the live ones.
+func TestRemoteGroupDeleteInTheArchivedViewIsRefused(t *testing.T) {
+	fake := &fakeSSH{}
+	m := connectedModel(t, fake)
+	m.rail.SetArchived(true)
+	if _, cmd := m.runRailIntent(uirail.Intent{Kind: uirail.Delete, Target: boxGroup}); cmd != nil || confirmOpen(m) || m.errBar.text != "deleting a group from the archive isn't available on SSH connections yet" {
+		t.Fatalf("confirm %v, status %q", confirmOpen(m), m.errBar.text)
+	}
+	if calls := fake.taken(); len(calls) != 0 {
+		t.Fatalf("calls = %q, want none", calls)
+	}
+}
+
 func TestQuickBarRefusesWhenARefreshDropsItsRemoteTarget(t *testing.T) {
 	fake := &fakeSSH{}
 	m := connectedModel(t, fake)
@@ -488,6 +585,29 @@ func TestRemoteSpawnLeavesThisMachinesChoiceAlone(t *testing.T) {
 	}
 }
 
+func TestRemoteSpawnLeavesThisMachinesDefaultToolAlone(t *testing.T) {
+	fake := &fakeSSH{}
+	m := connectedModel(t, fake)
+	testenv.Must(t, m.services.store.SetDefaultTool("ready-tool"))
+	m.settings.Cache.ApplyValues([]uisettings.Value{{Key: uisettings.DefaultToolSetting, Value: "ready-tool"}})
+	m.rail.Focus(boxGroup)
+	m.openQuickMode()
+	setQuickTool(m, slices.Index(quickTools(m), "claude"))
+	m.quick().Input.SetValue("build it")
+	_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.runRemoteCmd(t, cmd)
+	if calls := fake.taken(); len(calls) != 1 || !slices.Contains(calls[0], "--tool=claude") {
+		t.Fatalf("calls = %q, want one claude spawn on the host", calls)
+	}
+
+	if tool, err := m.services.store.DefaultTool(); err != nil || tool != "ready-tool" {
+		t.Fatalf("stored default tool = %q, %v; want this machine's ready-tool", tool, err)
+	}
+	if got := m.settings.Cache.Value(uisettings.DefaultToolSetting); got != "ready-tool" {
+		t.Fatalf("cached default tool = %q, want this machine's ready-tool", got)
+	}
+}
+
 // Enter in the saved prompts list inserts the pick before anything is
 // sent, as it does on a local target.
 func TestQuickBarSavedPromptsTakeEnterOnARemoteTarget(t *testing.T) {
@@ -512,9 +632,10 @@ func TestQuickBarSavedPromptsTakeEnterOnARemoteTarget(t *testing.T) {
 	}
 }
 
-// A second enter while the first call is on its way is refused with the
-// words the local lanes use, rather than reaching the host twice.
-func TestRemoteSendAndSpawnRefuseASecondEnterInFlight(t *testing.T) {
+// A second enter while the first call is on its way never reaches the host
+// twice: the quick bar was emptied when the first was accepted, and the
+// form refuses with the words the local lane uses.
+func TestRemoteSecondEnterInFlightNeverReachesTheHostTwice(t *testing.T) {
 	cases := []struct {
 		name   string
 		target uirail.Selection
@@ -525,11 +646,11 @@ func TestRemoteSendAndSpawnRefuseASecondEnterInFlight(t *testing.T) {
 		{"quick bar answer", boxSession("s1"), func(m *Model) tea.Cmd {
 			_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyEnter})
 			return cmd
-		}, "type", "this prompt is already being sent"},
+		}, "type", ""},
 		{"quick bar spawn", boxGroup, func(m *Model) tea.Cmd {
 			_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyEnter})
 			return cmd
-		}, "spawn", "this spawn is already in progress"},
+		}, "spawn", ""},
 		{"New Session form", boxGroup, func(m *Model) tea.Cmd {
 			_, cmd := m.submitForm()
 			return cmd
@@ -727,9 +848,7 @@ func TestNewConnectionKeyOpensTheDialogAndSavesToTheStore(t *testing.T) {
 func TestAFailedConnectionSaveTakesEnterAgain(t *testing.T) {
 	m := buildModel(t)
 	m.ssh = uilink.New(testRemoteClient(t), nil)
-	if err := m.services.store.AddConnection(store.Connection{Name: "box", Destination: "me@elsewhere"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.AddConnection(store.Connection{Name: "box", Destination: "me@elsewhere"}))
 	m.applyTestMsg(t, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("C")})
 	typeConnection(m, "box", "me@box")
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -861,7 +980,7 @@ func hostState(m *Model, host string) uiconnections.Host {
 func testRemoteClient(t *testing.T, opts ...remote.Option) *remote.Client {
 	t.Helper()
 	profile := t.TempDir()
-	t.Cleanup(func() { os.RemoveAll(remote.ControlDir(profile)) })
+	testenv.RemoveIfNew(t, remote.ControlDir(profile))
 	return remote.New(profile, opts...)
 }
 
@@ -1138,4 +1257,174 @@ func TestHostTextCannotDriveTheTerminal(t *testing.T) {
 	setHost(m, "box", uilink.Facts(remote.HostState{Snapshot: raw, Failures: 1, Err: errors.New("box: denied" + hostile)}))
 	m.rail.Focus(boxRow)
 	frame("an offline host")
+}
+
+// A remote lifecycle call marks its row while it is on its way, and the
+// same action pressed again in that time asks nothing.
+func TestRemoteArchiveShowsOnTheRowAndRefusesARepeat(t *testing.T) {
+	fake := &fakeSSH{}
+	m := connectedModel(t, fake)
+	_, cmd := m.runRailIntent(uirail.Intent{Kind: uirail.Archive, Target: boxSession("s1")})
+	m.answerRemote(t, fake, cmd, "y")
+	if m.remoteIdle() {
+		t.Fatal("the confirmed archive was not queued")
+	}
+	pending := ""
+	for _, host := range m.railSnapshot().Hosts {
+		for _, session := range host.Sessions {
+			if host.Name == "box" && session.ID == "s1" {
+				pending = session.Pending
+			}
+		}
+	}
+	if pending != "archiving" {
+		t.Fatalf("remote row pending = %q, want archiving", pending)
+	}
+	m.runRailIntent(uirail.Intent{Kind: uirail.Archive, Target: boxSession("s1")})
+	if confirmOpen(m) {
+		t.Fatal("a repeat archive opened another confirm")
+	}
+	jobs := len(m.effects.Remote.Pending)
+	if m.effects.Remote.Active != nil {
+		jobs++
+	}
+	if jobs != 1 {
+		t.Fatalf("remote jobs after a repeat archive = %d, want 1", jobs)
+	}
+}
+
+func TestRemoteGroupDeleteAndAMemberActionRefuseEachOther(t *testing.T) {
+	fake := &fakeSSH{}
+	m := connectedModel(t, fake)
+	_, cmd := m.runRailIntent(uirail.Intent{Kind: uirail.Archive, Target: boxSession("s1")})
+	m.answerRemote(t, fake, cmd, "y")
+	m.rail.Focus(boxGroup)
+	m.runRailIntent(uirail.Intent{Kind: uirail.Delete, Target: boxGroup})
+	if confirmOpen(m) {
+		t.Fatal("a group delete over a member in flight opened a confirm")
+	}
+
+	fake = &fakeSSH{}
+	m = connectedModel(t, fake)
+	m.rail.Focus(boxGroup)
+	_, cmd = m.runRailIntent(uirail.Intent{Kind: uirail.Delete, Target: boxGroup})
+	m.answerRemote(t, fake, cmd, "y")
+	if m.remoteIdle() {
+		t.Fatal("the confirmed group delete was not queued")
+	}
+	if action, busy := m.remoteLifecycleInFlight("box", "s2"); !busy || action != uilifecycle.Remove {
+		t.Fatalf("member s2 in flight = %q %t, want remove", action, busy)
+	}
+	m.runRailIntent(uirail.Intent{Kind: uirail.Archive, Target: boxSession("s2")})
+	if confirmOpen(m) {
+		t.Fatal("a member archive during a group delete opened a confirm")
+	}
+}
+
+func remotePendingWord(m *Model, id string) string {
+	for _, host := range m.railSnapshot().Hosts {
+		for _, session := range host.Sessions {
+			if host.Name == "box" && session.ID == id {
+				return session.Pending
+			}
+		}
+	}
+	return ""
+}
+
+func TestFailedRemoteArchiveClearsTheMarkAndAllowsARetry(t *testing.T) {
+	fake := &fakeSSH{}
+	m := connectedModel(t, fake)
+	fake.mu.Lock()
+	fake.stderr, fake.code = "agent-manager: no session named s1\n", 1
+	fake.mu.Unlock()
+	_, cmd := m.runRailIntent(uirail.Intent{Kind: uirail.Archive, Target: boxSession("s1")})
+	cmd = m.answerRemote(t, fake, cmd, "y")
+	if !m.needsLoaderTick() {
+		t.Fatal("a queued remote archive did not keep the row's spinner ticking")
+	}
+	m.runRemoteCmd(t, cmd)
+	if !m.remoteIdle() || remotePendingWord(m, "s1") != "" {
+		t.Fatalf("after the failure: idle %t, pending %q", m.remoteIdle(), remotePendingWord(m, "s1"))
+	}
+	if !strings.Contains(m.errBar.text, "no session named s1") {
+		t.Fatalf("error bar = %q", m.errBar.text)
+	}
+	m.runRailIntent(uirail.Intent{Kind: uirail.Archive, Target: boxSession("s1")})
+	if !confirmOpen(m) {
+		t.Fatal("a retry after the failure opened no confirm")
+	}
+}
+
+func TestRemoteDeleteMarksTheTerminalsItTakes(t *testing.T) {
+	fake := &fakeSSH{}
+	m := connectedModel(t, fake)
+	fake.snapshot.Terminals = append(fake.snapshot.Terminals,
+		sessioncmd.Terminal{ID: "t2", Name: "api-sh", Group: "web", Status: "idle", Running: true, ParentID: "s1"})
+	setHost(m, "box", uilink.Facts(remote.HostState{OK: true, Snapshot: fake.snapshot}))
+	_, cmd := m.runRailIntent(uirail.Intent{Kind: uirail.Delete, Target: boxSession("s1")})
+	m.answerRemote(t, fake, cmd, "y")
+	if action, busy := m.remoteLifecycleInFlight("box", "t2"); !busy || action != uilifecycle.Remove {
+		t.Fatalf("nested terminal in flight = %q %t, want remove", action, busy)
+	}
+	m.runRailIntent(uirail.Intent{Kind: uirail.Kill, Target: boxSession("t2")})
+	if confirmOpen(m) {
+		t.Fatal("a kill on a terminal its agent's delete takes opened a confirm")
+	}
+}
+
+func TestRemoteKillOnAnAgentWaitsForItsTerminals(t *testing.T) {
+	fake := &fakeSSH{}
+	m := connectedModel(t, fake)
+	fake.snapshot.Terminals = append(fake.snapshot.Terminals,
+		sessioncmd.Terminal{ID: "t2", Name: "api-sh", Group: "web", Status: "idle", Running: true, ParentID: "s1"})
+	setHost(m, "box", uilink.Facts(remote.HostState{OK: true, Snapshot: fake.snapshot}))
+	_, cmd := m.runRailIntent(uirail.Intent{Kind: uirail.Kill, Target: boxSession("t2")})
+	m.answerRemote(t, fake, cmd, "y")
+	if _, busy := m.remoteLifecycleInFlight("box", "t2"); !busy {
+		t.Fatal("terminal kill is not in flight")
+	}
+	for _, kind := range []uirail.ActionKind{uirail.Kill, uirail.Revive} {
+		m.runRailIntent(uirail.Intent{Kind: kind, Target: boxSession("s1")})
+		if confirmOpen(m) {
+			t.Fatalf("%v on an agent whose terminal is in flight opened a confirm", kind)
+		}
+	}
+	if _, busy := m.remoteLifecycleInFlight("box", "s1"); busy {
+		t.Fatal("the agent's row was marked for a call that never queued")
+	}
+}
+
+func TestRemoteTerminalCloseWaitsForItsAgentsKill(t *testing.T) {
+	fake := &fakeSSH{}
+	m := connectedModel(t, fake)
+	fake.snapshot.Terminals = append(fake.snapshot.Terminals,
+		sessioncmd.Terminal{ID: "t2", Name: "api-sh", Group: "web", Status: "idle", Running: true, ParentID: "s1"})
+	setHost(m, "box", uilink.Facts(remote.HostState{OK: true, Snapshot: fake.snapshot}))
+	_, cmd := m.runRailIntent(uirail.Intent{Kind: uirail.Kill, Target: boxSession("s1")})
+	m.answerRemote(t, fake, cmd, "y")
+	if _, busy := m.remoteLifecycleInFlight("box", "s1"); !busy {
+		t.Fatal("agent kill is not in flight")
+	}
+	m.runRailIntent(uirail.Intent{Kind: uirail.Kill, Target: boxSession("t2")})
+	if confirmOpen(m) {
+		t.Fatal("a close of a terminal under an agent being killed opened a confirm")
+	}
+	if _, busy := m.remoteLifecycleInFlight("box", "t2"); busy {
+		t.Fatal("the terminal's row was marked for a call that never queued")
+	}
+}
+
+func TestRemoteDeleteOfANestedEmptyGroupWaitsForItsParent(t *testing.T) {
+	m := connectedModel(t, &fakeSSH{})
+	m.queueRemote(uilink.Call{Op: uilink.DeleteGroup, Host: "box", Name: "web"})
+	m.queueRemote(uilink.Call{Op: uilink.DeleteGroup, Host: "box", Name: "web/api"})
+	m.queueRemote(uilink.Call{Op: uilink.DeleteGroup, Host: "box", Name: "website"})
+	var queued []string
+	for _, call := range m.remoteLifecycleJobs() {
+		queued = append(queued, call.Name)
+	}
+	if !slices.Equal(queued, []string{"web", "website"}) {
+		t.Fatalf("queued group deletes %q, want web and website", queued)
+	}
 }

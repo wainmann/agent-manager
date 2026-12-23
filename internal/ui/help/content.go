@@ -39,7 +39,6 @@ type Styles struct {
 	Subtle  lipgloss.Style
 	Value   lipgloss.Style
 	Match   lipgloss.Style
-	Cursor  lipgloss.Style
 }
 
 func CurrentStyles() Styles {
@@ -51,7 +50,6 @@ func CurrentStyles() Styles {
 		Subtle:  uitheme.SubtleStyle(),
 		Value:   uitheme.ValueStyle(),
 		Match:   lipgloss.NewStyle().Foreground(uitheme.ColorBright()).Bold(true),
-		Cursor:  lipgloss.NewStyle().Foreground(uitheme.ColorAccent()),
 	}
 }
 
@@ -60,6 +58,8 @@ type Context struct {
 	SessionKeys  keybind.Table
 	ListKeys     keybind.Table
 	ArrowStep    bool
+	ArrowAttach  bool
+	AttachedBack bool
 	Width        int
 	Glyphs       Glyphs
 	QuickKeys    QuickKeys
@@ -124,7 +124,11 @@ func helpBodyLines(sections []helpSection, ctx Context, query string) []string {
 					ctx.Styles.Subtle.Render(ansi.Truncate(row[1], max(ctx.Width-keyColumn, 1), "…")))
 				continue
 			}
-			key := presentation.PadRight(ctx.Styles.Key.Render(row[0]), keyColumn)
+			key := ctx.Styles.Key.Render(row[0])
+			if mark, label, ok := strings.Cut(row[0], " "); ok && label == "errored" {
+				key = lipgloss.NewStyle().Foreground(uitheme.ColorErrored()).Render(mark) + ctx.Styles.Key.Render(" "+label)
+			}
+			key = presentation.PadRight(key, keyColumn)
 			lines = append(lines, key+highlightMatch(row[1], query, ctx.Width-keyColumn, ctx.Styles))
 		}
 	}
@@ -173,7 +177,7 @@ func (s State) Content(ctx Context) Content {
 		Title:  title,
 		Head:   head,
 		Lines:  lines,
-		Hints:  s.hints(ctx.ListKeys.Binding(keybind.Help)),
+		Hints:  s.hints(ctx.ListKeys.Binding(keybind.Help), ctx.Glyphs.Mode),
 		Offset: s.scroll,
 	}
 }
@@ -183,7 +187,7 @@ func (s State) Content(ctx Context) Content {
 func (s State) searchLine(sections []helpSection, ctx Context) string {
 	line := ctx.Styles.Key.Render("search ") + ctx.Styles.Value.Render(s.query)
 	if s.searching {
-		line += ctx.CursorMarker + ctx.Styles.Cursor.Render(presentation.ChromeFor(ctx.Glyphs.Mode).CursorGlyph)
+		line += ctx.CursorMarker + " "
 	}
 	count := helpRowCount(sections)
 	label := " keys"
@@ -193,22 +197,22 @@ func (s State) searchLine(sections []helpSection, ctx Context) string {
 	return line + ctx.Styles.Subtle.Render(fmt.Sprintf("   %d%s", count, label))
 }
 
-func (s State) hints(binding keybind.Binding) [][2]string {
+func (s State) hints(binding keybind.Binding, mode presentation.GlyphMode) [][2]string {
 	closeKeys := "q"
 	for _, key := range closeBinding(binding).Keys() {
 		if key.Tea() != "q" {
-			closeKeys += "/" + key.Glyph()
+			closeKeys += "/" + keybind.Keys(key).Text("", mode.Effective() != presentation.GlyphModeBasic)
 		}
 	}
 	if s.searching {
-		return [][2]string{{"type", "search"}, {"↵", "done"}, {"↑↓", "scroll"}, {"esc", "clear"}}
+		return [][2]string{{"type", "search"}, {"↵", "done"}, {presentation.NavigationLabel(mode, "↑↓"), "scroll"}, {"esc", "clear"}}
 	}
 	docs := [2]string{"o", "docs"}
 	if s.query != "" {
-		return [][2]string{{"↑↓/jk", "scroll"}, {"/", "search"}, docs, {"esc", "clear search"}, {closeKeys, "close"}}
+		return [][2]string{{presentation.NavigationLabel(mode, "↑↓/jk"), "scroll"}, {"/", "search"}, docs, {"esc", "clear search"}, {closeKeys, "close"}}
 	}
 	return [][2]string{
-		{"↑↓/jk", "scroll"}, {"pgup/pgdn", "page"}, {"g/G", "top/bottom"},
+		{presentation.NavigationLabel(mode, "↑↓/jk"), "scroll"}, {"pgup/pgdn", "page"}, {"g/G", "top/bottom"},
 		{"/", "search"}, docs, {"esc/" + closeKeys, "close"},
 	}
 }

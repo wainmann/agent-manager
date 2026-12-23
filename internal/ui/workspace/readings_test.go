@@ -157,6 +157,30 @@ func TestComputerDiskAvailable(t *testing.T) {
 	}
 }
 
+// Mem and swap keep their whole used/total, moved under the meter when it
+// does not fit beside it, the way disk does.
+func TestComputerMemAndSwapTotals(t *testing.T) {
+	r := Readings{
+		MemOK: true, MemPercent: 45, MemUsed: 7_408_779_264, MemTotal: 16_750_372_454,
+		SwapOK: true, SwapPercent: 44, SwapUsed: 7_623_527_628, SwapTotal: 17_179_869_184,
+		DiskOK: true, DiskPercent: 44, DiskAvailable: 263_900_000_000,
+	}
+	for _, width := range []int{29, 33, 40} {
+		lines := ComputerLines(r, Net{}, width, presentation.GlyphModeAdvanced)
+		plain := ansi.Strip(strings.Join(lines, "\n"))
+		for _, want := range []string{"6.9GB/15.6GB", "7.1GB/16.0GB"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("width %d: readings miss %q:\n%s", width, want, plain)
+			}
+		}
+		for _, line := range lines {
+			if got := ansi.StringWidth(line); got > width {
+				t.Fatalf("width %d: line %q is %d wide:\n%s", width, ansi.Strip(line), got, plain)
+			}
+		}
+	}
+}
+
 // Full screen condenses the machine readings to one line.
 func TestFootLineCondensesEveryReading(t *testing.T) {
 	net := Net{Rates: true, Down: 1000, Up: 500}
@@ -164,7 +188,7 @@ func TestFootLineCondensesEveryReading(t *testing.T) {
 		CPUPercent: 22, CPUOK: true,
 		MemPercent: 75, MemOK: true,
 		DiskOK: true, DiskPercent: 66, DiskAvailable: 167_950_000_000,
-	}, net, 119), "\n"))
+	}, net, 119, presentation.DefaultGlyphMode), "\n"))
 	for _, want := range []string{"cpu 22%", "mem 75%", "disk 66% 167.9GB available", "net"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("condensed foot line misses %q:\n%s", want, line)
@@ -176,7 +200,7 @@ func TestFootLineFitsItsWidth(t *testing.T) {
 	line := FootLine(Readings{
 		CPUPercent: 22, CPUOK: true, MemPercent: 75, MemOK: true,
 		DiskOK: true, DiskPercent: 66, DiskAvailable: 167_950_000_000,
-	}, Net{Rates: true, Down: 1_000_000, Up: 500_000}, 40)
+	}, Net{Rates: true, Down: 1_000_000, Up: 500_000}, 40, presentation.DefaultGlyphMode)
 	if got := ansi.StringWidth(line[0]); got > 39 {
 		t.Fatalf("foot line %d cells wide: %q", got, ansi.Strip(line[0]))
 	}

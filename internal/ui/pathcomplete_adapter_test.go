@@ -10,6 +10,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/pathcomplete"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func loadPathSuggestions(m *Model, target pathcomplete.Target, typed string) {
@@ -18,8 +20,6 @@ func loadPathSuggestions(m *Model, target pathcomplete.Target, typed string) {
 		m.form().SetDir(typed)
 	case pathcomplete.Group:
 		m.groupSurface().SetDir(typed)
-	case pathcomplete.Rename:
-		openRename(m).SetDir(typed)
 	}
 	msg := m.requestPathSuggestions(target, typed)().(pathcomplete.Msg)
 	m.completer(target).Handle(pathCompleter{m}, msg)
@@ -69,13 +69,9 @@ func setupCompletionDir(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	for _, dir := range []string{"alpha", "amber", "beta", ".hidden"} {
-		if err := os.Mkdir(filepath.Join(root, dir), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.Mkdir(filepath.Join(root, dir), 0o755))
 	}
-	if err := os.WriteFile(filepath.Join(root, "afile"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(root, "afile"), []byte("x"), 0o644))
 	return root
 }
 
@@ -160,7 +156,7 @@ func TestGroupPickerExitsToAdjacentFields(t *testing.T) {
 func TestStandaloneGroupPickerWrapsWhenThereAreNoAdjacentFields(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	s := uidialogs.NewMoveSurface(moveRoot{m}, uidialogs.MoveSession("s"), spawn.Picker{Groups: []spawn.GroupOption{{Path: ""}, {Path: "alpha"}, {Path: "beta"}}})
+	s := uidialogs.NewMoveSurface(moveRoot{m}, uidialogs.MoveSession("s"), spawn.Picker{Groups: []spawn.GroupOption{{Path: ""}, {Path: "alpha"}, {Path: "beta"}}}, m.prefs.glyphMode)
 	m.push(s)
 
 	m.Update(tea.KeyMsg{Type: tea.KeyUp})
@@ -174,27 +170,29 @@ func TestStandaloneGroupPickerWrapsWhenThereAreNoAdjacentFields(t *testing.T) {
 	}
 }
 
-func TestRenamePathSuggestionsExitToName(t *testing.T) {
+func TestGroupEditPathSuggestionsExitToName(t *testing.T) {
 	t.Parallel()
 	root := setupCompletionDir(t)
 	m := buildModel(t)
-	m.push(uidialogs.NewRenameSurface(renameRoot{m}, uidialogs.RenameGroup("", "", 0), "", ""))
+	seedGroups(t, m, "work")
+	m.openGroupEdit("work")
 	m.Update(tea.KeyMsg{Type: tea.KeyTab})
-	loadPathSuggestions(m, pathcomplete.Rename, filepath.Join(root, "a"))
-	openRename(m).Paths().Chosen = true
-	openRename(m).Paths().Index = len(openRename(m).Paths().Suggestions) - 1
+	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	loadPathSuggestions(m, pathcomplete.Group, filepath.Join(root, "a"))
+	m.groupSurface().Paths().Chosen = true
+	m.groupSurface().Paths().Index = len(m.groupSurface().Paths().Suggestions) - 1
 
 	m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	if openRename(m).Focus() != 2 {
-		t.Fatalf("down past last suggestion should move to worktree, focus=%d", openRename(m).Focus())
+	if m.groupSurface().Focus() != uidialogs.GroupFormWorktreeField {
+		t.Fatalf("down past last suggestion should move to worktree, focus=%d", m.groupSurface().Focus())
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	if openRename(m).Focus() != 3 {
-		t.Fatalf("down past worktree should move to base, focus=%d", openRename(m).Focus())
+	if m.groupSurface().Focus() != uidialogs.GroupFormBaseField {
+		t.Fatalf("down past worktree should move to base, focus=%d", m.groupSurface().Focus())
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	if openRename(m).Focus() != 0 {
-		t.Fatalf("down past base should wrap to name, focus=%d", openRename(m).Focus())
+	if m.groupSurface().Focus() != uidialogs.GroupFormNameField {
+		t.Fatalf("down past base should wrap to name, focus=%d", m.groupSurface().Focus())
 	}
 }
 
@@ -245,9 +243,7 @@ func TestAncestorGroupPathWalksUp(t *testing.T) {
 func TestRelativePathsStoredAbsolute(t *testing.T) {
 	m := buildModel(t)
 	base := t.TempDir()
-	if err := os.Mkdir(filepath.Join(base, "sub"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(filepath.Join(base, "sub"), 0o755))
 	t.Chdir(base)
 
 	m.openGroupForm()

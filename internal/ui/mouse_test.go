@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"github.com/YoanWai/agent-manager/internal/feed"
 	"go/ast"
 	"os"
 	"os/exec"
@@ -10,10 +9,14 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/feed"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
@@ -25,8 +28,11 @@ import (
 	"github.com/YoanWai/agent-manager/internal/testfixture"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
+	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
+	focusruntime "github.com/YoanWai/agent-manager/internal/ui/focus/runtime"
 	uigeometry "github.com/YoanWai/agent-manager/internal/ui/geometry"
+	uigeometrypanes "github.com/YoanWai/agent-manager/internal/ui/geometry/panes"
 	uihelp "github.com/YoanWai/agent-manager/internal/ui/help"
 	uiinstall "github.com/YoanWai/agent-manager/internal/ui/launchhint/install"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
@@ -36,6 +42,8 @@ import (
 	uisurface "github.com/YoanWai/agent-manager/internal/ui/surface"
 	uiterminal "github.com/YoanWai/agent-manager/internal/ui/terminal"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A bare Model must default to mouse reporting on: mouseDisabled is named
@@ -466,14 +474,17 @@ func TestDoubleClickFocusesTheRowUnderThePointer(t *testing.T) {
 
 	line := paintedRailLines(t, m, "alpha")[0]
 	y0, _ := m.bodyYRange()
+	ctx := m.railMouseContext()
+	ctx.Now = time.Unix(1, 0)
 	press := tea.MouseMsg{X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}
-	updated, _ := m.handleMouse(press)
+	updated, _ := m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
 	m.selectSessionRow(t, "beta")
 
-	updated, _ = m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
@@ -502,10 +513,12 @@ func TestDoubleClickPairsAcrossARebuild(t *testing.T) {
 	createSession(t, m, "target", dir, "zzz")
 
 	y0, _ := m.bodyYRange()
+	ctx := m.railMouseContext()
+	ctx.Now = time.Unix(1, 0)
 	line := paintedRailLines(t, m, "target")[0]
-	updated, _ := m.handleMouse(tea.MouseMsg{
+	updated, _ := m.listPress(tea.MouseMsg{
 		X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft,
-	})
+	}, ctx)
 	m = updated.(*Model)
 	m.drainEffects(t)
 	before := m.rail.Cursor()
@@ -520,9 +533,10 @@ func TestDoubleClickPairsAcrossARebuild(t *testing.T) {
 	}
 	setRailCursor(m, before)
 
-	updated, _ = m.handleMouse(tea.MouseMsg{
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(tea.MouseMsg{
 		X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft,
-	})
+	}, ctx)
 	m = updated.(*Model)
 	m.drainEffects(t)
 	if !m.focused() {
@@ -614,15 +628,18 @@ func TestDoubleClickFocusesTheRowJustSelected(t *testing.T) {
 
 	line := paintedRailLines(t, m, "alpha")[0]
 	y0, _ := m.bodyYRange()
+	ctx := m.railMouseContext()
+	ctx.Now = time.Unix(1, 0)
 	press := tea.MouseMsg{X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}
-	updated, _ := m.handleMouse(press)
+	updated, _ := m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
 	if !m.onList() {
 		t.Fatalf("first click should select, screen = %v", m.screenID())
 	}
-	updated, _ = m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
@@ -641,12 +658,15 @@ func TestDoubleClickFocusesWhenEnterAttaches(t *testing.T) {
 
 	line := paintedRailLines(t, m, "alpha")[0]
 	y0, _ := m.bodyYRange()
+	ctx := m.railMouseContext()
+	ctx.Now = time.Unix(1, 0)
 	press := tea.MouseMsg{X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}
-	updated, _ := m.handleMouse(press)
+	updated, _ := m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
-	updated, _ = m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
@@ -666,10 +686,11 @@ func TestSlowSecondClickDoesNotFocus(t *testing.T) {
 	y0, _ := m.bodyYRange()
 	press := tea.MouseMsg{X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}
 	ctx := m.railMouseContext()
-	ctx.Now = time.Now().Add(-time.Second)
+	ctx.Now = time.Unix(1, 0)
 	m.applyRailDecision(m.rail.Mouse(press, m.layout.displayedRail, ctx))
 	m.drainEffects(t)
-	updated, _ := m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(time.Second)
+	updated, _ := m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
@@ -694,12 +715,15 @@ func TestClickOnSelectedGroupTogglesCollapse(t *testing.T) {
 
 	line := paintedGroupLines(t, m, "work")[0]
 	y0, _ := m.bodyYRange()
+	ctx := m.railMouseContext()
+	ctx.Now = time.Unix(1, 0)
 	press := tea.MouseMsg{X: 2, Y: y0 + line, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}
-	updated, _ := m.handleMouse(press)
+	updated, _ := m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
-	updated, _ = m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
@@ -710,11 +734,13 @@ func TestClickOnSelectedGroupTogglesCollapse(t *testing.T) {
 	line = paintedGroupLines(t, m, "work")[0]
 	y0, _ = m.bodyYRange()
 	press.Y = y0 + line
-	updated, _ = m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
-	updated, _ = m.handleMouse(press)
+	ctx.Now = ctx.Now.Add(100 * time.Millisecond)
+	updated, _ = m.listPress(press, ctx)
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
@@ -774,7 +800,7 @@ func TestClickInContentColumnFocusesTheSelectedSession(t *testing.T) {
 }
 
 // A press directly on the divider arms the drag on the spot: it must not
-// need `|` pressed first. It arms dragging alone, leaving resizeMode — the
+// need the resize key pressed first. It arms dragging alone, leaving resizeMode — the
 // keyboard's own gate — off, and it moves nothing until the pointer does.
 func TestDividerPressArmsDragWithoutResizeMode(t *testing.T) {
 	m := &Model{
@@ -1643,7 +1669,7 @@ func TestMessagesLegendOpensNoticesByMouseAndKey(t *testing.T) {
 				m := buildModel(t)
 				m.layout.width, m.layout.height, m.prefs.fullLayout = width, 34, full
 				m.prefs.hideStats = true
-				m.services.listKeys = m.services.listKeys.With(keybind.Messages, bindingOf(t, binding))
+				m.services.listKeys = m.services.listKeys.With(keybind.Messages, keybindtest.Binding(t, binding))
 				x, y := messagesCell(t, m)
 				if _, ok := m.layout.keyHits.At(x, y); !ok {
 					t.Fatalf("full=%v width=%d binding=%s: painted messages entry misses its hit box %+v", full, width, binding, m.layout.keyHits)
@@ -1712,7 +1738,9 @@ func TestMessagesLegendClickOnlyOpensFromTheList(t *testing.T) {
 		{"search", func(m *Model) { m.rail.SetSearch(m.rail.Search(), true) }, func(m *Model) bool { return m.rail.Searching() }},
 		{"quick prompt", func(m *Model) { m.openQuickMode() }, func(m *Model) bool { return (m.quick() != nil) }},
 		{"resize", func(m *Model) { m.enterResizeMode() }, func(m *Model) bool { return m.layout.split.ResizeMode }},
-		{"messages key off", func(m *Model) { m.services.listKeys = m.services.listKeys.With(keybind.Messages, bindingOf(t)) }, func(*Model) bool { return true }},
+		{"messages key off", func(m *Model) {
+			m.services.listKeys = m.services.listKeys.With(keybind.Messages, keybindtest.Binding(t))
+		}, func(*Model) bool { return true }},
 		{"settings", func(m *Model) { m.openSettings() }, func(m *Model) bool { return m.settingsOpen() }},
 		{"short terminal", func(m *Model) { m.layout.height = 2 }, func(*Model) bool { return true }},
 	} {
@@ -2193,9 +2221,7 @@ func surfaceName(s uisurface.Surface) string {
 func declaredSurfaces(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	dirs := []string{"."}
 	for _, entry := range entries {
 		if entry.IsDir() && entry.Name() != "testdata" {
@@ -2264,8 +2290,8 @@ func TestSettingsWheelReachesSymbolsAndDocsInShortWindows(t *testing.T) {
 			if m, _ = clickBody(t, m, "symbols"); m.prefs.glyphMode != presentation.GlyphModeBasic {
 				t.Fatal("revealed symbols row was not clickable")
 			}
-			// The environments row between them waits for a profile.
-			for range uisettings.FieldDocs - uisettings.FieldGlyphs - 1 {
+			// The agent icons and environments rows between them are hidden.
+			for range uisettings.FieldDocs - uisettings.FieldGlyphs - 2 {
 				m = wheelOnCard(m, tea.MouseButtonWheelDown)
 			}
 			if m.settingsCard().State().Field != uisettings.FieldDocs || !paints(m, "docs") {
@@ -2279,8 +2305,8 @@ func TestSettingsWheelReachesSymbolsAndDocsInShortWindows(t *testing.T) {
 			if opened != docsURL {
 				t.Fatal("docs click did not follow the scrolled row")
 			}
-			// The environments row between them waits for a profile.
-			for range uisettings.FieldDocs - uisettings.FieldGlyphs - 1 {
+			// The agent icons and environments rows between them are hidden.
+			for range uisettings.FieldDocs - uisettings.FieldGlyphs - 2 {
 				m = wheelOnCard(m, tea.MouseButtonWheelUp)
 			}
 			if m.settingsCard().State().Field != uisettings.FieldGlyphs || !paints(m, "symbols") {
@@ -2391,7 +2417,7 @@ func TestGuardedMouseCommandKeepsControlRepliesAligned(t *testing.T) {
 	expectAligned := func(state string) {
 		t.Helper()
 		command, _ := tmux.GuardedMouseReport(tmux.PaneTarget(sessID), "\x1b[<64;7;3M")
-		if err := control.SendBlocks(command, tmux.GuardedMouseReplies); err != nil {
+		if err := control.SendBlocks(command, tmux.GuardedReplies); err != nil {
 			t.Fatalf("guarded send while %s: %v", state, err)
 		}
 		for _, marker := range []string{"first", "second"} {
@@ -2421,8 +2447,7 @@ func stopMouseTracking(t *testing.T, driver *tmux.Driver, sessID string) {
 
 func waitForMouseFlag(t *testing.T, driver *tmux.Driver, sessID, want string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		cmd := exec.Command(tmux.Binary, "-L", driver.SocketName(),
 			"display-message", "-p", "-t", tmux.PaneTarget(sessID), "#{mouse_any_flag}")
 		if runtime.GOOS == "windows" {
@@ -2431,24 +2456,18 @@ func waitForMouseFlag(t *testing.T, driver *tmux.Driver, sessID, want string) {
 			cmd.Env = append(os.Environ(), "PSMUX_NO_WARM=1")
 		}
 		out, err := cmd.Output()
-		if err == nil && strings.TrimSpace(string(out)) == want {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+		return err == nil && strings.TrimSpace(string(out)) == want
+	}) {
+		t.Fatalf("mouse_any_flag never reached %q", want)
 	}
-	t.Fatalf("mouse_any_flag never reached %q", want)
 }
 
 func paneGains(t *testing.T, driver *tmux.Driver, sessID, want string) bool {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if pane, err := driver.CapturePane(sessID); err == nil && strings.Contains(pane, want) {
-			return true
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	return false
+	return testenv.WaitFor(2*time.Second, func() bool {
+		pane, err := driver.CapturePane(sessID)
+		return err == nil && strings.Contains(pane, want)
+	})
 }
 
 func TestClickOnListFooterGroupKeyOpensTheCard(t *testing.T) {
@@ -2654,6 +2673,236 @@ func TestPressOnTheDividerKeepsFocus(t *testing.T) {
 	}
 }
 
+func mouseMotionAt(m *Model, x, y int) *Model {
+	updated, _ := m.handleMouse(tea.MouseMsg{
+		X: x, Y: y, Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft,
+	})
+	return updated.(*Model)
+}
+
+// A drag that starts on the divider while a session is focused moves the
+// split like the list's drag does: the press never reaches the agent, focus
+// survives the gesture, and letting go commits and stores the ratio.
+func TestDividerDragInFocusMovesAndPersistsTheSplit(t *testing.T) {
+	t.Parallel()
+	m := focusedModel(t)
+	m.layout.width, m.layout.height = 120, 40
+	preparedView(m)
+	y0, _ := m.bodyYRange()
+	before := m.layout.split.Ratio
+	target := m.dividerX() + 12
+
+	m = leftPress(m, m.dividerX(), y0+1)
+	if !m.layout.split.Dragging || !m.focused() {
+		t.Fatalf("press on the divider: dragging = %v, focused = %v", m.layout.split.Dragging, m.focused())
+	}
+	m = mouseMotionAt(m, target, y0+1)
+	if m.layout.split.Ratio <= before {
+		t.Fatalf("motion left the ratio at %v, was %v", m.layout.split.Ratio, before)
+	}
+	m = leftRelease(m, target, y0+1)
+	m.drainEffects(t)
+	if m.layout.split.Dragging || m.layout.split.ResizeMode {
+		t.Fatal("release should end the drag")
+	}
+	if !m.focused() {
+		t.Fatalf("the drag should leave focus where it was, screen = %v", m.screenID())
+	}
+	if left, _ := m.splitWidths(); left != target {
+		t.Fatalf("left panel = %d, want the release column %d", left, target)
+	}
+	if got := uigeometrypanes.Load(m.services.store); got != m.layout.split.Ratio {
+		t.Fatalf("stored ratio = %v, want %v", got, m.layout.split.Ratio)
+	}
+}
+
+// esc during a focused drag cancels it and restores the ratio, and keys
+// afterwards reach the agent again rather than the resize surface.
+func TestDividerDragInFocusCancelsOnEsc(t *testing.T) {
+	t.Parallel()
+	m := focusedModel(t)
+	m.layout.width, m.layout.height = 120, 40
+	preparedView(m)
+	y0, _ := m.bodyYRange()
+	before := m.layout.split.Ratio
+
+	m = leftPress(m, m.dividerX(), y0+1)
+	m = mouseMotionAt(m, m.dividerX()+12, y0+1)
+	if !m.layout.split.Dragging || m.layout.split.Ratio <= before {
+		t.Fatalf("test setup: the drag should be live and moved, dragging = %v, ratio = %v", m.layout.split.Dragging, m.layout.split.Ratio)
+	}
+	updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	m = updated.(*Model)
+	if m.layout.split.Dragging || m.layout.split.Ratio != before {
+		t.Fatalf("esc: dragging = %v, ratio = %v, want %v", m.layout.split.Dragging, m.layout.split.Ratio, before)
+	}
+	if !m.focused() {
+		t.Fatalf("esc should leave focus in place, screen = %v", m.screenID())
+	}
+	if top, ok := m.top(); ok {
+		if _, resize := top.(*uigeometry.Surface); resize {
+			t.Fatal("the resize surface should be gone")
+		}
+	}
+}
+
+// wroteToFocus reports whether the focused pane's queued writes send want,
+// in order, whether as one write or a write per key. Typed runes travel as a
+// hex send-keys command, so this reads the writes themselves: a pane is not
+// asked to echo them back, which psmux does not always do by the time a test
+// looks.
+func wroteToFocus(m *Model, want string) bool {
+	var sent []string
+	for _, job := range append([]*uieffects.Job{m.effects.Input.Active}, m.effects.Input.Pending...) {
+		if job == nil {
+			continue
+		}
+		request, ok := job.Request.(focusruntime.InputRequest)
+		if !ok || request.Value.Kind != focusruntime.Keys {
+			continue
+		}
+		if _, bytes, ok := strings.Cut(request.Value.Command, "-H "); ok {
+			sent = append(sent, bytes)
+		}
+	}
+	var hex []string
+	for i := 0; i < len(want); i++ {
+		hex = append(hex, fmt.Sprintf("%02x", want[i]))
+	}
+	return strings.Contains(strings.Join(sent, " "), strings.Join(hex, " "))
+}
+
+// Ordinary typing reaches the agent while focused, the "|" the old split key
+// used included: the divider's gesture takes its own key and nothing else.
+func TestFocusedTypingStillReachesTheAgent(t *testing.T) {
+	t.Parallel()
+	m := focusedModel(t)
+	preparedView(m)
+	updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("|")})
+	m = updated.(*Model)
+	if m.layout.split.ResizeMode || m.layout.split.Dragging || !m.focused() {
+		t.Fatalf("resize = %v, dragging = %v, focused = %v", m.layout.split.ResizeMode, m.layout.split.Dragging, m.focused())
+	}
+	if !wroteToFocus(m, "|") {
+		t.Fatal("the old split key never reached the pane")
+	}
+}
+
+// A key typed while the button is still down ends the drag where it stands
+// and goes on to the agent instead of being swallowed.
+func TestKeyDuringAFocusedDragEndsItAndReachesTheAgent(t *testing.T) {
+	t.Parallel()
+	m := focusedModel(t)
+	m.layout.width, m.layout.height = 120, 40
+	preparedView(m)
+	y0, _ := m.bodyYRange()
+	m = leftPress(m, m.dividerX(), y0+1)
+	m = mouseMotionAt(m, m.dividerX()+6, y0+1)
+	if !m.layout.split.Dragging {
+		t.Fatal("test setup: the drag should be live")
+	}
+	updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c|d")})
+	m = updated.(*Model)
+	if m.layout.split.Dragging || m.layout.split.ResizeMode || !m.focused() {
+		t.Fatalf("dragging = %v, resize = %v, focused = %v", m.layout.split.Dragging, m.layout.split.ResizeMode, m.focused())
+	}
+	if !wroteToFocus(m, "c|d") {
+		t.Fatal("the key typed mid-drag never reached the pane")
+	}
+}
+
+// The quit key is text to a focused agent: typed while the button is still
+// down it ends the drag and reaches the pane rather than quitting.
+func TestQuitKeyDuringAFocusedDragReachesTheAgent(t *testing.T) {
+	t.Parallel()
+	m := focusedModel(t)
+	m.layout.width, m.layout.height = 120, 40
+	preparedView(m)
+	y0, _ := m.bodyYRange()
+	m = leftPress(m, m.dividerX(), y0+1)
+	m = mouseMotionAt(m, m.dividerX()+6, y0+1)
+	if !m.layout.split.Dragging {
+		t.Fatal("test setup: the drag should be live")
+	}
+	updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	m = updated.(*Model)
+	if m.effects.Quitting || m.layout.split.Dragging || !m.focused() {
+		t.Fatalf("quitting = %v, dragging = %v, focused = %v", m.effects.Quitting, m.layout.split.Dragging, m.focused())
+	}
+	if !wroteToFocus(m, "q") {
+		t.Fatal("the quit key never reached the pane")
+	}
+}
+
+// A modified key such as Shift+Enter ends a focused drag the way a plain key
+// does, and reaches the agent instead of being dropped under the resize
+// surface.
+func TestModifiedKeyDuringAFocusedDragReachesTheAgent(t *testing.T) {
+	t.Parallel()
+	m := focusedModel(t)
+	m.layout.width, m.layout.height = 120, 40
+	preparedView(m)
+	y0, _ := m.bodyYRange()
+	m = leftPress(m, m.dividerX(), y0+1)
+	m = mouseMotionAt(m, m.dividerX()+6, y0+1)
+	if !m.layout.split.Dragging {
+		t.Fatal("test setup: the drag should be live")
+	}
+
+	updated, _ := m.Update(uifocus.ExtendedKeyMsg{Name: "S-Enter"})
+	m = updated.(*Model)
+	if m.layout.split.Dragging || m.layout.split.ResizeMode || !m.focused() {
+		t.Fatalf("dragging = %v, resize = %v, focused = %v", m.layout.split.Dragging, m.layout.split.ResizeMode, m.focused())
+	}
+	want, wantArgs := tmux.GuardedExtendedKey(tmux.PaneTarget(railSelectedSession(m).ID), "S-Enter")
+	request, ok := focusruntime.InputRequest{}, false
+	if job := m.effects.Input.Active; job != nil {
+		request, ok = job.Request.(focusruntime.InputRequest)
+	}
+	if !ok || request.Value.Kind != focusruntime.Keys || request.Value.Command != want ||
+		!slices.Equal(request.Value.Args, wantArgs) || request.Value.Submit {
+		t.Fatalf("Shift+Enter = %q %q, want %q %q", request.Value.Command, request.Value.Args, want, wantArgs)
+	}
+}
+
+// The armed keyboard resize keeps the keyboard: a modified key is consumed
+// there, as a plain key is, without ending the gesture or committing a ratio.
+func TestModifiedKeyLeavesAKeyboardResizeAlone(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	createSession(t, m, "keys-resize", t.TempDir(), "")
+	m.selectSessionRow(t, "keys-resize")
+	preparedView(m)
+	updated, _ := m.enterResizeMode()
+	m = updated.(*Model)
+	m.nudgeSplit(4)
+	moved := m.layout.split.Ratio
+
+	updated, _ = m.Update(uifocus.ExtendedKeyMsg{Name: "S-Enter"})
+	m = updated.(*Model)
+	if !m.layout.split.ResizeMode || m.layout.split.Dragging {
+		t.Fatalf("resize = %v, dragging = %v, want the gesture still armed", m.layout.split.ResizeMode, m.layout.split.Dragging)
+	}
+	if m.layout.split.Ratio != moved {
+		t.Fatalf("ratio = %v, want the nudged %v", m.layout.split.Ratio, moved)
+	}
+	if focusInputQueued(m) {
+		t.Fatal("a modified key during the keyboard resize reached a pane")
+	}
+}
+
+// Full screen has no divider, so a focused press in that column is the pane's.
+func TestFocusedPressOnTheDividerColumnDoesNotDragInFullScreen(t *testing.T) {
+	t.Parallel()
+	m := focusedModel(t)
+	m.prefs.fullLayout = true
+	preparedView(m)
+	y0, _ := m.bodyYRange()
+	if m = leftPress(m, m.dividerX(), y0+1); m.layout.split.Dragging {
+		t.Fatal("full screen has no divider to drag")
+	}
+}
+
 // The preview only focuses a session that focus would open: a group, an
 // archived row, the search field and the quick bar keep the press, and
 // full screen has no preview beside the list.
@@ -2669,9 +2918,7 @@ func TestPreviewPressFocusesOnlyALiveSession(t *testing.T) {
 		{"full screen", func(m *Model) { m.prefs.fullLayout = true }},
 	} {
 		m := buildModel(t)
-		if err := m.services.store.CreateGroup("work", ""); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateGroup("work", ""))
 		m.applyCmd(t, m.refreshCmd())
 		createSession(t, m, "alpha", t.TempDir(), "work")
 		m.selectSessionRow(t, "alpha")
@@ -2681,5 +2928,49 @@ func TestPreviewPressFocusesOnlyALiveSession(t *testing.T) {
 		if m = leftPress(m, m.layout.width-3, y0+1); m.focused() {
 			t.Errorf("%s: a press on the preview focused", tc.name)
 		}
+	}
+}
+
+// A press on a link whose text is its address in the preview beside the list
+// opens it instead of focusing the session. A label that hides its target
+// focuses, so the hover in focus names the target before any click.
+func TestPreviewPressOnALinkOpensIt(t *testing.T) {
+	opened := ""
+	prev := openURL
+	openURL = func(url string) error { opened = url; return nil }
+	t.Cleanup(func() { openURL = prev })
+
+	m := buildModel(t)
+	createSession(t, m, "alpha", t.TempDir(), "")
+	m.selectSessionRow(t, "alpha")
+	waitForPreview(t, m)
+	m.workspace.preview = "read https://example.com/docs now\nsee \x1b]8;;https://example.com/hidden\x1b\\the guide\x1b]8;;\x1b\\ here\n"
+	view := strings.Split(ansi.Strip(preparedView(m)), "\n")
+	cell := func(text string) (int, int) {
+		for row, line := range view {
+			if col := strings.Index(line, text); col >= 0 {
+				return ansi.StringWidth(line[:col]), row
+			}
+		}
+		t.Fatalf("test setup: the preview does not show %q:\n%s", text, strings.Join(view, "\n"))
+		return 0, 0
+	}
+
+	x, y := cell("https://example.com/docs")
+	updated, cmd := m.handleMouse(tea.MouseMsg{X: x + 2, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = updated.(*Model)
+	if m.focused() || cmd == nil {
+		t.Fatalf("a press on the link focused=%v cmd=%v", m.focused(), cmd != nil)
+	}
+	cmd()
+	if opened != "https://example.com/docs" {
+		t.Fatalf("opened %q", opened)
+	}
+
+	x, y = cell("the guide")
+	m = leftPress(m, x+2, y)
+	m.drainEffects(t)
+	if !m.focused() || opened != "https://example.com/docs" {
+		t.Fatalf("a press on a hidden-target label should focus, focused=%v opened=%q", m.focused(), opened)
 	}
 }

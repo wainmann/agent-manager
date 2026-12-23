@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/conversation"
+	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/store"
 )
 
@@ -48,10 +49,70 @@ func (s *Sessions) Kill(sessionID, targetID string) (Session, error) {
 	return runtime.sessionInfo(killed, false, false), nil
 }
 
+// Deletion is a session Delete removed, and why its worktree stayed when it
+// did.
+type Deletion struct {
+	Session
+	Notice string `json:"notice,omitempty" jsonschema:"why the session's worktree stayed on disk, when it did"`
+}
+
+// Delete removes a session the way the delete key does, its terminals,
+// worktree and am/ branch included. A worktree with unsaved work, or one
+// another session uses, stays with its branch, and the notice says so.
+func (s *Sessions) Delete(sessionID, targetID string) (Deletion, error) {
+	runtime, err := s.open()
+	if err != nil {
+		return Deletion{}, err
+	}
+	defer runtime.Close()
+	caller, err := runtime.optionalCaller(sessionID)
+	if err != nil {
+		return Deletion{}, err
+	}
+	target, err := runtime.agent(targetID)
+	if err != nil {
+		return Deletion{}, err
+	}
+	if target.ID == sessionID || (caller.ParentID != "" && caller.ParentID == target.ID) {
+		return Deletion{}, fmt.Errorf("a session cannot delete itself; end it with %s or %s, which wait for this turn to end", runtime.words.ArchiveSelf, runtime.words.KillSelf)
+	}
+	sessions, err := runtime.store.ListSessions(true)
+	if err != nil {
+		return Deletion{}, err
+	}
+	selection := []store.Session{target}
+	for _, sess := range sessions {
+		if sess.ParentID == target.ID {
+			selection = append(selection, sess)
+		}
+	}
+	var gitDriver *git.Driver
+	if target.WorktreeRepo != "" {
+		if gitDriver, err = s.newGit(); err != nil {
+			return Deletion{}, fmt.Errorf("cannot clean up %s's worktree: %w", target.Name, err)
+		}
+	}
+	lifecycle, err := s.lifecycle(runtime, gitDriver)
+	if err != nil {
+		return Deletion{}, err
+	}
+	result, err := lifecycle.DeleteForHuman(DeleteSelection{Sessions: selection})
+	if err != nil {
+		return Deletion{}, err
+	}
+	return Deletion{Session: runtime.sessionInfo(target, false, false), Notice: result.Notice}, nil
+}
+
 // Revive relaunches a dead session under its old id, keeping its name,
 // group and history, and resuming the conversation it held where the tool
 // can.
 func (s *Sessions) Revive(sessionID, targetID string) (Session, error) {
+	return s.ReviveConversation(sessionID, targetID, "")
+}
+
+// ReviveConversation revives the target on conversation resume instead of
+// the one its row holds, and keeps that conversation for later revives.
+func (s *Sessions) ReviveConversation(sessionID, targetID, resume string) (Session, error) {
 	runtime, err := s.open()
 	if err != nil {
 		return Session{}, err
@@ -68,11 +129,13 @@ func (s *Sessions) Revive(sessionID, targetID string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	revived, err := lifecycle.Revive(target, PaneSize{})
+	revived, err := lifecycle.ReviveConversation(target, PaneSize{}, resume)
 	if err != nil {
 		return Session{}, err
 	}
-	return runtime.sessionInfo(revived.Session, true, false), nil
+	result := runtime.sessionInfo(revived.Session, true, false)
+	result.Warning = revived.Warning
+	return result, nil
 }
 
 // Archive parks a session out of the active list, or restores it. A live

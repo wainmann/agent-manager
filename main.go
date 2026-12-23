@@ -9,8 +9,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -20,12 +20,18 @@ import (
 	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/cli"
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/crashreport"
 	"github.com/YoanWai/agent-manager/internal/hooks"
+	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/mcpserver"
 	"github.com/YoanWai/agent-manager/internal/notify"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+	"github.com/YoanWai/agent-manager/internal/stderrlog"
+	"github.com/YoanWai/agent-manager/internal/systheme"
+	"github.com/YoanWai/agent-manager/internal/termseq"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/YoanWai/agent-manager/internal/ui"
+	uiterminal "github.com/YoanWai/agent-manager/internal/ui/terminal"
 	"github.com/YoanWai/agent-manager/internal/update"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/term"
@@ -47,27 +53,23 @@ var buildSource = ""
 // against release tags.
 func resolveVersion(embedded string, info *debug.BuildInfo, ok bool) string {
 	if embedded != devVersion {
-		return embedded
+		return strings.TrimPrefix(embedded, "v")
 	}
 	if !ok || info == nil {
 		return devVersion
 	}
-	moduleVersion := strings.TrimPrefix(info.Main.Version, "v")
-	if strings.ContainsAny(moduleVersion, "-+") || strings.Count(moduleVersion, ".") != 2 {
+	if !update.IsRelease(info.Main.Version) {
 		return devVersion
 	}
-	for _, field := range strings.Split(moduleVersion, ".") {
-		if _, err := strconv.Atoi(field); err != nil {
-			return devVersion
-		}
-	}
-	return moduleVersion
+	return strings.TrimPrefix(info.Main.Version, "v")
 }
 
 func main() {
 	info, hasInfo := debug.ReadBuildInfo()
 	version = resolveVersion(version, info, hasInfo)
 	update.SetBuildSource(buildSource)
+	reporter := crashreport.New(version, crashReportsEnabled)
+	defer reporter.Repanic()
 
 	// The macOS notifier bundle runs a copy of this binary; a click on a
 	// banner relaunches it with no arguments at all.
@@ -121,7 +123,7 @@ func main() {
 		}
 		return
 	}
-	if err := run(); err != nil {
+	if err := run(reporter); err != nil {
 		fmt.Fprintln(os.Stderr, "agent-manager:", err)
 		os.Exit(1)
 	}
@@ -145,7 +147,7 @@ func printHelp(w io.Writer, configDir string) error {
 func subcommands() map[string]func(args []string) error {
 	table := map[string]func(args []string) error{
 		"mcp": withConfigDir(func(args []string, caller func() string, configDir string) error {
-			return withBackend(configDir, func(backend *sessioncmd.Backend) error {
+			return withBackend(configDir, "mcp", func(backend *sessioncmd.Backend) error {
 				return mcpserver.RunWithBackend(configDir, caller(), version, backend)
 			})
 		}),
@@ -162,10 +164,18 @@ func subcommands() map[string]func(args []string) error {
 		"follow-telemetry": withConfigDir(func(args []string, _ func() string, configDir string) error {
 			return sessioncmd.FollowTelemetry(configDir, args)
 		}),
+		// An attached ← runs this on every press and reads its exit status.
+		sessioncmd.PromptHeadCommand: withConfigDir(func(args []string, _ func() string, configDir string) error {
+			driver, err := tmux.New()
+			if err != nil {
+				return err
+			}
+			return app.PromptHead(configDir, driver, args)
+		}),
 	}
 	for name := range cli.Commands(version, ui.SettingSpecs) {
 		table[name] = withConfigDir(func(args []string, caller func() string, configDir string) error {
-			return withBackend(configDir, func(backend *sessioncmd.Backend) error {
+			return withBackend(configDir, name, func(backend *sessioncmd.Backend) error {
 				return cli.CommandsWithBackend(version, ui.SettingSpecs, backend)[name](args, caller, configDir)
 			})
 		})
@@ -201,6 +211,7 @@ func runServe(out, errs io.Writer, args []string, dir string, start app.Starter)
 		}
 		return json.NewEncoder(out).Encode(started)
 	}
+	termseq.Out = errs
 	release, acquired, err := app.LockServe(dir)
 	if err != nil {
 		return err
@@ -214,7 +225,7 @@ func runServe(out, errs io.Writer, args []string, dir string, start app.Starter)
 	if err != nil {
 		return err
 	}
-	local, err := app.OpenLocal(dir, driver)
+	local, err := app.OpenLocal(dir, version, driver)
 	if err != nil {
 		return err
 	}
@@ -224,8 +235,19 @@ func runServe(out, errs io.Writer, args []string, dir string, start app.Starter)
 	return local.Close()
 }
 
-func withBackend(configDir string, command func(*sessioncmd.Backend) error) (err error) {
+func withBackend(configDir, commandName string, command func(*sessioncmd.Backend) error) (err error) {
 	backend := sessioncmd.OpenBackend(configDir)
+	backend.SetVersion(version)
+	// A command's stdout is its answer, read as JSON over SSH and as the MCP
+	// stream, so the first-run hook banner's terminal fallback uses stderr.
+	termseq.Out = os.Stderr
+	backend.SetShow(notify.ShowCommand)
+	switch commandName {
+	case "spawn":
+		backend.SetDrain(lifecyclehook.DrainCreate)
+	case "mcp":
+		backend.SetDrain(lifecyclehook.DrainQuit)
+	}
 	defer func() { err = errors.Join(err, backend.Close()) }()
 	return command(backend)
 }
@@ -250,7 +272,8 @@ func withConfigDir(command cli.Command) func([]string) error {
 //
 // A process no managed pane started speaks for the session that owns its
 // conversation: a conversation the manager launched keeps its session once
-// /background or /fork moves it to the daemon. One nobody launched, such
+// /background or /fork moves it to the daemon. The ancestry stops at the
+// daemon, which sits below the pane of the session that started it. One nobody launched, such
 // as a claude started by hand in a session's shell, has no owner, and the
 // process is no session's caller, whatever its environment says.
 //
@@ -320,7 +343,42 @@ func sessionFromAncestry() (id string, seen bool) {
 	return id, seen
 }
 
-func run() (resultErr error) {
+// programFilter resets the pointer while the screen that showed the hand is
+// still up, since kitty keeps one per screen and an interrupt skips Update,
+// and reads the modified keys and scheme reports Bubble Tea leaves
+// undecoded.
+func programFilter(_ tea.Model, msg tea.Msg) tea.Msg {
+	switch msg.(type) {
+	case tea.QuitMsg, tea.InterruptMsg:
+		ui.ResetPointer()
+	}
+	return ui.ReadColorScheme(ui.ReadExtendedKey(msg))
+}
+
+// runProgram keeps stderr in a log while the program draws. A stderr the user
+// already redirected paints nothing, so it stays where they sent it.
+func runProgram(program *tea.Program, dir string) (final tea.Model, resultErr error) {
+	if !term.IsTerminal(os.Stderr.Fd()) {
+		return program.Run()
+	}
+	logPath := filepath.Join(dir, stderrlog.FileName)
+	terminal, restore, err := stderrlog.Redirect(logPath)
+	if err != nil {
+		return nil, fmt.Errorf("open the stderr log: %w", err)
+	}
+	uiterminal.Stderr = terminal
+	defer func() {
+		uiterminal.Stderr = nil
+		resultErr = errors.Join(resultErr, restore())
+	}()
+	final, err = program.Run()
+	if err != nil {
+		err = fmt.Errorf("%w; its stderr output is in %s", err, logPath)
+	}
+	return final, err
+}
+
+func run(reporter *crashreport.Reporter) (resultErr error) {
 	dir, err := config.Dir()
 	if err != nil {
 		return err
@@ -329,7 +387,7 @@ func run() (resultErr error) {
 	if err != nil {
 		return err
 	}
-	local, err := app.OpenLocal(dir, driver)
+	local, err := app.OpenLocal(dir, version, driver)
 	if err != nil {
 		return err
 	}
@@ -342,7 +400,7 @@ func run() (resultErr error) {
 	rt := local.Runtime
 	model, err := ui.NewWithServices(ui.Dependencies{
 		Config: rt.Config, Store: rt.Store, TMux: rt.Driver, Engine: local.Engine, Hooks: rt.Hooks,
-		Git: rt.Git, Lifecycle: local.Lifecycle, Execution: local.Execution, ProfileDir: dir,
+		Git: rt.Git, Lifecycle: local.Lifecycle, Execution: local.Execution, Events: rt.Events, ProfileDir: dir,
 	}, version)
 	if err != nil {
 		return err
@@ -352,28 +410,24 @@ func run() (resultErr error) {
 	// scrolls the host's scrollback out from under the manager nor arrives
 	// as an arrow key that walks the session cursor. Alternate scroll is
 	// cleared too: a crashed earlier run can leave it set.
-	program := tea.NewProgram(model,
+	program := tea.NewProgram(crashModel{Model: model, reporter: reporter},
 		tea.WithAltScreen(),
 		tea.WithFPS(120),
 		tea.WithMouseCellMotion(),
 		tea.WithOutput(model.CursorOutput(os.Stdout)),
-		// The pointer resets while the screen that showed the hand is still
-		// up, since kitty keeps one per screen and an interrupt skips Update.
-		tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
-			switch msg.(type) {
-			case tea.QuitMsg, tea.InterruptMsg:
-				ui.ResetPointer()
-			}
-			return msg
-		}),
+		tea.WithFilter(programFilter),
+		inputOption(),
 	)
 	if err := ui.DisableAlternateScroll(); err != nil {
 		return err
 	}
+	ui.SetHostPalette(systheme.QueryPalette())
+	if err := ui.EnableColorSchemeReports(); err != nil {
+		return err
+	}
 	// The terminal's own text and background colors follow the theme while
 	// the manager runs, so window padding outside the cell grid matches the
-	// frame — through tmux's passthrough envelope when a multiplexer is
-	// hosting us.
+	// frame. Under a hosting tmux they stay the session's own.
 	ui.EnableTerminalPassthrough()
 	ui.SyncTerminalColors()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -386,16 +440,24 @@ func run() (resultErr error) {
 			if len(model.AbandonedEffects()) > 0 {
 				// Abandoned workers keep their resources until the process exits.
 				closeLocal = false
+				local.StopHooks()
 				return
 			}
 			<-done
 		})
 	}
 	defer stopRuntime()
-	final, runErr := program.Run()
+	final, runErr := runProgram(program, dir)
+	if errors.Is(runErr, tea.ErrProgramPanic) {
+		reporter.Capture()
+	}
+	if wrapped, ok := final.(crashModel); ok {
+		final = wrapped.Model
+	}
 	catalog.StopAll()
 	ui.ResetTerminalColors()
 	ui.ResetPointer()
+	runErr = errors.Join(runErr, ui.DisableColorSchemeReports())
 	stopRuntime()
 	if abandoned := model.AbandonedEffects(); len(abandoned) > 0 && runErr == nil {
 		runErr = fmt.Errorf("quit before these finished, so check their result: %s", strings.Join(abandoned, "; "))

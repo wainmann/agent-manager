@@ -17,6 +17,8 @@ import (
 	uistartup "github.com/YoanWai/agent-manager/internal/ui/startup"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func globalWindowStyle(t *testing.T) string {
@@ -50,6 +52,22 @@ func TestAgentPaneTheme(t *testing.T) {
 		}
 		if got.ColorFgBg != tt.fgbg {
 			t.Errorf("%s: COLORFGBG = %q, want %q", tt.theme, got.ColorFgBg, tt.fgbg)
+		}
+	}
+}
+
+// The 16 standard colors are the host's under every theme, since the host
+// draws captured rows in its own palette.
+func TestAgentPaneThemeKeepsTheHostPalette(t *testing.T) {
+	t.Cleanup(func() { applyTheme(uitheme.Palettes[0]) })
+	t.Cleanup(func() { SetHostPalette(nil) })
+	host := make([]string, 16)
+	host[1] = "#cc241d"
+	SetHostPalette(host)
+	for _, name := range []string{"catppuccin latte", "tokyo night"} {
+		applyTheme(uitheme.Palettes[uitheme.Index(name)])
+		if got := paneTheme().Palette; !reflect.DeepEqual(got, host) {
+			t.Errorf("%s: pane palette = %q, want the host's %q", name, got, host)
 		}
 	}
 }
@@ -98,9 +116,7 @@ func TestThemeSwitchPushesPaneBackground(t *testing.T) {
 
 func TestResolveStartupThemeWithoutAuto(t *testing.T) {
 	m := buildModel(t)
-	if err := m.services.store.SetSetting(uisettings.ThemeSetting, "nord"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(uisettings.ThemeSetting, "nord"))
 	if got := uitheme.ResolveStartup(m.services.store); got != "nord" {
 		t.Fatalf("ResolveStartup = %q, want the stored theme", got)
 	}
@@ -109,9 +125,7 @@ func TestResolveStartupThemeWithoutAuto(t *testing.T) {
 func TestThemeAutoPersistsWithoutClobberingManualTheme(t *testing.T) {
 	m := buildModel(t)
 	t.Cleanup(func() { applyTheme(uitheme.Palettes[0]) })
-	if err := m.services.store.SetSetting(uisettings.ThemeSetting, "nord"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(uisettings.ThemeSetting, "nord"))
 	m.applyTestMsg(t, m.openSettings()())
 	if m.settingsCard().State().ThemeAuto {
 		t.Fatal("theme auto should default off")
@@ -136,12 +150,8 @@ func TestThemeAutoPersistsWithoutClobberingManualTheme(t *testing.T) {
 func TestManualThemeCycleDisablesAuto(t *testing.T) {
 	m := buildModel(t)
 	t.Cleanup(func() { applyTheme(uitheme.Palettes[0]) })
-	if err := m.services.store.SetSetting(uisettings.ThemeSetting, "classic"); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.SetSetting(uisettings.ThemeAutoSetting, "on"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(uisettings.ThemeSetting, "classic"))
+	testenv.Must(t, m.services.store.SetSetting(uisettings.ThemeAutoSetting, "on"))
 	m.applyTestMsg(t, m.openSettings()())
 	if !m.settingsCard().State().ThemeAuto {
 		t.Fatal("open should reflect the persisted auto toggle")
@@ -162,10 +172,8 @@ func TestManualThemeCycleDisablesAuto(t *testing.T) {
 
 func TestGlyphModesCoverEveryBuiltinTool(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {
+	testenv.Must(t, err)
+	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced, presentation.GlyphModeNerd} {
 		t.Run(string(mode), func(t *testing.T) {
 			g := presentation.GlyphsFor(mode)
 			seen := map[string]string{}
@@ -183,8 +191,15 @@ func TestGlyphModesCoverEveryBuiltinTool(t *testing.T) {
 					t.Errorf("%s mark %q must occupy one cell", state, mark)
 				}
 			}
-			if g.StatusGlyph(status.Dead) != g.StatusGlyph(status.Errored) {
-				t.Fatal("dead sessions lost their error mark")
+			deadMark := "✕"
+			switch mode {
+			case presentation.GlyphModeBasic:
+				deadMark = "x"
+			case presentation.GlyphModeNerd:
+				deadMark = "\U000F0159"
+			}
+			if got := g.StatusGlyph(status.Dead); got != deadMark || got == g.StatusGlyph(status.Errored) {
+				t.Fatalf("dead mark = %q, want %q distinct from errored", got, deadMark)
 			}
 			marks := append([]string(nil), g.StartupFrames...)
 			fields := reflect.ValueOf(g)
@@ -225,12 +240,12 @@ func TestGlyphModesCoverEveryBuiltinTool(t *testing.T) {
 
 func TestGlyphModeKeepsModelsIndependentAndAdvancedAppearance(t *testing.T) {
 	basic, advanced := &Model{prefs: preferences{glyphMode: presentation.GlyphModeBasic}}, &Model{prefs: preferences{glyphMode: presentation.GlyphModeAdvanced}}
-	want := map[string]string{status.Working: "◐", status.Starting: "◌", status.Waiting: "◆", status.Finished: "●", status.Errored: "✕", status.Idle: "○"}
+	want := map[string]string{status.Working: "◐", status.Starting: "◌", status.Waiting: "◆", status.Finished: "●", status.Errored: "!", status.Dead: "✕", status.Idle: "○"}
 	for state, mark := range want {
 		if got := advanced.glyphs().StatusGlyph(state); got != mark {
 			t.Errorf("advanced %s = %q want %q", state, got, mark)
 		}
-		if basic.glyphs().StatusGlyph(state) == mark {
+		if state != status.Errored && basic.glyphs().StatusGlyph(state) == mark {
 			t.Errorf("advanced choice leaked into basic model for %s", state)
 		}
 	}
@@ -238,13 +253,23 @@ func TestGlyphModeKeepsModelsIndependentAndAdvancedAppearance(t *testing.T) {
 	if g.ReorderGrip != "⠿" || g.InboxGlyph != "✉" || g.BranchGlyph != "⑂" || g.GroupOpenGlyph != "▾" || g.GroupClosedGlyph != "▸" {
 		t.Fatalf("advanced controls changed: %+v", g)
 	}
+	plain, nerd := reflect.ValueOf(g), reflect.ValueOf(presentation.GlyphsFor(presentation.GlyphModeNerd))
+	for i := range plain.NumField() {
+		name := plain.Type().Field(i).Name
+		if name != "SectionBarGlyph" && reflect.DeepEqual(plain.Field(i).Interface(), nerd.Field(i).Interface()) {
+			t.Errorf("nerd still draws the advanced %s", name)
+		}
+	}
 	for _, m := range []*Model{basic, advanced} {
 		m.services.keys = keybind.DefaultSession()
 		m.services.listKeys = keybind.DefaultList()
 		m.openHelp()
 		m.layout.width, m.layout.height = 120, 100
-		if !strings.Contains(ansi.Strip(viewHelpOf(m)), m.glyphs().StatusGlyph(status.Working)+" working") {
-			t.Fatal("help and renderer disagree")
+		help := ansi.Strip(viewHelpOf(m))
+		for _, state := range []string{status.Working, status.Errored, status.Dead} {
+			if !strings.Contains(help, m.glyphs().StatusGlyph(state)+" "+state) {
+				t.Errorf("help and renderer disagree for %s", state)
+			}
 		}
 		ring := ansi.Strip(strings.Join(uistartup.Ring(m.glyphs(), 40, 10, "loading", 0, uitheme.Current()), "\n"))
 		for _, mark := range []string{m.glyphs().LoaderHead, m.glyphs().LoaderTail, m.glyphs().LoaderRest} {
@@ -258,12 +283,8 @@ func TestGlyphModeKeepsModelsIndependentAndAdvancedAppearance(t *testing.T) {
 func TestUnknownStoredSymbolsSettingSurfacesAtStartup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	st := openTestStore(t, path)
-	if err := st.SetSetting(uisettings.GlyphModeSetting, "unknown"); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(uisettings.GlyphModeSetting, "unknown"))
+	testenv.Must(t, st.Close())
 	m := buildModelWithStorePath(t, path)
 	if m.prefs.glyphMode != "" || !strings.Contains(m.errBar.text, "unknown symbols setting: unknown") {
 		t.Fatalf("invalid stored preference: mode=%q error=%q", m.prefs.glyphMode, m.errBar.text)

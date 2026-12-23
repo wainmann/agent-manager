@@ -3,9 +3,13 @@ package sessioncmd
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/google/uuid"
 )
@@ -52,6 +56,36 @@ func (r *runtime) reservationInfo(reservation store.Reservation, names map[strin
 	}
 }
 
+// AbsolutePattern resolves a relative lease pattern against dir, so one file
+// leased as dir/file.md and as /repo/dir/file.md is one lease. A rooted
+// pattern is kept as typed: a name such as /live/<host>/<service> must read
+// the same from every worktree, and Windows calls it relative.
+func AbsolutePattern(dir, pattern string) string {
+	pattern = strings.TrimSpace(pattern)
+	if filepath.IsAbs(pattern) && filepath.VolumeName(pattern) != "" {
+		// Windows takes C:/repo and C:\repo alike; Join below writes the latter.
+		return filepath.Clean(pattern)
+	}
+	if pattern == "" || filepath.IsAbs(pattern) || os.IsPathSeparator(pattern[0]) {
+		return pattern
+	}
+	return filepath.Join(dir, pattern)
+}
+
+var globEscaper = strings.NewReplacer("[", "[[]", "*", "[*]", "?", "[?]")
+
+// literalGlob escapes the part of a pattern that exists on disk, so a
+// directory named proj[1] matches itself and not proj1.
+func literalGlob(pattern string) string {
+	isSeparator := func(r rune) bool { return r < utf8.RuneSelf && os.IsPathSeparator(uint8(r)) }
+	for end := len(pattern); end > 0; end = strings.LastIndexFunc(pattern[:end], isSeparator) {
+		if _, err := os.Lstat(pattern[:end]); err == nil {
+			return globEscaper.Replace(pattern[:end]) + pattern[end:]
+		}
+	}
+	return pattern
+}
+
 // Reserve declares that this session is working on a set of paths. The
 // lease is advisory and expires on its own, so an agent that dies never
 // holds the repo hostage. Overlapping leases are reported rather than
@@ -93,10 +127,12 @@ func (s *Sessions) Reserve(sessionID string, patterns []string, mode, note strin
 	now := time.Now()
 	reservations := make([]store.Reservation, 0, len(cleaned))
 	for _, pattern := range cleaned {
+		pattern = AbsolutePattern(caller.Cwd, pattern)
 		reservations = append(reservations, store.Reservation{
 			ID:         uuid.NewString()[:8],
 			SessionID:  caller.ID,
 			Pattern:    pattern,
+			Glob:       literalGlob(pattern),
 			Mode:       mode,
 			Note:       strings.TrimSpace(note),
 			AcquiredAt: now,
@@ -115,6 +151,12 @@ func (s *Sessions) Reserve(sessionID string, patterns []string, mode, note strin
 	}
 	for _, reservation := range reservations {
 		result.Reserved = append(result.Reserved, runtime.reservationInfo(reservation, names, caller.ID, now))
+		runtime.emitReservation(caller, lifecyclehook.ReservationInfo{
+			Action:    lifecyclehook.ReservationReserve,
+			Pattern:   reservation.Pattern,
+			Mode:      reservation.Mode,
+			ExpiresAt: reservation.ExpiresAt,
+		})
 	}
 	return result, nil
 }
@@ -143,15 +185,24 @@ func (s *Sessions) ReleaseFiles(sessionID string, patterns []string) (int, error
 	}
 	if len(cleaned) == 0 {
 		released, err := runtime.store.Release(caller.ID, "")
-		return int(released), err
+		if err != nil {
+			return 0, err
+		}
+		runtime.emitReservation(caller, lifecyclehook.ReservationInfo{Action: lifecyclehook.ReservationRelease})
+		return int(released), nil
 	}
 	total := int64(0)
 	for _, pattern := range cleaned {
+		pattern = AbsolutePattern(caller.Cwd, pattern)
 		released, err := runtime.store.Release(caller.ID, pattern)
 		if err != nil {
 			return int(total), err
 		}
 		total += released
+		runtime.emitReservation(caller, lifecyclehook.ReservationInfo{
+			Action:  lifecyclehook.ReservationRelease,
+			Pattern: pattern,
+		})
 	}
 	return int(total), nil
 }

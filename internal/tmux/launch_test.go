@@ -32,13 +32,11 @@ func TestCreateDeliversLongCommand(t *testing.T) {
 	}
 	t.Cleanup(func() { driver.Kill(id) })
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	if testenv.WaitFor(3*time.Second, func() bool {
 		data, err := os.ReadFile(marker)
-		if err == nil && string(data) == payload {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+		return err == nil && string(data) == payload
+	}) {
+		return
 	}
 	pane, _ := driver.CapturePane(id)
 	got, _ := os.ReadFile(marker)
@@ -79,6 +77,57 @@ func TestCreateAnswersColorQueries(t *testing.T) {
 			t.Fatalf("OSC 10/11 replies = %q, want one matching %s", got, want)
 		}
 	}
+}
+
+// An agent reading the 16 standard colors asks with OSC 4. tmux answers a
+// color pane-colours declares and stays silent on the rest, before the
+// device attributes reply the pane asks for last.
+func TestCreateAnswersPaletteQueries(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	driver := requireTmux(t)
+	requireTmuxAtLeast(t, 3, 3)
+	t.Cleanup(func() { clearPaneTheme(t) })
+	driver.PublishPaneTheme(PaneTheme{
+		Foreground: "#cdd6f4", Background: "#1e1e2e", ColorFgBg: "15;0",
+		Palette: hostPalette(map[int]string{1: "#cc241d", 4: "#458588"}),
+	})
+
+	id := "osc4" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	reply := t.TempDir() + "/reply"
+	command := "stty raw; printf '\\033]4;1;?\\a\\033]4;2;?\\a\\033]4;4;?\\a\\033[c'; cat > " + reply
+	if err := driver.Create(id, paneDir(), command, nil, 0, 0); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { driver.Kill(id) })
+
+	got := waitForReply(t, driver, id, reply, deviceAttributesReply)
+	// tmux 3.6 and later name the color in its answer, 3.3 to 3.5 leave it out.
+	want := regexp.MustCompile(`^\x1b\]4;(1;)?rgb:cccc/2424/1d1d(\x07|\x1b\\)\x1b\]4;(4;)?rgb:4545/8585/8888(\x07|\x1b\\)\x1b\[\?[0-9;]*c$`)
+	if !want.MatchString(got) {
+		t.Fatalf("OSC 4 replies = %q, want one matching %s", got, want)
+	}
+}
+
+// deviceAttributesReply is the answer to the "\e[c" a pane sends last, so
+// a reply file that ends in it holds every answer before it. A bare "c"
+// suffix would also match a read cut inside "rgb:cccc".
+var deviceAttributesReply = regexp.MustCompile(`\x1b\[\?[0-9;]*c$`)
+
+// waitForReply waits for the pane to have written path up to a match of end.
+func waitForReply(t *testing.T, driver *Driver, id, path string, end *regexp.Regexp) string {
+	t.Helper()
+	var data []byte
+	if testenv.WaitFor(3*time.Second, func() bool {
+		var err error
+		data, err = os.ReadFile(path)
+		return err == nil && end.Match(data)
+	}) {
+		return string(data)
+	}
+	data, _ = os.ReadFile(path)
+	pane, _ := driver.CapturePane(id)
+	t.Fatalf("pane wrote %q to %s, want it to end in a match of %s; pane:\n%s", data, path, end, pane)
+	return ""
 }
 
 // requireTmuxAtLeast skips a test below the tmux version its feature needs.
@@ -131,9 +180,7 @@ func TestCreateExportsSessionEnvIntoTheShell(t *testing.T) {
 	fixture := t.TempDir()
 	marker := fixture + "/env"
 	shell := fixture + "/shell"
-	if err := os.WriteFile(shell, []byte("#!/bin/sh\nPS1='am-shell-ready> ' exec /bin/sh -i\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(shell, []byte("#!/bin/sh\nPS1='am-shell-ready> ' exec /bin/sh -i\n"), 0o700))
 	t.Setenv("SHELL", shell)
 	env := map[string]string{
 		"AGENT_MANAGER_SESSION_ID":  "abc123",
@@ -179,19 +226,13 @@ func TestCreateExecutesLaunchScriptAsPaneRoot(t *testing.T) {
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
 	stub := filepath.Join(dir, "tmux")
-	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> "+ShellQuote(calls)+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(stub, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> "+ShellQuote(calls)+"\n"), 0o700))
 	driver := &Driver{bin: stub, socket: testSocket}
 	id := "launch-root"
 	t.Cleanup(func() { _ = os.Remove(launchScriptPath(id)) })
-	if err := driver.Create(id, dir, "cat", nil, 80, 24); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, driver.Create(id, dir, "cat", nil, 80, 24))
 	args, err := os.ReadFile(calls)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, arg := range strings.Split(string(args), "\n") {
 		if strings.Contains(arg, launchScriptPath(id)) {
 			if !strings.HasPrefix(arg, "exec sh ") {

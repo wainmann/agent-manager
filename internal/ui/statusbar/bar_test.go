@@ -57,6 +57,20 @@ func TestLineOutranksFocusNotices(t *testing.T) {
 	}
 }
 
+// A hovered link shows where a click goes, since a label can hide its target,
+// with the agent's control bytes escaped, and an error still outranks it.
+func TestLineNamesTheHoveredLink(t *testing.T) {
+	tones := testTones()
+	plain := ansi.Strip(Line(Message{Focused: true, ScrolledBack: true, Link: "https://example.com/\x1b[2Jx"}, testGlyphs(), tones))
+	if plain != "link https://example.com/^[[2Jx" {
+		t.Fatalf("hovered link line = %q", plain)
+	}
+	failed := ansi.Strip(Line(Message{Focused: true, Report: "open link: no opener", Link: "https://example.com/"}, testGlyphs(), tones))
+	if strings.Contains(failed, "example.com") {
+		t.Fatalf("the hovered link hid an error: %q", failed)
+	}
+}
+
 // The scroll notice names the catch-up keys the session actually has: a
 // session whose scrollback tmux holds also answers a page key.
 func TestLineNamesTheCatchUpKeys(t *testing.T) {
@@ -81,7 +95,7 @@ func TestLinePaintsWhatItSays(t *testing.T) {
 	}{
 		{Message{Report: "opened /tmp in code", Kind: Success}, tones.Done.Render(testGlyphs().FinishedGlyph + " opened /tmp in code")},
 		{Message{Report: "copied the pane", Kind: Warning}, tones.Warn.Render(testGlyphs().WarningGlyph + " copied the pane")},
-		{Message{Report: "git not found in PATH"}, tones.Fail.Render(testGlyphs().ErroredGlyph + " git not found in PATH")},
+		{Message{Report: "git not found in PATH"}, tones.Fail.Render(testGlyphs().CrossGlyph + " git not found in PATH")},
 	}
 	for _, tc := range cases {
 		if got := Line(tc.msg, testGlyphs(), tones); got != tc.want {

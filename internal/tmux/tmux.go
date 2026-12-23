@@ -3,9 +3,11 @@ package tmux
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,6 +37,10 @@ const pinnedPrefixOption = "@am_pinned_prefix"
 // keys the manager bound, so the next run can take them off.
 const rootKeysOption = "@am_root_keys"
 
+// promptHeadOption is the global user option that reads 1 while the server
+// binds ← in attached sessions.
+const promptHeadOption = "@am_prompt_head"
+
 const (
 	RequestReview = "review"
 	RequestEditor = "editor"
@@ -49,10 +55,28 @@ type Driver struct {
 	paneThemePush     sync.Mutex
 	socketPath        atomic.Pointer[string]
 	sessionKeys       atomic.Pointer[keybind.Table]
+	promptHead        atomic.Pointer[string]
+	// printedCapture is what this server does with a capture a control
+	// client asks for, once one of its control clients has found out.
+	printedCapture atomic.Int32
 }
 
 func (d *Driver) SetSessionKeys(keys keybind.Table) {
 	d.sessionKeys.Store(&keys)
+}
+
+// SetPromptHeadCheck names the shell command an attached ← runs to ask
+// whether the caret sits at the head of the agent's prompt. Empty leaves ←
+// to the agent.
+func (d *Driver) SetPromptHeadCheck(command string) {
+	d.promptHead.Store(&command)
+}
+
+func (d *Driver) promptHeadCheck() string {
+	if command := d.promptHead.Load(); command != nil {
+		return *command
+	}
+	return ""
 }
 
 func (d *Driver) currentSessionKeys() keybind.Table {
@@ -125,9 +149,30 @@ func PaneTarget(id string) string {
 	return windowTarget(id) + ".0"
 }
 
-// tmux requires -L <socket> before the command word.
+// ConfigFile replaces the user's tmux.conf for every server this process
+// starts when set. Only tests set it: a plugin-loading config costs seconds
+// per server, and the suite starts hundreds. psmux is left on its own config.
+var ConfigFile string
+
+// SocketArgs prefixes a to address the named server, the way every Driver
+// call does; tests that run the binary themselves build their commands
+// with it. tmux requires -L <socket> before the command word.
+func SocketArgs(socket string, a ...string) []string {
+	args := []string{"-L", socket}
+	// Without a UTF-8 locale tmux replaces non-ASCII text with underscores,
+	// even in pane paths. Only an interactive attach writes to the user's
+	// terminal. A control client starts with -C and the manager reads it.
+	if runtime.GOOS != "windows" && a[0] != "attach-session" {
+		args = append(args, "-u")
+	}
+	if ConfigFile != "" && runtime.GOOS != "windows" {
+		args = append(args, "-f", ConfigFile)
+	}
+	return append(args, a...)
+}
+
 func (d *Driver) args(a ...string) []string {
-	return append([]string{"-L", d.socket}, a...)
+	return SocketArgs(d.socket, a...)
 }
 
 // command builds one invocation of the multiplexer on this driver's socket.
@@ -164,29 +209,45 @@ func (d *Driver) runContextStarted(ctx context.Context, started func(), args ...
 		return "", err
 	}
 	defer release()
-	// tmux takes a command list in one invocation; psmux's command line
-	// reads only one command, so there each runs on its own, stopping at the
-	// first that fails the way tmux does.
 	var out bytes.Buffer
-	for i, command := range splitCommandList(args) {
-		cmd := d.commandContext(ctx, command...)
-		configureBoundedCommand(cmd)
-		cmd.Stdout = &out
-		cmd.Stderr = &out
-		if err := cmd.Start(); err != nil {
-			return "", fmt.Errorf("tmux %s: %w", strings.Join(args, " "), err)
+	cmd := d.commandContext(ctx, listArgs(args)...)
+	configureBoundedCommand(cmd)
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		return "", fmt.Errorf("tmux %s: %w", strings.Join(args, " "), err)
+	}
+	if started != nil {
+		started()
+	}
+	if err := cmd.Wait(); err != nil {
+		if contextErr := ctx.Err(); contextErr != nil {
+			err = contextErr
 		}
-		if started != nil && i == 0 {
-			started()
-		}
-		if err := cmd.Wait(); err != nil {
-			if contextErr := ctx.Err(); contextErr != nil {
-				err = contextErr
-			}
-			return "", fmt.Errorf("tmux %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(out.String()))
+		return "", &commandError{
+			err:    fmt.Errorf("tmux %s: %w", strings.Join(args, " "), err),
+			output: strings.TrimSpace(out.String()),
 		}
 	}
 	return out.String(), nil
+}
+
+// Keep tmux's diagnostic apart from the command line. An argument can
+// contain the words that would identify a missing server or session.
+type commandError struct {
+	err    error
+	output string
+}
+
+func (e *commandError) Error() string { return e.err.Error() + ": " + e.output }
+func (e *commandError) Unwrap() error { return e.err }
+
+func commandOutput(err error) string {
+	var failure *commandError
+	if errors.As(err, &failure) {
+		return failure.output
+	}
+	return ""
 }
 
 // runIn runs a command on the server that hosts session id. tmux has one
@@ -196,8 +257,7 @@ func (d *Driver) runIn(id string, args ...string) (string, error) {
 	return d.run(append(sessionRoute(id), args...)...)
 }
 
-// runInContext is runIn bounded by ctx, reporting when the first command
-// started.
+// runInContext is runIn bounded by ctx, reporting when the command started.
 func (d *Driver) runInContext(ctx context.Context, started func(), id string, args ...string) (string, error) {
 	return d.runContextStarted(ctx, started, append(sessionRoute(id), args...)...)
 }
@@ -290,16 +350,22 @@ func (d *Driver) SessionExistsContext(ctx context.Context, id string) (bool, err
 	if err == nil {
 		return true, nil
 	}
-	if noServer(err.Error()) || strings.Contains(err.Error(), "can't find session") || sessionMissingExit(err) {
+	out := commandOutput(err)
+	if noServer(out) || strings.HasPrefix(diagnostic(out), "can't find session:") || (out == "" && sessionMissingExit(err)) {
 		return false, nil
 	}
 	return false, err
 }
 
-// noServer recognizes both messages tmux prints when no server is up:
-// "no server running on <socket>" and, on Linux since 3.4, "error
-// connecting to <socket> (No such file or directory)".
+// psmux prefixes its diagnostics with the program name.
+func diagnostic(out string) string {
+	return strings.TrimPrefix(strings.TrimSpace(out), "psmux: ")
+}
+
+// "error connecting to" also covers permission and resource errors.
+// The socket path in either diagnostic can contain arbitrary text.
 func noServer(out string) bool {
-	return strings.Contains(out, "no server running") ||
-		strings.Contains(out, "error connecting to")
+	out = diagnostic(out)
+	return out == "no server running" || strings.HasPrefix(out, "no server running on ") ||
+		strings.HasPrefix(out, "error connecting to ") && strings.HasSuffix(out, " (No such file or directory)")
 }

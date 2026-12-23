@@ -5,7 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func stubSourceSeams(t *testing.T, helpers map[string]string, owned bool) {
@@ -63,7 +66,7 @@ func TestDetectManager(t *testing.T) {
 		},
 		{
 			label:       "mise install dir",
-			path:        "/home/user/.local/share/mise/installs/ubi-yoan-wai-agent-manager/0.19.0/agent-manager",
+			path:        "/Users/user/.local/share/mise/installs/ubi-yoan-wai-agent-manager/0.19.0/agent-manager",
 			wantName:    "mise",
 			wantCommand: "mise upgrade --bump ubi:YoanWai/agent-manager",
 		},
@@ -72,6 +75,36 @@ func TestDetectManager(t *testing.T) {
 			path:        "/data/tools/installs/ubi-yoan-wai-agent-manager/0.20.0/agent-manager",
 			wantName:    "mise",
 			wantCommand: "mise upgrade --bump ubi:YoanWai/agent-manager",
+		},
+		{
+			label:       "mise install dir under the new repo",
+			path:        "/Users/user/.local/share/mise/installs/ubi-wainmann-agent-manager/0.46.0/agent-manager",
+			wantName:    "mise",
+			wantCommand: "mise upgrade --bump ubi:wainmann/agent-manager",
+		},
+		{
+			label:       "mise custom data dir under the new repo",
+			path:        "/data/tools/installs/ubi-wainmann-agent-manager/0.46.0/agent-manager",
+			wantName:    "mise",
+			wantCommand: "mise upgrade --bump ubi:wainmann/agent-manager",
+		},
+		{
+			label:       "mise github backend install dir",
+			path:        "/Users/user/.local/share/mise/installs/github-wainmann-agent-manager/0.47.1/agent-manager",
+			wantName:    "mise",
+			wantCommand: "mise upgrade --bump github:wainmann/agent-manager",
+		},
+		{
+			label:       "mise github backend custom data dir",
+			path:        "/data/tools/installs/github-wainmann-agent-manager/0.47.1/agent-manager",
+			wantName:    "mise",
+			wantCommand: "mise upgrade --bump github:wainmann/agent-manager",
+		},
+		{
+			label:       "mise github backend under the earlier repo",
+			path:        "/Users/user/.local/share/mise/installs/github-yoan-wai-agent-manager/0.47.1/agent-manager",
+			wantName:    "mise",
+			wantCommand: "mise upgrade --bump github:YoanWai/agent-manager",
 		},
 		{
 			label:       "pacman owned with yay",
@@ -104,15 +137,19 @@ func TestDetectManager(t *testing.T) {
 		},
 		{
 			label: "another ubi tool is direct",
-			path:  "/home/user/.local/share/mise/installs/ubi-other-user-agent-manager/1.0.0/agent-manager",
+			path:  "/Users/user/.local/share/mise/installs/ubi-other-user-agent-manager/1.0.0/agent-manager",
+		},
+		{
+			label: "another github backend tool is direct",
+			path:  "/Users/user/.local/share/mise/installs/github-other-user-agent-manager/1.0.0/agent-manager",
 		},
 		{
 			label: "install script dir is direct",
-			path:  "/home/user/.local/bin/agent-manager",
+			path:  "/Users/user/.local/bin/agent-manager",
 		},
 		{
 			label: "gopath is direct",
-			path:  "/home/user/go/bin/agent-manager",
+			path:  "/Users/user/go/bin/agent-manager",
 		},
 		{
 			label: "manual opt prefix is direct",
@@ -143,24 +180,31 @@ func TestDetectManager(t *testing.T) {
 	}
 }
 
+func TestBrewUpgradesRefreshFirst(t *testing.T) {
+	stubSourceSeams(t, nil, false)
+	for _, path := range []string{
+		"/opt/homebrew/Caskroom/agent-manager/0.47.1/agent-manager",
+		"/opt/homebrew/Cellar/agent-manager/0.47.1/bin/agent-manager",
+	} {
+		env := strings.Join(DetectManager(path).UpgradeCommand().Env, "\n")
+		for _, want := range []string{"HOMEBREW_NO_AUTO_UPDATE=", "HOMEBREW_AUTO_UPDATE_SECS=0"} {
+			if !strings.Contains(env, want) {
+				t.Fatalf("%s: upgrade env lacks %s", path, want)
+			}
+		}
+	}
+}
+
 func TestDetectManagerFollowsSymlink(t *testing.T) {
 	stubSourceSeams(t, nil, false)
 	dir := t.TempDir()
 	caskroom := filepath.Join(dir, "Caskroom", "agent-manager", "0.19.0")
-	if err := os.MkdirAll(caskroom, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(caskroom, 0o755))
 	real := filepath.Join(caskroom, "agent-manager")
-	if err := os.WriteFile(real, []byte("cask build"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(real, []byte("cask build"), 0o755))
 	link := filepath.Join(dir, "bin", "agent-manager")
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(real, link); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(link), 0o755))
+	testenv.Must(t, os.Symlink(real, link))
 	manager := DetectManager(link)
 	if manager.String() != "brew upgrade --cask yoanwai/tap/agent-manager" {
 		t.Fatalf("symlink into Caskroom got %q", manager.String())
@@ -207,7 +251,7 @@ func TestDetectScoopManager(t *testing.T) {
 			if manager.Name != "Scoop" || manager.Delegated() {
 				t.Fatalf("Scoop install must block the in-place update, got %+v", manager)
 			}
-			if manager.Advice != "installed with Scoop. Close agent-manager, then run: scoop update agent-manager. For a global install, add --global in an elevated PowerShell." {
+			if manager.Advice != "installed with Scoop. Close agent-manager, then run scoop update, then scoop update agent-manager. For a global install, add --global to the second command in an elevated PowerShell." {
 				t.Fatalf("Scoop advice = %q", manager.Advice)
 			}
 		})
@@ -218,16 +262,10 @@ func TestDetectScoopManagerFollowsSymlink(t *testing.T) {
 	stubSourceSeams(t, nil, false)
 	dir := t.TempDir()
 	version := filepath.Join(dir, "scoop", "apps", "agent-manager", "0.43.0")
-	if err := os.MkdirAll(version, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(version, 0o755))
 	link := filepath.Join(dir, "scoop", "apps", "agent-manager", "current")
-	if err := os.Symlink(version, link); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(version, "agent-manager.exe"), []byte("Scoop build"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Symlink(version, link))
+	testenv.Must(t, os.WriteFile(filepath.Join(version, "agent-manager.exe"), []byte("Scoop build"), 0o755))
 	manager := DetectManager(filepath.Join(link, "agent-manager.exe"))
 	if manager.Name != "Scoop" || manager.Advice == "" || manager.Delegated() {
 		t.Fatalf("symlink into Scoop got %+v", manager)
@@ -239,27 +277,17 @@ func TestDetectScoopCustomRootFollowsSymlink(t *testing.T) {
 	base := t.TempDir()
 	real := filepath.Join(base, "My Tools")
 	rootLink := filepath.Join(base, "scoop-root")
-	if err := os.MkdirAll(real, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(real, rootLink); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(real, 0o755))
+	testenv.Must(t, os.Symlink(real, rootLink))
 	// SCOOP points at the link. The binary resolves through that link and
 	// through current, the way a Windows short path or junction does.
 	t.Setenv("SCOOP", rootLink)
 	t.Setenv("SCOOP_GLOBAL", "")
 	version := filepath.Join(real, "apps", "agent-manager", "0.43.0")
-	if err := os.MkdirAll(version, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(version, 0o755))
 	current := filepath.Join(real, "apps", "agent-manager", "current")
-	if err := os.Symlink(version, current); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(version, "agent-manager.exe"), []byte("Scoop build"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Symlink(version, current))
+	testenv.Must(t, os.WriteFile(filepath.Join(version, "agent-manager.exe"), []byte("Scoop build"), 0o755))
 	launch := filepath.Join(rootLink, "apps", "agent-manager", "current", "agent-manager.exe")
 	manager := DetectManager(launch)
 	if manager.Name != "Scoop" || manager.Advice == "" || manager.Delegated() {
@@ -276,18 +304,32 @@ func TestPacmanOwnsOffLinux(t *testing.T) {
 	}
 }
 
-func TestRestartTargetPrefersPathEntry(t *testing.T) {
-	stubSourceSeams(t, map[string]string{"agent-manager": "/opt/homebrew/bin/agent-manager"}, false)
-	got := RestartTarget("/opt/homebrew/Caskroom/agent-manager/0.19.0/agent-manager")
-	if got != "/opt/homebrew/bin/agent-manager" {
-		t.Fatalf("RestartTarget = %q", got)
+func TestRestartTargetStaysWithTheOriginalInstall(t *testing.T) {
+	stubSourceSeams(t, map[string]string{"agent-manager": "/another/install/agent-manager"}, false)
+	for _, tc := range []struct{ path, want string }{
+		{"/opt/homebrew/Caskroom/agent-manager/0.47.1/agent-manager", "/opt/homebrew/bin/agent-manager"},
+		{"/usr/local/Cellar/agent-manager/0.47.1/bin/agent-manager", "/usr/local/bin/agent-manager"},
+		{"/home/linuxbrew/.linuxbrew/Cellar/agent-manager/0.47.1/bin/agent-manager", "/home/linuxbrew/.linuxbrew/bin/agent-manager"},
+		{"/opt/homebrew/opt/agent-manager/bin/agent-manager", "/opt/homebrew/bin/agent-manager"},
+		{"/usr/bin/agent-manager", "/usr/bin/agent-manager"},
+		{"/weird/place/agent-manager", "/weird/place/agent-manager"},
+	} {
+		if got := RestartTarget(filepath.FromSlash(tc.path)); got != filepath.FromSlash(tc.want) {
+			t.Errorf("RestartTarget(%q) = %q, want %q", tc.path, got, tc.want)
+		}
 	}
 }
 
-func TestRestartTargetFallsBackToExecPath(t *testing.T) {
-	stubSourceSeams(t, nil, false)
-	got := RestartTarget("/weird/place/agent-manager")
-	if got != "/weird/place/agent-manager" {
-		t.Fatalf("RestartTarget = %q", got)
+func TestRestartTargetResolvesLinksBeforeTheVersionDirectoryIsRemoved(t *testing.T) {
+	prefix := t.TempDir()
+	old := filepath.Join(prefix, "Caskroom", "agent-manager", "0.47.1", "agent-manager")
+	testenv.Must(t, os.MkdirAll(filepath.Dir(old), 0o755))
+	testenv.Must(t, os.WriteFile(old, nil, 0o755))
+	link := filepath.Join(prefix, "custom-link")
+	testenv.Must(t, os.Symlink(old, link))
+	resolved, err := filepath.EvalSymlinks(prefix)
+	testenv.Must(t, err)
+	if got, want := RestartTarget(link), filepath.Join(resolved, "bin", "agent-manager"); got != want {
+		t.Fatalf("restart target = %q, want %q", got, want)
 	}
 }

@@ -13,7 +13,43 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
+
+func TestServerChecksDistinguishMissingTargetsFromConnectionFailures(t *testing.T) {
+	stub := filepath.Join(t.TempDir(), "tmux")
+	testenv.Must(t, os.WriteFile(stub, []byte("#!/bin/sh\necho \"$AM_TEST_DIAGNOSTIC\" >&2\nexit 1\n"), 0o700))
+	driver := &Driver{bin: stub, socket: testSocket}
+	for _, diagnostic := range []string{
+		"error connecting to /tmp/agentmgr (Permission denied)",
+		"psmux: error connecting to test (Permission denied)",
+		"error connecting to /tmp/agentmgr (Too many open files)",
+		"error connecting to /tmp/no server running on copy/socket (Permission denied)",
+		"error connecting to /tmp/can't find session/socket (Permission denied)",
+		"error connecting to /tmp/no current target/socket (Permission denied)",
+	} {
+		t.Setenv("AM_TEST_DIAGNOSTIC", diagnostic)
+		if exists, err := driver.SessionExists("x1"); exists || err == nil || !strings.Contains(err.Error(), diagnostic) {
+			t.Errorf("has-session with %q: exists=%v, err=%v", diagnostic, exists, err)
+		}
+		if _, err := driver.Panes(); err == nil || !strings.Contains(err.Error(), diagnostic) {
+			t.Errorf("list-panes with %q: err=%v", diagnostic, err)
+		}
+	}
+
+	for _, diagnostic := range []string{
+		"error connecting to /tmp/agentmgr (No such file or directory)",
+		"psmux: no server running on test (-L agentmgr)",
+		"psmux: no server running on session 'am_x1'",
+		"psmux: can't find session: am_x1",
+	} {
+		t.Setenv("AM_TEST_DIAGNOSTIC", diagnostic)
+		if exists, err := driver.SessionExists("x1"); err != nil || exists {
+			t.Errorf("has-session with %q: exists=%v, err=%v", diagnostic, exists, err)
+		}
+	}
+}
 
 // The startup list-keys brings up a server that holds no session for a
 // moment, and tmux answers list-panes there with "no current target".
@@ -21,13 +57,11 @@ func TestPanesOnAServerWithNoSessionsIsEmpty(t *testing.T) {
 	requireTmux(t)
 	socket := testSocket + "empty"
 	driver, err := NewWithSocket(socket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	killServer := func() { exec.Command("tmux", "-L", socket, "kill-server").Run() }
 	killServer()
 	t.Cleanup(killServer)
-	if out, err := exec.Command("tmux", "-L", socket, "start-server", ";", "set-option", "-g", "exit-empty", "off").CombinedOutput(); err != nil {
+	if out, err := exec.Command("tmux", SocketArgs(socket, "start-server", ";", "set-option", "-g", "exit-empty", "off")...).CombinedOutput(); err != nil {
 		t.Fatalf("start an empty server: %v: %s", err, out)
 	}
 	panes, err := driver.Panes()
@@ -73,32 +107,25 @@ func TestRunInPaneLeavesTheAgentInFrontAndNoScript(t *testing.T) {
 	if err := driver.RunInPane(id, map[string]string{"AM_SECRET": "s3cret-value", "PATH": "/nonexistent-am"}, "/bin/sleep 30"); err != nil {
 		t.Fatalf("RunInPane: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		out, err := tmuxCmd("display-message", "-p", "-t", "am_"+id+":.0", "#{pane_current_command}").Output()
-		if err == nil && strings.TrimSpace(string(out)) == "sleep" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane command = %q, want the relaunched agent", strings.TrimSpace(string(out)))
-		}
-		time.Sleep(50 * time.Millisecond)
+	var out []byte
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		out, err = tmuxCmd("display-message", "-p", "-t", "am_"+id+":.0", "#{pane_current_command}").Output()
+		return err == nil && strings.TrimSpace(string(out)) == "sleep"
+	}) {
+		t.Fatalf("pane command = %q, want the relaunched agent", strings.TrimSpace(string(out)))
 	}
 	var left []string
 	for _, pattern := range []string{"am-relaunch-" + id + "*", "am-env-" + id + "*", "am-launch-" + id + "*"} {
 		matches, err := filepath.Glob(filepath.Join(os.TempDir(), pattern))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		left = append(left, matches...)
 	}
 	if len(left) != 0 {
 		t.Fatalf("launch scripts left behind: %v", left)
 	}
 	screen, err := tmuxCmd("capture-pane", "-p", "-t", "am_"+id+":.0").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strings.Contains(string(screen), "s3cret-value") {
 		t.Fatalf("a relaunch typed an environment value into the pane:\n%s", screen)
 	}
@@ -123,9 +150,7 @@ func TestSocketPathSeparatesServersUnderOneName(t *testing.T) {
 	herePath := here.SocketPath()
 	t.Setenv("TMUX_TMPDIR", t.TempDir())
 	elsewhere, err := NewWithSocket(testSocket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if herePath == elsewhere.SocketPath() {
 		t.Fatalf("both servers resolved to %q", herePath)
 	}
@@ -140,9 +165,7 @@ func TestSocketPathSeparatesServersUnderOneName(t *testing.T) {
 func TestSocketPathFromRelativeTmpdirIsAbsolute(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
-	if err := os.MkdirAll("sockets", 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll("sockets", 0o700))
 	t.Setenv("TMUX_TMPDIR", "sockets")
 
 	got := socketPathFromEnv(testSocket)
@@ -150,9 +173,7 @@ func TestSocketPathFromRelativeTmpdirIsAbsolute(t *testing.T) {
 		t.Fatalf("socket path %q is not absolute", got)
 	}
 	resolved, err := filepath.EvalSymlinks(filepath.Join(root, "sockets"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := filepath.Join(resolved, fmt.Sprintf("tmux-%d", os.Getuid()), testSocket)
 	if got != want {
 		t.Fatalf("socket path = %q, want %q", got, want)
@@ -163,9 +184,7 @@ func TestSocketPathFromRelativeTmpdirIsAbsolute(t *testing.T) {
 func TestSocketPathFromMissingTmpdirFallsBackToTmp(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	tmp, err := filepath.EvalSymlinks("/tmp")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := filepath.Join(tmp, fmt.Sprintf("tmux-%d", os.Getuid()), testSocket)
 	if got := socketPathFromEnv(testSocket); got != want {
 		t.Fatalf("socket path = %q, want %q", got, want)
@@ -222,12 +241,11 @@ func TestSessionOfProcessWalksUpToAManagedPane(t *testing.T) {
 	}
 	panePID := strings.TrimSpace(string(out))
 	var child int
-	for deadline := time.Now().Add(5 * time.Second); child == 0 && time.Now().Before(deadline); {
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		out, _ := exec.Command("pgrep", "-P", panePID, "sleep").Output()
 		child, _ = strconv.Atoi(strings.TrimSpace(string(out)))
-		time.Sleep(50 * time.Millisecond)
-	}
-	if child == 0 {
+		return child != 0
+	}) {
 		t.Fatalf("no sleep process under pane pid %s", panePID)
 	}
 
@@ -253,6 +271,41 @@ func TestSessionOfProcessDistrustsATableThatDisagreesWithTheCaller(t *testing.T)
 
 	if got, seen, err := driver.SessionOfProcess(os.Getpid(), os.Getppid()+1); err != nil || seen || got != "" {
 		t.Fatalf("SessionOfProcess with a wrong parent = %q, %v, %v; want not seen", got, seen, err)
+	}
+}
+
+// Claude Code's daemon sits below the pane of the agent that started it
+// until that agent exits, and serves every session's background
+// conversations from there. A walk from one of them stops at the daemon.
+func TestSessionOfProcessStopsAtClaudesDaemon(t *testing.T) {
+	driver := requireTmux(t)
+	// A space in the path keeps the executable one argument.
+	dir := filepath.Join(t.TempDir(), "Claude Code")
+	testenv.Must(t, os.Mkdir(dir, 0o700))
+	// A shell named claude reads ./daemon as its script, so the process has
+	// the arguments the real daemon has: claude daemon run.
+	claude := filepath.Join(dir, "claude")
+	testenv.Must(t, os.Symlink("/bin/sh", claude))
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "daemon"), []byte("echo $$ > daemon.pid\nsleep 60 &\nwait\n"), 0o600))
+	id := "proc" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	if err := driver.Create(id, dir, ShellQuote(claude)+" daemon run; sleep 60", nil, 80, 24); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { driver.Kill(id) })
+
+	var daemon, child int
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		out, _ := os.ReadFile(filepath.Join(dir, "daemon.pid"))
+		if daemon, _ = strconv.Atoi(strings.TrimSpace(string(out))); daemon != 0 {
+			out, _ := exec.Command("pgrep", "-P", strconv.Itoa(daemon), "sleep").Output()
+			child, _ = strconv.Atoi(strings.TrimSpace(string(out)))
+		}
+		return child != 0
+	}) {
+		t.Fatalf("no sleep under the daemon (pid %d)", daemon)
+	}
+	if got, seen, err := driver.SessionOfProcess(child, daemon); err != nil || !seen || got != "" {
+		t.Fatalf("SessionOfProcess(daemon child) = %q, %v, %v; want no session, seen", got, seen, err)
 	}
 }
 
@@ -291,10 +344,10 @@ func TestCreateRunsTheLaunchScriptAsThePaneProcess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PanePID: %v", err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if exec.Command("pgrep", "-P", strconv.Itoa(panePID), "sleep").Run() == nil {
-			return
-		}
+	if testenv.WaitFor(5*time.Second, func() bool {
+		return exec.Command("pgrep", "-P", strconv.Itoa(panePID), "sleep").Run() == nil
+	}) {
+		return
 	}
 	tree, _ := exec.Command("ps", "-A", "-o", "pid=,ppid=,args=").Output()
 	t.Fatalf("no sleep directly under pane pid %d:\n%s", panePID, tree)
@@ -316,6 +369,78 @@ func TestCreateDeliversShiftEnterToAnAgentThatAsksForExtendedKeys(t *testing.T) 
 	}
 	if got := strings.TrimSpace(waitForFile(t, driver, id, received)); got != "\x1b[13;2u" {
 		t.Fatalf("Shift+Enter reached the agent as %q, want CSI 13;2u", got)
+	}
+}
+
+// Focus mode replays a modified key by its tmux name, so each name it sends
+// has to reach an agent that asked for extended keys as the CSI u it came in as.
+func TestModifiedKeyNamesReachAnAgentThatAsksForExtendedKeys(t *testing.T) {
+	driver := requireTmux(t)
+	// Before 3.5, tmux has no csi-u extended-keys-format or pane_key_mode, and focus drops these keys.
+	requireTmuxAtLeast(t, 3, 5)
+	for name, want := range map[string]string{
+		"S-Enter":     "\x1b[13;2u",
+		"C-M-S-Enter": "\x1b[13;8u",
+		"S-Tab":       "\x1b[9;2u",
+		"C-BSpace":    "\x1b[127;5u",
+		"S-Escape":    "\x1b[27;2u",
+		"M-Space":     "\x1b[32;3u",
+	} {
+		id := "xname" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+		received := filepath.Join(t.TempDir(), "keys")
+		if err := driver.Create(id, "/tmp", `printf '\033[>4;2m'; exec head -n 1 > `+ShellQuote(received), nil, 80, 24); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		t.Cleanup(func() { driver.Kill(id) })
+		waitForForegroundCommand(t, id, "head")
+		if out, err := tmuxCmd("send-keys", "-t", "am_"+id, name, "Enter").CombinedOutput(); err != nil {
+			t.Fatalf("send-keys %s: %v: %s", name, err, out)
+		}
+		if got := strings.TrimSuffix(waitForFile(t, driver, id, received), "\n"); got != want {
+			t.Errorf("%s reached the agent as %q, want %q", name, got, want)
+		}
+	}
+}
+
+// Focus mode sends a modified key through GuardedExtendedKey. A pane that
+// never asked for extended keys gets nothing, where tmux would send S-Enter and
+// C-Enter as Enter and submit the prompt. tmux before 3.5 cannot report the
+// pane's key mode, so the extended pane gets the key only from 3.5 on.
+func TestGuardedExtendedKeyReachesOnlyAnAgentThatAsksForExtendedKeys(t *testing.T) {
+	driver := requireTmux(t)
+	for _, pane := range []struct {
+		name, request, want string
+	}{
+		{"legacy", "", "typed"},
+		{"extended", `printf '\033[>4;2m'; `, "\x1b[13;2u\x1b[13;5utyped"},
+	} {
+		t.Run(pane.name, func(t *testing.T) {
+			if pane.request != "" {
+				requireTmuxAtLeast(t, 3, 5)
+			}
+			id := "xguard" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+			received := filepath.Join(t.TempDir(), "keys")
+			if err := driver.Create(id, "/tmp", pane.request+"exec head -n 1 > "+ShellQuote(received), nil, 80, 24); err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			t.Cleanup(func() { driver.Kill(id) })
+			waitForForegroundCommand(t, id, "head")
+			for _, name := range []string{"S-Enter", "C-Enter"} {
+				_, args := GuardedExtendedKey(PaneTarget(id), name)
+				if err := driver.SendCommand(args...); err != nil {
+					t.Fatalf("guarded %s: %v", name, err)
+				}
+			}
+			if out, err := tmuxCmd("send-keys", "-t", PaneTarget(id), "-l", "typed").CombinedOutput(); err != nil {
+				t.Fatalf("send-keys typed: %v: %s", err, out)
+			}
+			if out, err := tmuxCmd("send-keys", "-t", PaneTarget(id), "Enter").CombinedOutput(); err != nil {
+				t.Fatalf("send-keys Enter: %v: %s", err, out)
+			}
+			if got := strings.TrimSuffix(waitForFile(t, driver, id, received), "\n"); got != pane.want {
+				t.Errorf("the agent read %q, want %q", got, pane.want)
+			}
+		})
 	}
 }
 
@@ -457,17 +582,14 @@ func TestLaunchScriptNamesTheWayBackWhenCtrlCKillsTheAgent(t *testing.T) {
 
 func waitForForegroundCommand(t *testing.T, id, want string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
 	var got string
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		out, _ := tmuxCmd("display-message", "-p", "-t", "am_"+id, "#{pane_current_command}").Output()
 		got = strings.TrimSpace(string(out))
-		if got == want {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+		return got == want
+	}) {
+		t.Fatalf("pane foreground command = %q, want %q", got, want)
 	}
-	t.Fatalf("pane foreground command = %q, want %q", got, want)
 }
 
 // The pane send lock is a file lock, so a second open of it waits the way
@@ -475,9 +597,7 @@ func waitForForegroundCommand(t *testing.T, id, want string) {
 func TestPaneSendLockHoldsAcrossOpens(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", t.TempDir())
 	unlock, err := lockPaneSend(context.Background(), "amtest", "am_cafe:^.0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	if _, err := lockPaneSend(ctx, "amtest", "am_cafe:^.0"); !errors.Is(err, context.DeadlineExceeded) {

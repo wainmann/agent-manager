@@ -15,7 +15,7 @@ const (
 	ConfigNotImported = "config-not-imported"
 )
 
-const RepoURL = "https://github.com/YoanWai/agent-manager"
+const RepoURL = "https://github.com/wainmann/agent-manager"
 
 // Kind groups notices in the list, in the order the groups are shown.
 type Kind uint8
@@ -28,6 +28,7 @@ const (
 )
 
 type Notice struct {
+	Nightly      bool
 	ID           string
 	Kind         Kind
 	Subtitle     string
@@ -44,6 +45,7 @@ type Notice struct {
 	RangeComplete bool
 	URL           string
 	Action        string
+	Pinned        bool
 	Expires       time.Time
 	Unread        bool
 }
@@ -86,15 +88,16 @@ type Thanks struct {
 }
 
 type Release struct {
-	Version      string
-	URL          string
-	PublishedAt  time.Time
-	Headline     string
-	Summary      string
-	Highlights   []Highlight
-	Thanks       []Thanks
-	Changes      []Change
-	TotalChanges int
+	Version          string
+	URL              string
+	PublishedAt      time.Time
+	Headline         string
+	Summary          string
+	Highlights       []Highlight
+	Thanks           []Thanks
+	Changes          []Change
+	TotalChanges     int
+	ChangesTruncated bool
 }
 
 // ReleaseRange is the releases between two versions, oldest first.
@@ -114,5 +117,6 @@ type Message struct {
 	Accent  []string
 	URL     string
 	Action  string
+	Pinned  bool
 	Expires time.Time
 }

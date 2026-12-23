@@ -23,6 +23,7 @@ type Model struct {
 
 	cursorOn bool
 	scroll   int
+	step     int
 
 	fetchInFlight bool
 
@@ -44,7 +45,11 @@ type paneState struct {
 type displayedFrame struct {
 	box       Box
 	lines     []string
+	links     [][]paneLink
 	rowOffset int
+	// hostCursor is set while the real terminal cursor marks the caret, so
+	// painting one too would show two.
+	hostCursor bool
 }
 
 type Box struct {

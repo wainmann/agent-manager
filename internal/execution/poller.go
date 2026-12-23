@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/launch"
@@ -19,6 +20,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 
+	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/notify"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -54,6 +56,17 @@ type Runner struct {
 	// next poll, since that work no longer runs inline.
 	captureErr error
 
+	// holdMu guards held apart from mu, so a bind that waits on the database
+	// under holdMu never stalls SetInput on the UI thread.
+	holdMu sync.Mutex
+	// held are the panes a lifecycle action is ending or relaunching, which
+	// the poll leaves alone until the action is done.
+	held map[string]bool
+	// holdSeq counts hold starts and ends; holdChangedAt is the count at each
+	// session's latest one, so a bind can see a hold that changed mid-pass.
+	holdSeq       uint64
+	holdChangedAt map[string]uint64
+
 	// captureBusy guards the single in-flight id-capture goroutine.
 	captureBusy atomic.Bool
 	captureWait sync.WaitGroup
@@ -62,11 +75,8 @@ type Runner struct {
 
 	// notifyFn delivers one desktop notification; tests swap in a recorder.
 	notifyFn func(notify.Event)
-	// commandFn runs the user's notify command for the same event, or logs
-	// why it could not; tests swap in a recorder.
-	commandFn func(event notify.Event, command string, readErr error)
-	// showCommandFn shows a new notify command; tests swap in a recorder.
-	showCommandFn func(command string)
+	// events receives session_state after this process's status write.
+	events lifecyclehook.Emitter
 	// takeFocus collects the session a clicked notification named; tests
 	// swap in a stub.
 	takeFocus func() (string, bool)
@@ -75,6 +85,8 @@ type Runner struct {
 	// and one-off refresh commands
 	runMu      sync.Mutex
 	paneHashes map[string]uint64
+	// turnMarks is the newest turn each pane showed on the last poll.
+	turnMarks map[string]turnMark
 	// conversations reads which conversation a running agent is on for the
 	// CLIs that report no switch themselves.
 	conversations conversation.Reader
@@ -87,6 +99,9 @@ type Runner struct {
 	// flag travels with the timer so a rule classification change restarts
 	// the grace instead of inheriting the previous one.
 	quietSince map[string]quietTimer
+	// waitingScreens is the screen each session last derived waiting on,
+	// which an acknowledgement holds idle until the screen changes.
+	waitingScreens map[string]uint64
 	// heartbeatAt is when this manager last tried to claim the store and
 	// stamp its liveness row.
 	heartbeatAt time.Time
@@ -133,14 +148,64 @@ var stuckEndGrace = 15 * time.Second
 type quietTimer struct {
 	since time.Time
 	stuck bool
-	// pane hashes the whole pane while stuck: pi animates its spinner below the activity region.
+	// pane hashes the raw pane while stuck: pi animates below the region, a cut codex row only in colour.
 	pane uint64
 }
 
 // startingGrace caps how long a session may show the launch state before the
 // poll derives its real status regardless, so a tool that never paints its
-// pane does not sit on "starting" forever.
+// pane, or never starts a turn on its prompt, does not sit on "starting"
+// forever.
 const startingGrace = 30 * time.Second
+
+// launchPromptOutstanding reports a launch that owes a turn: an agent paints
+// its empty composer, which reads idle, before it takes the prompt it was
+// given. A relaunched row still carries the prompts of its earlier run.
+func launchPromptOutstanding(sess store.Session) bool {
+	if len(sess.PendingInputs) > 0 {
+		return true
+	}
+	return sess.AgentLaunchedAt.IsZero() && (sess.LaunchPrompt != "" || sess.LastPrompt != "")
+}
+
+// holdLaunch is the status of a launch that still owes a turn on its prompt. A
+// composer at rest there means the agent has not taken the prompt yet, or that
+// its turn ended between two polls; working lets the next ones settle that turn
+// the way they settle any other.
+func (p *Runner) holdLaunch(sess store.Session, pane, newestPrompt, derived string, sent bool) string {
+	text := p.engine.Plain(sess.Tool, pane)
+	// A tool that rests on finished reads so before its first turn too.
+	resting, matched := p.engine.Match(sess.Tool, text)
+	atRest := derived == status.Idle || (derived == status.Finished && !matched && resting == status.Finished)
+	if !atRest {
+		return derived
+	}
+	// A pane read before the prompt was typed can only show an earlier one.
+	if !sent && p.sawLaunchPrompt(sess, text, newestPrompt) && !p.engine.AwaitsReply(sess.Tool, text) {
+		return status.Working
+	}
+	return status.Starting
+}
+
+// sawLaunchPrompt reports the launch prompt above the composer, or as the
+// newest one of a conversation that scrolled it away. A resumed conversation
+// holds earlier prompts, so the text has to be this one's.
+func (p *Runner) sawLaunchPrompt(sess store.Session, text, newestPrompt string) bool {
+	if len(sess.PendingInputs) > 0 {
+		return false
+	}
+	prompt := sess.LastPrompt
+	if prompt == "" {
+		prompt = launch.DeliveredPrompt(sess.LaunchPrompt)
+	}
+	opening := tmux.MessageOpening(prompt)
+	region, _ := p.engine.ActivityRegion(sess.Tool, text)
+	// Pi and Oh My Pi keep their transcript out of the region.
+	if region == "" {
+		region = text
+	}
+	return strings.Contains(region, opening) || strings.Contains(newestPrompt, opening)
+}
 
 // rowQuoteCap bounds what a row quote stores; a row shows far less, and
 // a flattened message can span a whole pane.
@@ -223,11 +288,12 @@ func (p *Runner) run(ctx context.Context, step func() Result) <-chan Result {
 					}
 				default:
 				}
-				select {
-				case results <- result:
-				case <-ctx.Done():
-					return
-				}
+				// The buffer is empty now, whether this loop or the
+				// subscriber took the unread result, and this loop is its
+				// only sender, so the send cannot block. Racing it against
+				// ctx would let cancellation drop both the unread result
+				// and the newer one and close the channel empty.
+				results <- result
 			}
 			select {
 			case <-ticker.C:
@@ -275,8 +341,9 @@ func StoredPreview(st *store.Store, driver *tmux.Driver, sessID string) (string,
 
 // refreshOnce polls every live session's pane, derives and stores status,
 // and samples system stats. Liveness and pane pids come from one tmux
-// call, and every process tree from one ps pass with a second scoped to
-// the pane children, so the poll cost stays flat as sessions are added.
+// call, the panes' text from one or two more, and every process tree from
+// one ps pass with a second scoped to the pane children, so the poll cost
+// stays flat as sessions are added.
 // runMu serializes the loop with one-off refreshes issued as tea commands.
 func (p *Runner) Step() Result { return p.step(context.Background()) }
 
@@ -293,6 +360,9 @@ func (p *Runner) step(ctx context.Context) Result {
 	captureErr := p.captureErr
 	p.captureErr = nil
 	p.mu.Unlock()
+	p.holdMu.Lock()
+	held := maps.Clone(p.held)
+	p.holdMu.Unlock()
 	if captureErr != nil {
 		return Result{Err: captureErr}
 	}
@@ -329,6 +399,7 @@ func (p *Runner) step(ctx context.Context) Result {
 	p.tick++
 
 	listedAt := time.Now()
+	holdGeneration := p.holdGeneration()
 	sessions, err := p.store.ListSessions(includeArchived)
 	if err != nil {
 		return Result{Err: err}
@@ -348,9 +419,11 @@ func (p *Runner) step(ctx context.Context) Result {
 		}
 	}
 	var livePIDs []int
+	var liveIDs []string
 	for _, sess := range sessions {
-		if !sess.Archived && panes[sess.ID].PID > 0 {
+		if !sess.Archived && !held[sess.ID] && panes[sess.ID].PID > 0 {
 			livePIDs = append(livePIDs, panes[sess.ID].PID)
+			liveIDs = append(liveIDs, sess.ID)
 		}
 	}
 	trees := sysstat.Trees(livePIDs)
@@ -359,6 +432,20 @@ func (p *Runner) step(ctx context.Context) Result {
 	now := time.Now()
 	elapsed := now.Sub(p.prevTreeAt).Seconds()
 	haveDelta := !p.prevTreeAt.IsZero() && elapsed > 0.05
+	// Where one tmux call reads every pane, the pass reads them all ahead of
+	// the rows, until a send or a delivery: that can take seconds, and a
+	// capture taken before it describes the pane as it was then.
+	readAhead := tmux.CapturesAsList
+	var captured, histories map[string]string
+	var awaiting map[string]int
+	if readAhead {
+		var err error
+		if awaiting, err = p.store.QueuedCounts(); err != nil {
+			return Result{Err: err}
+		}
+		captured = p.tmux.CapturePanes(liveIDs)
+		histories = p.quoteHistories(ctx, sessions, captured)
+	}
 	nextTreeCPU := make(map[int]float64, len(livePIDs))
 
 	preview := ""
@@ -366,12 +453,13 @@ func (p *Runner) step(ctx context.Context) Result {
 	var agents AgentStats
 	var cpuSecDelta float64
 	paneHashes := make(map[string]uint64, len(sessions))
+	turnMarks := make(map[string]turnMark, len(sessions))
 	paneLastLines := make(map[string]string, len(sessions))
 	panePrompts := make(map[string]string, len(sessions))
 	followFailures := make(map[string]error, len(sessions))
 	var turnsEnded []string
 	for i, sess := range sessions {
-		if sess.Archived {
+		if sess.Archived || held[sess.ID] {
 			continue
 		}
 		// A session belongs to the tmux server its pane runs on. Panes on
@@ -423,22 +511,15 @@ func (p *Runner) step(ctx context.Context) Result {
 				agents.Count++
 				agents.RSS += stat.RSS
 				var hostCPU float64
-				if haveDelta {
-					delta := stat.CPUSeconds - p.prevTreeCPU[pid]
-					if delta < 0 {
-						delta = 0
-					}
+				if delta, seen := intervalCPU(p.prevTreeCPU, pid, stat.CPUSeconds); haveDelta && seen {
 					cpuSecDelta += delta
 					hostCPU = sysstat.HostCPUFromDelta(delta, elapsed, ncpu)
 				} else {
 					hostCPU = sysstat.HostCPUPercent(stat.PCPU, ncpu)
+					agents.CPU += stat.PCPU
 				}
 				stat.CPUPercent = hostCPU
 				stat.RamPercent = sysstat.HostRAMPercent(stat.RSS, memTotal)
-				if !haveDelta {
-					// First sample: fleet CPU still uses pcpu sum path below.
-					agents.CPU += stat.PCPU
-				}
 				if sess.ID == selectedID {
 					proc = stat
 				}
@@ -459,19 +540,28 @@ func (p *Runner) step(ctx context.Context) Result {
 			// taken at the start of the pass still names the previous one,
 			// and the quote read next is that conversation's.
 			sess = sessions[i]
-			if pane, err := p.tmux.CapturePane(sess.ID); err == nil {
-				paneLastLines[sess.ID], panePrompts[sess.ID] = p.rowLines(ctx, sess, pane, panes[sess.ID].Path)
+			// A delivery ends in Enter and an end asked for after the turn
+			// acts on the rest read here, so a row with either pending is
+			// read as it is now, not as it was when the pass began.
+			fresh := !readAhead || len(sess.PendingInputs) > 0 || awaiting[sess.ID] > 0 || sess.AfterTurn != ""
+			pane, readable := captured[sess.ID]
+			if fresh {
+				current, err := p.tmux.CapturePane(sess.ID)
+				pane, readable = current, err == nil
+				delete(histories, sess.ID)
+			}
+			if readable {
+				paneLastLines[sess.ID], panePrompts[sess.ID] = p.rowLines(ctx, sess, pane, panes[sess.ID].Path, histories)
 				derived, err := p.derivePaneStatus(sess, pane, agentAlive, paneHashes)
 				if err != nil {
 					return Result{Err: err}
 				}
 				newStatus = derived
-				// Hold the launch state until the agent first paints its pane,
-				// so a just-created session reads "starting up" rather than
-				// flashing idle before it has booted. A grace cap keeps a tool
-				// that never paints from sticking on starting forever.
-				if sess.Status == status.Starting && !paneBooted(pane) &&
-					time.Since(sess.LaunchTime()) < startingGrace {
+				if p.unseenTurn(sess, pane, panes[sess.ID].Width, derived, turnMarks) {
+					newStatus = status.Working
+				}
+				launching := sess.Status == status.Starting && time.Since(sess.LaunchTime()) < startingGrace
+				if launching && !paneBooted(pane) {
 					newStatus = status.Starting
 				}
 				sent, err := p.maybeSendPendingInputWhenReady(sess, pane, newStatus, agentAlive)
@@ -487,6 +577,9 @@ func (p *Runner) step(ctx context.Context) Result {
 					}
 					sessions[i].PendingInputs = sessions[i].PendingInputs[1:]
 				}
+				if launching && launchPromptOutstanding(sessions[i]) {
+					newStatus = p.holdLaunch(sessions[i], pane, panePrompts[sess.ID], newStatus, sent)
+				}
 				observed = !sent
 				// Launch inputs open the conversation, so they go first; a
 				// message from another agent waits its turn behind them.
@@ -494,7 +587,7 @@ func (p *Runner) step(ctx context.Context) Result {
 				// describing the moment before it was typed, so the message
 				// waits for the next capture rather than landing on a pane
 				// that is already starting a turn.
-				if !sent && len(sessions[i].PendingInputs) == 0 {
+				if fresh && !sent && len(sessions[i].PendingInputs) == 0 {
 					delivered, err = p.maybeDeliverInbox(sess, pane, derived, agentAlive)
 					if err != nil {
 						return Result{Err: err}
@@ -514,6 +607,9 @@ func (p *Runner) step(ctx context.Context) Result {
 				if sess.ID == selectedID {
 					preview = pane
 				}
+				if sent || delivered {
+					readAhead, histories = false, nil
+				}
 			}
 		}
 		// A row claimed on this pass is written even when the status did not
@@ -525,18 +621,30 @@ func (p *Runner) step(ctx context.Context) Result {
 			// The row can be claimed by the manager that can see its pane
 			// between this pass listing it and reaching here, and a status
 			// derived without that pane must not land on top of the claim.
-			written, changed, err := p.store.UpdateStatusOnSocket(sess.ID, newStatus, socket)
+			written, changed, previous, err := p.store.UpdateStatusOnSocket(sess.ID, newStatus, socket)
 			if err != nil {
 				return Result{Err: err}
 			}
 			if written && newStatus != sess.Status {
 				sessions[i].Status = newStatus
-				// Managers sharing a server derive the same transition; only
-				// the one whose write moved the stored status announces it.
-				if changed {
-					p.notifyTransition(sess, newStatus, panePrompts[sess.ID], paneLastLines[sess.ID])
-				}
 			}
+			// Managers sharing a server derive the same transition; only
+			// the one whose write moved the stored status announces it.
+			// A claim or a delivery can move the stored status while the
+			// listed row already matches, and that move is announced too.
+			if written && changed {
+				var banner notify.Event
+				triggered := false
+				if newStatus != sess.Status {
+					banner, triggered = p.notifyTransition(sess, newStatus, panePrompts[sess.ID], paneLastLines[sess.ID])
+				}
+				p.emitSessionState(sess, newStatus, previous, banner, triggered)
+			}
+		}
+		// A later session's failed write ends the pass before the marks are
+		// swapped in, and the next pass must not announce this turn again.
+		if mark, ok := turnMarks[sess.ID]; ok {
+			p.turnMarks[sess.ID] = mark
 		}
 		if observed {
 			due, err := p.afterTurnDue(sess, newStatus)
@@ -550,7 +658,7 @@ func (p *Runner) step(ctx context.Context) Result {
 	}
 	if preview == "" && selectedID != "" {
 		for _, sess := range sessions {
-			if sess.ID == selectedID && (sess.Archived || panes[sess.ID].PID == 0) {
+			if sess.ID == selectedID && !held[sess.ID] && (sess.Archived || panes[sess.ID].PID == 0) {
 				snapshot, err := StoredPreview(p.store, p.tmux, sess.ID)
 				if err != nil {
 					return Result{Err: err}
@@ -560,8 +668,9 @@ func (p *Runner) step(ctx context.Context) Result {
 			}
 		}
 	}
-	p.startCaptureIfIdle(sessions, panes)
+	p.startCaptureIfIdle(sessions, panes, holdGeneration)
 	p.paneHashes = paneHashes
+	p.turnMarks = turnMarks
 	followWarning := p.newFollowFailure(sessions, followFailures)
 
 	groups, err := p.store.Groups()
@@ -608,11 +717,7 @@ func (p *Runner) step(ctx context.Context) Result {
 	}
 
 	if agents.Count > 0 {
-		if haveDelta {
-			agents.CPU = sysstat.HostCPUFromDelta(cpuSecDelta, elapsed, ncpu)
-		} else {
-			agents.CPU = sysstat.HostCPUPercent(agents.CPU, ncpu)
-		}
+		agents.CPU = fleetCPU(agents.CPU, cpuSecDelta, haveDelta, elapsed, ncpu)
 		agents.RAM = sysstat.HostRAMPercent(agents.RSS, memTotal)
 	}
 	p.prevTreeCPU = nextTreeCPU
@@ -646,6 +751,18 @@ func (p *Runner) step(ctx context.Context) Result {
 		if id, ok := p.takeFocus(); ok {
 			msg.FocusID = id
 		}
+	}
+	if msg.HookFailures, err = p.store.HookFailures(); err != nil {
+		return Result{Err: err}
+	}
+	if msg.HooksConfigError, err = p.store.HooksConfigError(); err != nil {
+		return Result{Err: err}
+	}
+	if msg.NotifyNotCarried, err = p.store.Setting(store.NotifyCommandNotCarriedKey); err != nil {
+		return Result{Err: err}
+	}
+	if msg.NotifyFailed, err = p.store.Setting(store.NotifyCommandFailedKey); err != nil {
+		return Result{Err: err}
 	}
 	if sampleStats {
 		p.statsSampledAt = sampledAt
@@ -712,13 +829,65 @@ func (p *Runner) ReflowSessions(ids []string, reflow func()) error {
 	return nil
 }
 
+// intervalCPU is the CPU time pid spent since the last pass. A pid that
+// pass skipped (held, or new) has no baseline, and its whole cumulative
+// time is no interval.
+// fleetCPU adds the pcpu of pids sampled for the first time to the interval
+// time of the rest. The two are separate estimates, so their sum is capped.
+func fleetCPU(firstSamplePCPU, intervalSeconds float64, haveDelta bool, elapsed float64, ncpu int) float64 {
+	cpu := sysstat.HostCPUPercent(firstSamplePCPU, ncpu)
+	if haveDelta {
+		cpu = min(cpu+sysstat.HostCPUFromDelta(intervalSeconds, elapsed, ncpu), 100)
+	}
+	return cpu
+}
+
+func intervalCPU(prev map[int]float64, pid int, seconds float64) (float64, bool) {
+	before, seen := prev[pid]
+	if !seen {
+		return 0, false
+	}
+	return max(seconds-before, 0), true
+}
+
+// HoldSessions runs a lifecycle action on ids while the poll carries on
+// with every other pane. It waits out a pass in flight, so no status read
+// before the action lands after it, then keeps later passes off the held
+// panes until work returns.
+func (p *Runner) HoldSessions(ids []string, work func()) error {
+	p.runMu.Lock()
+	if p.stopped {
+		p.runMu.Unlock()
+		return errors.New("execution runner stopped before UI effect")
+	}
+	for _, id := range ids {
+		delete(p.paneHashes, id)
+		delete(p.quietSince, id)
+	}
+	p.holdMu.Lock()
+	if p.held == nil {
+		p.held = map[string]bool{}
+		p.holdChangedAt = map[string]uint64{}
+	}
+	p.holdSeq++
+	for _, id := range ids {
+		p.held[id] = true
+		p.holdChangedAt[id] = p.holdSeq
+	}
+	p.holdMu.Unlock()
+	p.runMu.Unlock()
+	defer func() {
+		p.holdMu.Lock()
+		p.holdSeq++
+		for _, id := range ids {
+			delete(p.held, id)
+			p.holdChangedAt[id] = p.holdSeq
+		}
+		p.holdMu.Unlock()
+	}()
+	work()
+	return nil
+}
+
 const notificationsSetting = "notifications"
 const notifyFinishedSetting = "notify_finished"
-
-// notifyCommandSetting is a shell command run on every notification, with
-// the event in AM_* variables. Empty runs nothing.
-const notifyCommandSetting = "notify_command"
-
-// notifyCommandShownSetting is the last notify command a banner showed the
-// user, so a new one is announced once, before its first run.
-const notifyCommandShownSetting = "notify_command_shown"

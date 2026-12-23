@@ -30,6 +30,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestViewPinsTheFrameToTheTerminalHeight(t *testing.T) {
@@ -82,14 +84,10 @@ func TestZZShot(t *testing.T) {
 	}
 	if phase := os.Getenv("AM_SHOT_PHASE"); phase != "" {
 		n, err := strconv.Atoi(phase)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		m.startup.BannerPhase = n
 	}
-	if err := os.WriteFile(out, []byte(preparedView(m)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(out, []byte(preparedView(m)), 0o644))
 }
 
 // A frame line wider than the terminal wraps, which pushes the whole
@@ -200,17 +198,17 @@ func TestUpdatePublishesPreparedFrame(t *testing.T) {
 
 func preparedView(m *Model) string {
 	m.prepareFrame()
-	return m.View()
+	return uiframe.StripCursorStamps(m.View())
 }
 
 func TestHeaderShowsUpdateBadgeBesideWordmark(t *testing.T) {
 	m := &Model{
 		layout:  layoutState{width: 120},
-		release: uirelease.State{Latest: "v0.9.0"},
+		release: uirelease.State{Version: "0.8.1", Latest: "v0.9.0"},
 	}
 	header := ansi.Strip(m.viewHeaderRows()[0])
-	if !strings.Contains(header, "v0.9.0") || !strings.Contains(header, "available") {
-		t.Errorf("header missing update badge: %q", header)
+	if !strings.Contains(header, " v0.8.1  ↑ v0.9.0 available") {
+		t.Errorf("header missing running version and update badge: %q", header)
 	}
 	if strings.Index(header, "available") > strings.Index(header, "agents") {
 		t.Errorf("badge should sit left, by the wordmark: %q", header)
@@ -219,13 +217,15 @@ func TestHeaderShowsUpdateBadgeBesideWordmark(t *testing.T) {
 	if header := ansi.Strip(m.viewHeaderRows()[0]); strings.Contains(header, "available") {
 		t.Errorf("header should have no badge when up to date: %q", header)
 	}
+	m.release.Version = "dev"
+	if header := ansi.Strip(m.viewHeaderRows()[0]); !strings.Contains(header, " dev") || strings.Contains(header, "vdev") {
+		t.Errorf("dev build should read dev: %q", header)
+	}
 }
 
 func TestViewLegendPaintsWaitingMessagesWarm(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
 	waiting := &Model{
 		services: services{store: st, keys: keybind.DefaultSession(), listKeys: keybind.DefaultList()},
@@ -373,9 +373,7 @@ func TestEscapeControlsKeepsTextWhoseBytesLookLikeC1(t *testing.T) {
 func TestSessionNameCannotDriveTheTerminal(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "named", gitRepoWithTwoChangedFiles(t))
 	m.layout.width, m.layout.height = 120, 40
 	for i := range m.workspace.sessions {
@@ -398,7 +396,7 @@ func TestSessionNameCannotDriveTheTerminal(t *testing.T) {
 		t.Errorf("the review notice leaks a control byte near %q", stray)
 	}
 	m.errBar.text = "rename failed for rev\x1b]0;PWNED\x07iew"
-	if stray := strayControl(m.statusMessage(m.glyphs().ErroredGlyph, m.glyphs().FinishedGlyph, "▲")); stray != "" {
+	if stray := strayControl(m.statusMessage(m.glyphs().CrossGlyph, m.glyphs().FinishedGlyph, "▲")); stray != "" {
 		t.Errorf("the status bar leaks a control byte near %q", stray)
 	}
 }
@@ -426,9 +424,7 @@ func TestMultiLineGitErrorKeepsItsLines(t *testing.T) {
 func TestReviewedFileCannotDriveTheTerminal(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	// An OSC window-title set and a clear-screen, sequences our renderer
 	// never emits, so finding them in the frame is unambiguous.
 	payload := "const banner = \"\x1b]0;PWNED\x07\x1b[2J\x1b[31mgotcha\"\n"
@@ -453,9 +449,7 @@ func TestReviewedFileCannotDriveTheTerminal(t *testing.T) {
 func TestCleanReviewFrameCarriesOnlySGR(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "clean", gitRepoWithTwoChangedFiles(t))
 	m.layout.width, m.layout.height = 120, 40
 	if stray := strayControl(m.viewDiffFull()); stray != "" {
@@ -468,9 +462,7 @@ func TestCleanReviewFrameCarriesOnlySGR(t *testing.T) {
 func TestReviewedPathCannotDriveTheTerminal(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := committedRepo(t)
 	name := "w\x1b]0;P\x07.go"
 	if err := os.WriteFile(filepath.Join(dir, name), []byte("package a\n"), 0o644); err != nil {
@@ -512,9 +504,7 @@ func committedRepo(t *testing.T) string {
 
 func writeFile(t *testing.T, dir, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 }
 
 func runGit(t *testing.T, dir string, args ...string) {
@@ -588,7 +578,7 @@ func TestPagingHintFitsFullFocusFooter(t *testing.T) {
 	m.prefs.fullLayout = true
 	m.layout.width = 110
 	footer := ansi.Strip(m.viewFooter())
-	if !strings.Contains(footer, "pgup/pgdn scroll") {
+	if !strings.Contains(footer, "pgup/pgdn/shift+↑↓ scroll") {
 		t.Fatalf("full focus footer omits paging: %q", footer)
 	}
 	if got := lipgloss.Height(m.viewFooter()); got != 1 {
@@ -659,7 +649,7 @@ func TestTransientFootersKeepListHeight(t *testing.T) {
 	}{
 		{"resize", func() { m.enterResizeMode() }},
 		{"rename", func() {
-			m.push(uidialogs.NewRenameSurface(renameRoot{m}, uidialogs.RenameSession("s", "alpha", "claude", nil), "", ""))
+			m.push(uidialogs.NewRenameSurface(renameRoot{m}, uidialogs.RenameSession("s", "alpha", "claude", nil)))
 		}},
 		{"focus", func() { m.push(newFocusSurface(m)) }},
 	} {
@@ -908,5 +898,22 @@ func TestQuickPromptFooterKeys(t *testing.T) {
 	}
 	if !strings.Contains(footerTwo, "ctrl+t worktree") {
 		t.Errorf("missing ctrl+t worktree pair: %q", footerTwo)
+	}
+}
+
+// The focused footer names the divider key in the split, where the gesture
+// can move something, and leaves it out full screen, where its footer keeps
+// one row.
+func TestFocusedFooterNamesTheDividerOnlyInTheSplit(t *testing.T) {
+	t.Parallel()
+	m := focusedModel(t)
+	m.layout.width, m.layout.height = 120, 40
+	preparedView(m)
+	if footer := ansi.Strip(m.viewFooter()); !strings.Contains(footer, "ctrl+] resize") {
+		t.Fatalf("focused footer omits the divider: %q", footer)
+	}
+	m.prefs.fullLayout = true
+	if footer := ansi.Strip(m.viewFooter()); strings.Contains(footer, "resize") {
+		t.Fatalf("full focus footer names the divider: %q", footer)
 	}
 }

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	uirelease "github.com/YoanWai/agent-manager/internal/ui/notices/release"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +11,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
+	uirelease "github.com/YoanWai/agent-manager/internal/ui/notices/release"
+	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/execution"
@@ -30,6 +33,8 @@ import (
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	uiworkspace "github.com/YoanWai/agent-manager/internal/ui/workspace"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // buildModel gives the test a model on a tmux server and store of its own,
@@ -273,27 +278,42 @@ func (m *Model) applyCmd(t *testing.T, cmd tea.Cmd) {
 	m.applyRequestedRefresh(t, msg)
 }
 
-// applyRequestedRefresh runs the pass a fenced listing asks the poller for.
-// Windows advances the monotonic clock once per interrupt, so a listing taken
-// in the tick an effect finished in compares equal to it and is fenced.
+// freshListingAt orders a hand-built listing after every observation it confirms.
+func (m *Model) freshListingAt() time.Time {
+	at := m.workspace.lastListedAt
+	if m.effects.latestObservation.After(at) {
+		at = m.effects.latestObservation
+	}
+	for _, launched := range m.ledger.lifecycle.Launched {
+		if launched.After(at) {
+			at = launched
+		}
+	}
+	for _, marks := range []map[string]uilifecycle.GoneMark{m.ledger.lifecycle.Gone, m.ledger.lifecycle.GoneGroups} {
+		for _, mark := range marks {
+			if mark.At.After(at) {
+				at = mark.At
+			}
+		}
+	}
+	return at.Add(time.Nanosecond)
+}
+
+// applyRequestedRefresh runs a new listing after all effects have drained.
 func (m *Model) applyRequestedRefresh(t *testing.T, msg tea.Msg) {
 	t.Helper()
-	for attempt := 0; ; attempt++ {
-		listing, ok := msg.(refreshMsg)
-		if !ok || !m.listingFenced(listing.listedAt) {
-			return
-		}
-		if attempt == 100 {
-			t.Fatal("listing stayed fenced after 100 passes")
-		}
-		time.Sleep(time.Millisecond)
-		msg = m.refreshCmd()()
-		if failed, ok := msg.(errMsg); ok {
-			t.Fatalf("refresh after a fenced listing: %v", failed.err)
-		}
-		m.applyTestMsg(t, msg)
-		m.drainEffects(t)
+	listing, ok := msg.(refreshMsg)
+	if !ok || !m.listingFenced(listing.listedAt) {
+		return
 	}
+	msg = m.refreshCmd()()
+	if failed, ok := msg.(errMsg); ok {
+		t.Fatalf("refresh after a fenced listing: %v", failed.err)
+	}
+	listing = msg.(refreshMsg)
+	listing.listedAt = m.freshListingAt()
+	m.applyTestMsg(t, listing)
+	m.drainEffects(t)
 }
 
 // drainEffects drives only finite UI effects; recurring preview/poll timers stay idle.
@@ -498,16 +518,10 @@ func requireSpawned(t *testing.T, m *Model, name string) {
 // "<name>-worktrees" tree is cleaned up with it.
 func seedRepo(t *testing.T) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "seed.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "seed.txt"), []byte("x"), 0o644))
 	for _, args := range [][]string{
 		{"init", "-b", "main"},
 		{"config", "user.email", "test@test"},
@@ -663,13 +677,14 @@ func (m *Model) spawnSession(toolName, name, dir, group, prompt string, autoName
 // box to click.
 func waitForPreview(t *testing.T, m *Model) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !paneBooted(m.workspace.preview) {
-		if time.Now().After(deadline) {
-			t.Fatal("the selected pane never drew")
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		if paneBooted(m.workspace.preview) {
+			return true
 		}
-		time.Sleep(50 * time.Millisecond)
 		m.applyCmd(t, m.refreshCmd())
+		return false
+	}) {
+		t.Fatal("the selected pane never drew")
 	}
 }
 
@@ -678,20 +693,40 @@ func waitForPreview(t *testing.T, m *Model) {
 // before the child has exec'd the program it was asked for.
 func waitForPaneChild(t *testing.T, m *Model, sessID, name string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
 	var children []string
-	for time.Now().Before(deadline) {
-		if pid, err := m.services.tmux.PanePID(sessID); err == nil {
-			children = sysstat.Trees([]int{pid})[pid].Children
-			for _, child := range children {
-				if filepath.Base(child) == name {
-					return
-				}
-			}
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		pid, err := m.services.tmux.PanePID(sessID)
+		if err != nil {
+			return false
 		}
-		time.Sleep(50 * time.Millisecond)
+		children = sysstat.Trees([]int{pid})[pid].Children
+		return slices.ContainsFunc(children, func(child string) bool { return filepath.Base(child) == name })
+	}) {
+		t.Fatalf("pane never ran %s; children = %v", name, children)
 	}
-	t.Fatalf("pane never ran %s; children = %v", name, children)
+}
+
+// readyCat returns the wait for tool's cat to read the pane. On Windows the
+// stand-in's process exists before its console is raw, and keys typed in
+// between meet the console's own line editing, which drops them, so there
+// the tool runs the stand-in in the mode that says when it is ready. A
+// POSIX pane has a tty from the start, and cat running is enough.
+func readyCat(t *testing.T, m *Model, tool string, catArgs ...string) (wait func(sessID string)) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return func(sessID string) {
+			t.Helper()
+			waitForPaneChild(t, m, sessID, "cat")
+		}
+	}
+	ready := filepath.Join(t.TempDir(), "ready")
+	definition := m.services.cfg.CLIs[tool]
+	definition.Command = strings.Join(append([]string{testfixture.ModeCommand("cat-ready"), tmux.ShellQuote(ready)}, catArgs...), " ")
+	m.services.cfg.CLIs[tool] = definition
+	return func(string) {
+		t.Helper()
+		testfixture.WaitForReady(t, ready)
+	}
 }
 
 // quitAgent ends the CLI the session launched with, leaving the pane on the
@@ -721,29 +756,8 @@ func reloadModel(t *testing.T, m *Model) *Model {
 // read, the way the keys Settings stored would.
 func useSessionKeys(t *testing.T, m *Model, detach, review, editor []string) {
 	t.Helper()
-	m.services.keys = sessionOf(t, detach, review, editor)
+	m.services.keys = keybindtest.Session(t, detach, review, editor)
 	m.services.tmux.SetSessionKeys(m.services.keys)
-}
-
-func sessionOf(t *testing.T, detach, review, editor []string) keybind.Table {
-	t.Helper()
-	return keybind.DefaultSession().
-		With(keybind.Detach, bindingOf(t, detach...)).
-		With(keybind.Review, bindingOf(t, review...)).
-		With(keybind.Editor, bindingOf(t, editor...))
-}
-
-func bindingOf(t *testing.T, specs ...string) keybind.Binding {
-	t.Helper()
-	keys := make([]keybind.Key, 0, len(specs))
-	for _, spec := range specs {
-		key, err := keybind.Parse(spec)
-		if err != nil {
-			t.Fatalf("Parse(%q): %v", spec, err)
-		}
-		keys = append(keys, key)
-	}
-	return keybind.Keys(keys...)
 }
 
 func railMouse(t *testing.T, m *Model, name string, action tea.MouseAction, button tea.MouseButton) *Model {
@@ -877,17 +891,6 @@ func (m *Model) foregroundTestCmd(t *testing.T, cmd tea.Cmd) tea.Cmd {
 		t.Fatalf("expected one foreground message, got %d", len(messages))
 	}
 	return func() tea.Msg { return messages[0] }
-}
-
-func gitOutput(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("git %v: %v", args, err)
-	}
-	return strings.TrimSpace(string(out))
 }
 
 // savedListOpen reports the saved prompts list on the surface stack.

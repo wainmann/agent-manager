@@ -32,17 +32,39 @@ func TestCatalogIsReadFromTheKeptAnswer(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(m.services.configDir, "catalogs")); err == nil {
 		t.Fatal("a fresh config dir holds catalogs")
 	}
-	if err := catalog.Keep(m.services.configDir, "claude", tool, claudeAnswer); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, catalog.Keep(m.services.configDir, "claude", tool, claudeAnswer))
 	cmd := m.ensureCatalog("claude")
 	if cmd == nil || m.ensureCatalog("claude") != nil {
 		t.Fatal("the answer should be asked once")
 	}
 	m.applyCmd(t, cmd)
 	openFormOnClaude(t, m)
-	if list := m.form().Choice().Suggestions(m.spawnHost(), "claude"); len(list) != 3 {
+	if list := m.form().Choice().Suggestions(m.spawnHost(), "claude"); len(list) != 4 {
 		t.Fatalf("list from the kept answer = %+v", list)
+	}
+}
+
+// Tab moves the quick bar to a CLI this manager has not asked yet, and the
+// bar reads that CLI's models instead of waiting on them for good.
+func TestQuickTabReadsTheModelsOfTheCLIItLandsOn(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.services.configDir = t.TempDir()
+	tool := m.services.cfg.CLIs["claude-hooked"]
+	tool.Catalog, tool.CatalogCommand, tool.ModelArgs = "claude", "sh", "--model {model}"
+	m.services.cfg.CLIs["claude-hooked"] = tool
+	testenv.Must(t, catalog.Keep(m.services.configDir, "claude-hooked", tool, claudeAnswer))
+	m.openQuickMode()
+	_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyTab})
+	if m.quickTool() != "claude-hooked" {
+		t.Fatalf("after tab, quick tool = %q want claude-hooked", m.quickTool())
+	}
+	if cmd == nil {
+		t.Fatal("tab asked claude-hooked for nothing")
+	}
+	m.applyCmd(t, cmd)
+	if note, listed := spawn.ModelNote(m.quickBarHost(), "claude-hooked", spawn.Styles{}); !listed {
+		t.Fatalf("model row after the answer: %q", note)
 	}
 }
 
@@ -89,9 +111,7 @@ func TestAnOlderCLIOpensTheUpdateDialogInsteadOfListingModels(t *testing.T) {
 	m := buildModel(t)
 	m.services.configDir = t.TempDir()
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "pi"), []byte("#!/bin/sh\necho 0.84.2\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "pi"), []byte("#!/bin/sh\necho 0.84.2\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	tool := config.CLI{
 		Command:        "pi",
@@ -100,9 +120,7 @@ func TestAnOlderCLIOpensTheUpdateDialogInsteadOfListingModels(t *testing.T) {
 		MinimumVersion: "0.84.3",
 	}
 	m.services.cfg.CLIs["pi"] = tool
-	if err := catalog.Keep(m.services.configDir, "pi", tool, catalog.Catalog{Models: []catalog.Model{{ID: "kept"}}}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, catalog.Keep(m.services.configDir, "pi", tool, catalog.Catalog{Models: []catalog.Model{{ID: "kept"}}}))
 	m.openForm()
 	m.form().Form = spawn.NewForm(m.spawnHost(), []string{"pi"}, 0)
 	m.formPromptFor().Attachments = []composer.Attachment{{ID: 7}}
@@ -128,9 +146,7 @@ func TestAnUpdatedCLIIsAskedAgainRightAway(t *testing.T) {
 	m.services.configDir = t.TempDir()
 	bin := t.TempDir()
 	script := filepath.Join(bin, "pi")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\necho 0.84.2\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\necho 0.84.2\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	tool := config.CLI{
 		Command:        "pi",
@@ -140,9 +156,7 @@ func TestAnUpdatedCLIIsAskedAgainRightAway(t *testing.T) {
 	}
 	m.services.cfg.CLIs["pi"] = tool
 	kept := catalog.Catalog{Models: []catalog.Model{{ID: "kept"}}}
-	if err := catalog.Keep(m.services.configDir, "pi", tool, kept); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, catalog.Keep(m.services.configDir, "pi", tool, kept))
 	m.openForm()
 	m.form().Form = spawn.NewForm(m.spawnHost(), []string{"pi"}, 0)
 	cmd := m.ensureCatalog("pi")
@@ -160,12 +174,8 @@ func TestAnUpdatedCLIIsAskedAgainRightAway(t *testing.T) {
 		t.Fatalf("esc left mode %v, want the form it came from", m.screenID())
 	}
 
-	if err := os.WriteFile(script, []byte("#!/bin/sh\necho 0.85.0 updated\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := catalog.Keep(m.services.configDir, "pi", tool, kept); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\necho 0.85.0 updated\n"), 0o755))
+	testenv.Must(t, catalog.Keep(m.services.configDir, "pi", tool, kept))
 	cmd = m.ensureCatalog("pi")
 	if cmd == nil {
 		t.Fatal("an old CLI was not asked again after the dialog closed")

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestTerminalVerbsDispatch(t *testing.T) {
@@ -22,6 +24,16 @@ func TestTerminalVerbsDispatch(t *testing.T) {
 	}
 	if fake.opts.Directory != "/repo" || fake.opts.Group != nil {
 		t.Fatalf("terminal create opts = %+v", fake.opts)
+	}
+	if fake.opts.Name != "" {
+		t.Fatalf("terminal create named without --name: %+v", fake.opts)
+	}
+
+	if err := runTerminalCreate(&bytes.Buffer{}, fake, []string{"--name", "cu-1234-api"}, "cafe0001"); err != nil {
+		t.Fatalf("terminal create --name: %v", err)
+	}
+	if fake.opts.Name != "cu-1234-api" {
+		t.Fatalf("terminal create name = %q, want cu-1234-api", fake.opts.Name)
 	}
 
 	sent := &bytes.Buffer{}
@@ -122,12 +134,8 @@ func TestReadStyledKeepsColors(t *testing.T) {
 		{"terminal read", func(out *bytes.Buffer, args []string) error { return runTerminalRead(out, terminals, args, "") }},
 	} {
 		var plain, styled bytes.Buffer
-		if err := tc.run(&plain, []string{"--json", "--", "t1"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := tc.run(&styled, []string{"--styled", "--json", "--", "t1"}); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, tc.run(&plain, []string{"--json", "--", "t1"}))
+		testenv.Must(t, tc.run(&styled, []string{"--styled", "--json", "--", "t1"}))
 		if strings.Contains(plain.String(), `\u001b[32m`) || !strings.Contains(styled.String(), `\u001b[32m`) {
 			t.Fatalf("%s: plain %s styled %s", tc.name, plain.String(), styled.String())
 		}

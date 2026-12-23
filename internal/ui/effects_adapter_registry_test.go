@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type effectDeclarations struct {
@@ -45,7 +47,7 @@ func TestEveryPackageEffectIsBoundAndApplied(t *testing.T) {
 	})
 
 	for _, effect := range packageEffects(t) {
-		if !applied[effect.name] && !errorOnly[effect.name] {
+		if !applied[effect.name] {
 			t.Errorf("%s is an effect with no case in applyEffect", effect.name)
 		}
 		if !bound[effect.services] {
@@ -53,10 +55,6 @@ func TestEveryPackageEffectIsBoundAndApplied(t *testing.T) {
 		}
 	}
 }
-
-// errorOnly are requests whose outcome is only their error, which the
-// default arm of applyEffect reports.
-var errorOnly = map[string]bool{"uilaunch.ChoiceSaveRequest": true}
 
 type packageEffect struct {
 	name     string
@@ -100,9 +98,7 @@ func packageEffects(t *testing.T) []packageEffect {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for receiver, services := range runs {
 		if named[receiver] {
 			effects = append(effects, packageEffect{name: receiver, services: services})
@@ -137,8 +133,6 @@ func rootImportAliases(t *testing.T) map[string]string {
 func parseRootFile(t *testing.T, name string) *ast.File {
 	t.Helper()
 	file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return file
 }

@@ -8,9 +8,11 @@ invariants live in [AGENTS.md](../AGENTS.md).
 Under `internal/`:
 
 - `app`: assembles the local services and owns their lifetime.
+- `inputguard`: frames terminal input for Bubble Tea: complete messages, a trailing incomplete CSI or partial UTF-8; installed only for a Unix terminal.
 - `sessioncmd`: the session commands (spawn, archive, revive, messages, tasks). `Lifecycle` runs ordered effects.
 - `cli`, `mcpserver`: translate shell and MCP requests into `sessioncmd` commands.
 - `execution`: UI-free poller and runner: capture, delivery, mailbox, status, notifications.
+- `lifecyclehook`: loads `hooks.toml`, runs its commands after a stored lifecycle change, and carries an old `notify_command` into that file.
 - `ui`: the Bubble Tea program. One `Model` routes messages, runs effects, composes the frame.
 - `ui/help`, `ui/review`, `ui/focus`, `ui/rail`, `ui/settings`: feature packages with private models.
 - `ui/effects`: the effect contract (`Request`, `Runner[S]`, `Bind`, `Result`), the FIFO lanes and the quit drain's bookkeeping. It knows no request type and imports nothing from the module.
@@ -41,6 +43,7 @@ Under `internal/`:
 - `ui/presentation`: pure text helpers shared by `ui` and its feature packages.
 - `ui/surface`: the surface stack's contract, a leaf a feature package implements to put its own screen on the root's stack. `ui/help`, `ui/review`, `ui/notices`, `ui/onboarding`, `ui/connections`, `ui/settings`, `ui/dialogs`, `ui/geometry`, `ui/focus`, `ui/spawn` and `ui/quick` do. See [Decisions](#decisions).
 - `store`: SQLite state: sessions, groups, settings, inbox, tasks, reservations.
+- `sqliteuri` builds read-only file URIs for both the profile and agent session databases.
 - `tmux`: the `Driver` on the dedicated socket, the control-mode client, bindings, attach.
 - `status`: classifies pane output into agent states.
 - `config`: built-in CLI and tool definitions, and CLI install.
@@ -201,8 +204,23 @@ most five seconds (`effectStopWait`) for begun effects and reports the same way.
 
 **Automatic delivery is at most once.** The poller's inbox and pending-input
 delivery (`internal/execution/polldelivery.go`) claims a row with a
-compare-and-set before the paste and records it delivered or dropped after. A
-claim left behind by a manager that died between the two is retired, never
-typed again: a message once its claim is older than `inboxClaimGrace`, a
-pending input on the next poll. The schema is unchanged from `main`, so older
-and newer binaries can share a profile.
+compare-and-set before the paste and records it delivered, unsubmitted or
+dropped after. A paste last seen unsent in the composer is unsubmitted, is
+not pasted again, and holds the session's queue like any text in the
+composer. The gate reads the composer from one capture that carries the
+caret (`tmux.CaretFrame`), and `status.ComposerHoldsDraft` counts any text
+on the composer row wherever the caret sits, for every tool. The hint a
+tool draws into its empty composer is not text: it is told by a faint,
+italic or bright-black pen, or by the wording `input_placeholder` matches.
+Nothing is remembered between reads, so the hold outlives the manager, and
+`message_status` reports a message behind it as `held`.
+A message to a session whose hooks report its prompts is recorded
+submitted once they report the submit, since a submit hook can still turn
+it away. It is settled as delivered once the hooks report an event inside
+a turn, and as unsubmitted if the session comes to rest without one. A claim left behind by a manager that died between
+the two is retired, never typed again: a message once its claim is older than
+`inboxClaimGrace`, a pending input on the next poll. Older and newer binaries
+can share a profile: an unsubmitted message is dropped as well, which is how
+an older binary reads it. A submitted message is stamped delivered as well,
+at the time it was sent, so an older binary reads it as delivered and
+leaves it for a newer one to settle.

@@ -8,6 +8,7 @@ package quick
 import (
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -48,6 +49,8 @@ type Request struct {
 	Send  bool
 	Text  string
 	Spawn *spawn.Request
+	// Keep leaves the sent prompt in the bar for the next target.
+	Keep bool
 	// LoadSaved asks for the catalog the saved prompts list opened on;
 	// InsertSaved puts the picked one at the caret as a chip.
 	LoadSaved   bool
@@ -205,6 +208,10 @@ func (q *Bar) HandleKey(h Host, msg tea.KeyMsg) (tea.Cmd, Request) {
 		return nil, Request{LoadSaved: true}
 	case "enter":
 		return nil, q.Submit(h)
+	case "alt+enter":
+		request := q.Submit(h)
+		request.Keep = true
+		return nil, request
 	}
 	if cmd, handled := prompt.ChipKey(msg); handled {
 		return cmd, Request{}
@@ -499,7 +506,8 @@ func (q *Bar) Click(h Host, hit Hit) Request {
 	return Request{}
 }
 
-func (q *Bar) Legend(h Host) [][2]string {
+// Legend is the bar's key hint.
+func (q *Bar) Legend(h Host, mode presentation.GlyphMode) [][2]string {
 	toolName, ch := q.Tool(), &q.choice
 	target, _ := h.Target()
 	envShown := q.envShown(target)
@@ -507,7 +515,7 @@ func (q *Bar) Legend(h Host) [][2]string {
 	hasProfiles := spawn.HasProfiles(h, toolName)
 	switch q.picking {
 	case PickModel:
-		pairs := [][2]string{{"type", "filter"}, {"↑↓", "pick"}, {"↵/tab", "choose"}}
+		pairs := [][2]string{{"type", "filter"}, {presentation.NavigationLabel(mode, "↑↓"), "pick"}, {"↵/tab", "choose"}}
 		if effortActive {
 			pairs = append(pairs, [2]string{EffortKey, "effort"})
 		}
@@ -522,9 +530,9 @@ func (q *Bar) Legend(h Host) [][2]string {
 		return [][2]string{{"type", "effort"}, {"↵", "done"}, {"esc", "back to the prompt"}}
 	}
 	if q.savedList.Open() {
-		return q.savedList.Hint("insert", "back to the prompt")
+		return q.savedList.Hint("insert", "back to the prompt", mode)
 	}
-	pairs := [][2]string{{"↵", "send"}, {"↑↓", "target or caret"}, {"tab", "CLI"}}
+	pairs := [][2]string{{"↵", "send"}, {"alt+↵", "send, keep text"}, {presentation.NavigationLabel(mode, "↑↓"), "target or caret"}, {"tab", "CLI"}}
 	if len(q.toolNames) > 1 {
 		pairs = append(pairs, [2]string{"shift+tab", "previous CLI"})
 	}

@@ -1,17 +1,20 @@
 package quick
 
 import (
+	"slices"
+
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
 // Effects is what a bar key or click asks of the root once the bar has
-// taken its own share: the rail cursor, the worktree probe, the saved
-// prompts read, the send, the spawn, and the way off screen.
+// taken its own share: the rail cursor, the worktree probe, a CLI's models,
+// the saved prompts read, the send, the spawn, and the way off screen.
 type Effects interface {
 	Host
 	MoveCursor(delta int) tea.Cmd
 	ToggleWorktree() tea.Cmd
+	LoadCatalog(toolName string) tea.Cmd
 	Close()
 	LoadSaved() tea.Cmd
 	Send(text string) tea.Cmd
@@ -24,12 +27,15 @@ func Decide(h Effects, q *Surface, msg tea.KeyMsg) tea.Cmd {
 }
 
 func Execute(h Effects, q *Surface, request Request, cmd tea.Cmd) tea.Cmd {
+	kept, images := q.Submission(), slices.Clone(q.Attachments)
 	var follow tea.Cmd
 	switch {
 	case request.Move != 0:
 		follow = h.MoveCursor(request.Move)
 	case request.Toggle:
 		follow = h.ToggleWorktree()
+	case request.Catalog != "":
+		follow = h.LoadCatalog(request.Catalog)
 	case request.Close:
 		h.Close()
 	case request.Send:
@@ -40,6 +46,9 @@ func Execute(h Effects, q *Surface, request Request, cmd tea.Cmd) tea.Cmd {
 		follow = h.LoadSaved()
 	case request.InsertSaved != nil:
 		q.InsertSaved(*request.InsertSaved)
+	}
+	if request.Keep && q.Restore(kept) {
+		follow = tea.Batch(follow, q.KeepImages(h, images))
 	}
 	return tea.Batch(cmd, follow)
 }

@@ -42,7 +42,7 @@ var ReadbackKeys = func() []string {
 // name follows in table order.
 var saveOrder = func() []Setting {
 	named := []string{
-		DefaultToolSetting, ThemeSetting, ThemeAutoSetting, DiffLayoutSetting, QuickCloseSetting,
+		DefaultToolSetting, ThemeSetting, ThemeAutoSetting, DiffLayoutSetting,
 		FocusKeySetting, ArrowStepSetting, ListDensitySetting, SessionLayoutSetting, HideHeaderSetting,
 		HideStatsSetting, BackgroundSetting, MouseSetting, WorktreeSetting, BaseFetchSetting,
 		CoordinationSetting, NotificationsSetting, NotifyFinishedSetting, EditorSetting, GlyphModeSetting,
@@ -144,6 +144,10 @@ func (s *State) Values() []Value {
 			values = append(values, Value{Key: GlyphModeSetting, Value: string(s.GlyphMode.Effective())})
 		case ReviewScopeSetting:
 			values = append(values, Value{Key: ReviewScopeSetting, Value: s.ReviewScope})
+		case ArrowStepSetting:
+			values = append(values, Value{Key: ArrowStepSetting, Value: s.ArrowStep})
+		case ScrollStepSetting:
+			values = append(values, Value{Key: ScrollStepSetting, Value: s.ScrollStep})
 		case EditorSetting:
 			values = append(values, Value{Key: EditorSetting, Value: s.Editor.Line()})
 		default:
@@ -189,6 +193,10 @@ func (s *State) Restore(restored []Readback, hiddenRaw string, hiddenErr error, 
 			}
 		case ReviewScopeSetting:
 			s.ReviewScope = reviewScope(value.Value)
+		case ArrowStepSetting:
+			s.ArrowStep = ArrowStep(value.Value)
+		case ScrollStepSetting:
+			s.ScrollStep = scrollStep(value.Value)
 		case EditorSetting:
 			s.Editor = NewEditorRow(value.Value, editors)
 		default:

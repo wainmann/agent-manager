@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -12,8 +13,15 @@ import (
 // the rows and the wheel answer for it, and a pair naming a gesture presses
 // nothing.
 func LegendKey(label string) (tea.KeyMsg, bool) {
+	label = presentation.PlainKeyLabel(label)
 	if strings.ContainsAny(label, "↑↓←→") || strings.Contains(label, "pgup") {
 		return tea.KeyMsg{}, false
+	}
+	for _, token := range strings.FieldsFunc(label, func(r rune) bool { return r == '/' || r == ' ' }) {
+		switch token {
+		case "up", "down", "left", "right", "shift+up", "shift+down", "shift+left", "shift+right":
+			return tea.KeyMsg{}, false
+		}
 	}
 	if key, ok := pressKey(strings.TrimSpace(label)); ok {
 		return key, true
@@ -33,12 +41,12 @@ func firstKey(label string) string {
 }
 
 func pressKey(name string) (tea.KeyMsg, bool) {
-	if key, drawn := legendGlyphKeys[name]; drawn {
-		name = key
-	}
 	alt := false
 	if rest, ok := strings.CutPrefix(name, "alt+"); ok && rest != "" {
 		alt, name = true, rest
+	}
+	if key, drawn := legendGlyphKeys[name]; drawn {
+		name = key
 	}
 	if keyType, ok := namedKeyTypes[name]; ok {
 		key := tea.KeyMsg{Type: keyType, Alt: alt}

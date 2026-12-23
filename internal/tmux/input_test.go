@@ -25,20 +25,15 @@ func TestSendText(t *testing.T) {
 		t.Fatalf("SendText: %v", err)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
 	var pane string
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(2*time.Second, func() bool {
 		var err error
 		pane, err = driver.CapturePane(id)
 		if err != nil {
 			t.Fatalf("CapturePane: %v", err)
 		}
-		if strings.Contains(pane, "hello world") {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !strings.Contains(pane, "hello world") {
+		return strings.Contains(pane, "hello world")
+	}) {
 		t.Fatalf("cat should echo the sent line, pane: %q", pane)
 	}
 }
@@ -118,13 +113,11 @@ func TestSendTextKeepsEnterOutsideBracketedPaste(t *testing.T) {
 		t.Fatalf("SendText: %v", err)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	if testenv.WaitFor(2*time.Second, func() bool {
 		got, err := os.ReadFile(marker)
-		if err == nil && string(got) == want {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+		return err == nil && string(got) == want
+	}) {
+		return
 	}
 	got, _ := os.ReadFile(marker)
 	t.Fatalf("pane input = %q, want bracketed paste followed by Enter %q", got, want)
@@ -158,12 +151,11 @@ func TestSendTextSubmitsIntoAPaneThatReadsLate(t *testing.T) {
 	}
 
 	want := "\x1b[201~|\r"
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if got, err := os.ReadFile(reads); err == nil && strings.Contains(string(got), want) {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+	if testenv.WaitFor(3*time.Second, func() bool {
+		got, err := os.ReadFile(reads)
+		return err == nil && strings.Contains(string(got), want)
+	}) {
+		return
 	}
 	got, _ := os.ReadFile(reads)
 	t.Fatalf("pane reads = %q, want the paste to end a read (%q) before the Enter", got, want)
@@ -229,6 +221,25 @@ func TestSubmitTextLeavesAGapBetweenThePasteAndTheEnter(t *testing.T) {
 	}
 }
 
+// psmux can report the caret on a row the tool is painting for one frame.
+func TestSubmitTextTakesNoSingleEmptyReadForASubmit(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	stub := t.TempDir() + "/tmux"
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	driver := &Driver{bin: stub, socket: testSocket}
+
+	reads := 0
+	_, err := driver.SubmitTextContext(context.Background(), "x1", "hello world", func() (bool, error) {
+		reads++
+		return reads != 2, nil
+	})
+	if !errors.Is(err, ErrUnsubmitted) {
+		t.Fatalf("SubmitTextContext = %v, want a composer that read empty once and then held the paste to stay unsubmitted", err)
+	}
+}
+
 // A clipboard paste forwarded into a focused pane must arrive inside the
 // pane's bracketed-paste markers with no Enter after it, so agent composers
 // keep multi-line text instead of submitting on the first newline.
@@ -256,14 +267,10 @@ func TestPasteDeliversWithoutSubmitting(t *testing.T) {
 		t.Fatalf("Paste: %v", err)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	testenv.WaitFor(2*time.Second, func() bool {
 		got, err := os.ReadFile(marker)
-		if err == nil && string(got) == want {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+		return err == nil && string(got) == want
+	})
 	if got, _ := os.ReadFile(marker); string(got) != want {
 		t.Fatalf("pane input = %q, want bracketed paste %q", got, want)
 	}
@@ -281,7 +288,9 @@ func TestPasteBufferNamesDifferAcrossProcesses(t *testing.T) {
 	dir := t.TempDir()
 	callLog := dir + "/calls"
 	stub := dir + "/tmux"
-	script := "#!/bin/sh\ncase \"$3\" in load-buffer) echo \"$5\" >> " + callLog + ";; esac\n"
+	script := "#!/bin/sh\n" +
+		"while [ $# -gt 0 ] && [ \"$1\" != load-buffer ]; do shift; done\n" +
+		"if [ \"$1\" = load-buffer ]; then echo \"$3\" >> " + ShellQuote(callLog) + "; fi\n"
 	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
 		t.Fatalf("stub: %v", err)
 	}
@@ -297,6 +306,9 @@ func TestPasteBufferNamesDifferAcrossProcesses(t *testing.T) {
 			t.Fatalf("two pastes loaded buffer %s", name)
 		}
 		loaded[name] = true
+	}
+	if len(loaded) < 2 {
+		t.Fatalf("loaded buffers = %v, want at least two", loaded)
 	}
 }
 
@@ -329,13 +341,11 @@ func TestSendTextHoldsASecondSendToThePaneUntilTheFirstSubmits(t *testing.T) {
 		_, err := automatic.SendTextContext(context.Background(), "x1", "automatic delivery")
 		automaticDone <- err
 	}()
-	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(held); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the automatic paste never started")
-		}
+	if !testenv.WaitFor(2*time.Second, func() bool {
+		_, err := os.Stat(held)
+		return err == nil
+	}) {
+		t.Fatal("the automatic paste never started")
 	}
 	humanDone := make(chan error, 1)
 	go func() {

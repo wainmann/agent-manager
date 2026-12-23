@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // fakeArgvEnv turns the test binary into a fake agent-manager that prints
@@ -65,34 +68,22 @@ func TestRemoteCommandRoundTripsThroughLoginShell(t *testing.T) {
 		t.Skip("remote commands target a POSIX host")
 	}
 	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	home := t.TempDir()
 	bin := filepath.Join(home, "bin")
-	if err := os.Mkdir(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(bin, 0o755))
 	fake := "#!/bin/sh\nexec " + quote(self) + ` "$@"` + "\n"
-	if err := os.WriteFile(filepath.Join(bin, "agent-manager"), []byte(fake), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "agent-manager"), []byte(fake), 0o755))
 	// A connection's own path skips PATH, and may sit under ~/ or hold
 	// characters the shell would otherwise read.
 	installed := filepath.Join(home, "opt dir", "it's am")
-	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(installed, []byte(fake), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(installed), 0o755))
+	testenv.Must(t, os.WriteFile(installed, []byte(fake), 0o755))
 	profile := []byte(`PATH="$HOME/bin:$PATH"; export PATH` + "\n" +
 		`echo '(base) conda activated {"version":0}'` + "\n" +
 		`printf 'nvm: now using node ['` + "\n")
 	for _, name := range []string{".profile", ".zprofile"} {
-		if err := os.WriteFile(filepath.Join(home, name), profile, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(filepath.Join(home, name), profile, 0o644))
 	}
 	programs := map[string]Connection{
 		"path":     {},
@@ -154,9 +145,7 @@ func TestRealSSHRoundTrip(t *testing.T) {
 	c := New(t.TempDir())
 	t.Cleanup(func() { os.RemoveAll(c.controlDir) })
 	c.SetConnections([]Connection{{Name: "real", Destination: destination}})
-	if err := prepareSharing(c.controlDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, prepareSharing(c.controlDir))
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	words := append([]string{"printf", `%s\0`}, awkwardArgs...)
@@ -194,23 +183,15 @@ func TestControlDirIsShortPrivateAndPerProfile(t *testing.T) {
 		t.Fatalf("control socket path would be %d bytes", socket)
 	}
 	scratch := filepath.Join(t.TempDir(), "am-ssh-test")
-	if err := os.Mkdir(scratch, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := ensureControlDir(scratch); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(scratch, 0o755))
+	testenv.Must(t, ensureControlDir(scratch))
 	info, err := os.Stat(scratch)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Fatalf("control dir mode %v, want 0700", info.Mode().Perm())
 	}
 	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(scratch, link); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Symlink(scratch, link))
 	if err := ensureControlDir(link); err == nil {
 		t.Fatal("a symlink was accepted as the control dir")
 	}
@@ -220,9 +201,7 @@ func TestAttachCommand(t *testing.T) {
 	t.Setenv("TMUX", "/tmp/tmux-501/default,1,0")
 	c := newTestClient(t, nil)
 	cmd, err := c.AttachCommand(Ref{Host: "gpu", ID: "a1b2c3d4"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got := cmd.Args[len(cmd.Args)-3]; got != "-t" {
 		t.Fatalf("attach requests %s, want -t", got)
 	}
@@ -268,5 +247,33 @@ func TestRunSSHCapsWhatAHostPrints(t *testing.T) {
 	stdout, _, err := runSSH(context.Background(), []string{"sh", "-c", "head -c 8388608 /dev/zero"})
 	if err != nil || len(stdout) != 8<<20 {
 		t.Fatalf("an answer of exactly the cap = %d bytes, %v", len(stdout), err)
+	}
+}
+
+// The terminal's failures on the way back from an attach arrive joined to
+// the child's exit status, and reading the key out of that status keeps them.
+func TestAttachKeyKeepsFailuresJoinedToTheExitStatus(t *testing.T) {
+	reports, request := errors.New("turn reports on"), errors.New("ask for the scheme")
+	for _, tc := range []struct {
+		status exitStatus
+		key    string
+	}{
+		{exitAttachReview, "review"},
+		{exitAttachEditor, "editor"},
+	} {
+		key, err := AttachKey(errors.Join(errors.Join(tc.status, reports), request))
+		if key != tc.key || !errors.Is(err, reports) || !errors.Is(err, request) {
+			t.Errorf("status %d: key %q, error %v; want %q and both failures", tc.status, key, err, tc.key)
+		}
+		if errors.Is(err, tc.status) {
+			t.Errorf("status %d: the exit status that carried the key stayed in %v", tc.status, err)
+		}
+		if key, err := AttachKey(errors.Join(errors.Join(tc.status))); key != tc.key || err != nil {
+			t.Errorf("status %d alone: key %q, error %v; want %q and none", tc.status, key, err, tc.key)
+		}
+	}
+	failed := errors.Join(errors.Join(exitStatus(1), reports), request)
+	if key, err := AttachKey(failed); key != "" || err != failed {
+		t.Errorf("status 1: key %q, error %v; want no key and the error as it was", key, err)
 	}
 }

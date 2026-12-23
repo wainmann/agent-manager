@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A CLI registers this server at user scope, so with no caller it is that
@@ -24,6 +26,7 @@ func TestServerWithNoCallerKeepsTheWorkspaceClosed(t *testing.T) {
 		{"create_session", map[string]any{"name": "x", "host": "box"}},
 		{"read_session", map[string]any{"session_id": "a1"}},
 		{"read_session", map[string]any{"session_id": "box::a1"}},
+		{"focus_session", map[string]any{"session_id": "a1"}},
 		{"send_session", map[string]any{"session_id": "a1", "message": "hi"}},
 		{"send_session", map[string]any{"session_id": "box::a1", "message": "hi"}},
 		{"message_status", map[string]any{"message_id": 7}},
@@ -32,8 +35,11 @@ func TestServerWithNoCallerKeepsTheWorkspaceClosed(t *testing.T) {
 		{"revive_session", map[string]any{"session_id": "box::a1"}},
 		{"kill_session", map[string]any{"session_id": "a1"}},
 		{"kill_session", map[string]any{"session_id": "box::a1"}},
+		{"delete_session", map[string]any{"session_id": "a1"}},
+		{"delete_session", map[string]any{"session_id": "box::a1"}},
 		{"archive_session", map[string]any{"session_id": "a1"}},
 		{"archive_session", map[string]any{"session_id": "box::a1"}},
+		{"move_session", map[string]any{"session_id": "a1", "group": "work"}},
 		{"archive_self", map[string]any{}},
 		{"kill_self", map[string]any{"cancel": true}},
 		{"task", map[string]any{"action": "list"}},
@@ -65,15 +71,13 @@ func TestServerWithNoCallerKeepsTheWorkspaceClosed(t *testing.T) {
 		}
 	}
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, tool := range listed.Tools {
 		if !checked[tool.Name] {
 			t.Errorf("%s is not checked with no caller", tool.Name)
 		}
 	}
-	if terminals.sentID != "" || sessions.killedID != "" || sessions.revivedID != "" || sessions.archivedID != "" {
+	if terminals.sentID != "" || sessions.killedID != "" || sessions.focusedID != "" || sessions.revivedID != "" || sessions.archivedID != "" {
 		t.Fatalf("a refused call still reached the workspace: sent %q, killed %q, revived %q, archived %q",
 			terminals.sentID, sessions.killedID, sessions.revivedID, sessions.archivedID)
 	}

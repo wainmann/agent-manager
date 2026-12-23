@@ -1,6 +1,7 @@
 package sessioncmd
 
 import (
+	"cmp"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -26,7 +27,9 @@ type Session struct {
 	Branch         string `json:"branch,omitempty" jsonschema:"branch of the worktree Agent Manager created for this session, when it has one"`
 	Environment    string `json:"environment,omitempty" jsonschema:"environment profile the session launches under, when it has one"`
 	AgentSessionID string `json:"agent_session_id,omitempty" jsonschema:"the agent CLI's own id for the conversation this session holds, once known"`
+	SpawnedBy      string `json:"spawned_by,omitempty" jsonschema:"id of the session that created this Manager session, when recorded"`
 	Self           bool   `json:"self" jsonschema:"whether this row is the calling session itself"`
+	Warning        string `json:"warning,omitempty" jsonschema:"set when the session started without the agent-manager tools because registering them timed out; it registers again on the next launch"`
 }
 
 type SessionScreen struct {
@@ -95,24 +98,31 @@ func (r *runtime) agent(id string) (store.Session, error) {
 }
 
 func (r *runtime) sessionInfo(sess store.Session, running, self bool) Session {
-	dir := sess.Cwd
-	if running {
-		if current, err := r.driver.PaneCurrentPath(sess.ID); err == nil {
-			dir = current
-		}
+	return sessionRow(sess, running, self, r.currentPath(sess, running))
+}
+
+func (r *runtime) currentPath(sess store.Session, running bool) string {
+	if !running {
+		return ""
 	}
+	path, _ := r.driver.PaneCurrentPath(sess.ID)
+	return path
+}
+
+func sessionRow(sess store.Session, running, self bool, path string) Session {
 	return Session{
 		ID:             sess.ID,
 		Name:           sess.Name,
 		Tool:           sess.Tool,
 		Group:          sess.Group,
-		Directory:      dir,
+		Directory:      cmp.Or(path, sess.Cwd),
 		Status:         sess.Status,
 		Running:        running,
 		Archived:       sess.Archived,
 		Branch:         sess.WorktreeBranch,
 		Environment:    sess.Environment,
 		AgentSessionID: sess.AgentSessionID,
+		SpawnedBy:      sess.SpawnedBy,
 		Self:           self,
 	}
 }
@@ -139,8 +149,8 @@ func (s *Sessions) List(sessionID string) ([]Session, error) {
 		if runtime.cfg.IsTool(sess.Tool) {
 			continue
 		}
-		_, running := panes[sess.ID]
-		sessions = append(sessions, runtime.sessionInfo(sess, running, sess.ID == sessionID))
+		pane, running := panes[sess.ID]
+		sessions = append(sessions, sessionRow(sess, running, sess.ID == sessionID, pane.Path))
 	}
 	return sessions, nil
 }

@@ -1,13 +1,16 @@
 package tmux
 
 import (
-	"github.com/YoanWai/agent-manager/internal/testenv"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 )
@@ -68,6 +71,22 @@ func TestOnlyARefreshLooksForAPinnedPrefix(t *testing.T) {
 	}
 }
 
+func TestSetLabelUsesOneTmuxInvocation(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls")
+	stub := filepath.Join(dir, "tmux")
+	script := "#!/bin/sh\nprintf 'call\\n' >> " + ShellQuote(log) + "\n"
+	testenv.Must(t, os.WriteFile(stub, []byte(script), 0o700))
+	driver := &Driver{bin: stub, socket: testSocket}
+	testenv.Must(t, driver.SetLabel("label", "group · session"))
+	calls, err := os.ReadFile(log)
+	testenv.Must(t, err)
+	if got := strings.Count(string(calls), "call\n"); got != 1 {
+		t.Fatalf("SetLabel spawned %d tmux processes, want 1", got)
+	}
+}
+
 func TestSetLabelNeutralizesFormatStrings(t *testing.T) {
 	driver := requireTmux(t)
 	id := "lbl" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
@@ -77,20 +96,35 @@ func TestSetLabelNeutralizesFormatStrings(t *testing.T) {
 	t.Cleanup(func() { driver.Kill(id) })
 
 	marker := "/tmp/am-injection-" + id
-	if err := driver.SetLabel(id, "evil #(touch "+marker+") name"); err != nil {
+	label := "evil #(touch " + marker + ") ; ca\nfé"
+	if err := driver.SetLabel(id, label); err != nil {
 		t.Fatalf("SetLabel: %v", err)
+	}
+	if got := sessionOption(t, "am_"+id, "status-left-length"); got != "80" {
+		t.Fatalf("status-left-length = %q, want 80", got)
 	}
 	rendered, err := tmuxCmd("display-message", "-p", "-t", "am_"+id, "#{T:status-left}").CombinedOutput()
 	if err != nil {
 		t.Fatalf("display-message: %v", err)
 	}
-	if !strings.Contains(string(rendered), "#(touch") {
-		t.Fatalf("format string should render literally, got %q", rendered)
+	if got, want := strings.TrimSpace(string(rendered)), "evil #(touch "+marker+") ; café"; got != want {
+		t.Fatalf("label should render literally without control characters, got %q, want %q", got, want)
 	}
 	time.Sleep(200 * time.Millisecond)
 	if _, err := os.Stat(marker); err == nil {
 		os.Remove(marker)
 		t.Fatal("injection executed: marker file was created")
+	}
+}
+
+func TestSetLabelReportsMissingSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("psmux reports a missing session as a warning at exit 0")
+	}
+	driver := requireTmux(t)
+	bindingServer(t, driver)
+	if err := driver.SetLabel("no_such_label_session", "label"); err == nil {
+		t.Fatal("SetLabel should report a missing session")
 	}
 }
 
@@ -100,7 +134,7 @@ func TestSetLabelNeutralizesFormatStrings(t *testing.T) {
 func TestEnsureBindingsMovesTheEditorKeyToF3(t *testing.T) {
 	driver := requireTmux(t)
 	server := bindingServer(t, driver)
-	oldKey := bindingOf(t, "ctrl+o").Keys()[0]
+	oldKey := keybindtest.Binding(t, "ctrl+o").Keys()[0]
 	stale := append([][]string{rootBinding(oldKey, "set-option -g "+requestOption+" "+RequestEditor+" ; detach-client")},
 		recordRootBindings([]string{oldKey.Tmux()})...)
 	for _, command := range stale {
@@ -270,7 +304,7 @@ func TestRefreshChromeKeepsLabelAndAddsSessionHints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status-right-length: %v", err)
 	}
-	if strings.TrimSpace(string(length)) != "100" {
+	if strings.TrimSpace(string(length)) != "120" {
 		t.Fatalf("status-right-length should fit the footer, got %q", length)
 	}
 	left, err := tmuxCmd("display-message", "-p", "-t", "am_"+id, "#{T:status-left}").CombinedOutput()
@@ -336,8 +370,8 @@ func TestTmuxPrefixFreesTheServersPrefixForASessionKey(t *testing.T) {
 			t.Errorf("restore prefix: %v: %s", err, out)
 		}
 	})
-	detachOnCtrlS := keybind.DefaultSession().With(keybind.Detach, bindingOf(t, "ctrl+s"))
-	driver.SetSessionKeys(detachOnCtrlS.With(keybind.TmuxPrefix, bindingOf(t, "ctrl+b")))
+	detachOnCtrlS := keybind.DefaultSession().With(keybind.Detach, keybindtest.Binding(t, "ctrl+s"))
+	driver.SetSessionKeys(detachOnCtrlS.With(keybind.TmuxPrefix, keybindtest.Binding(t, "ctrl+b")))
 	id := "tmuxprefix" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
 	if err := driver.Create(id, paneDir(), "", nil, 0, 0); err != nil {
 		t.Fatalf("Create: %v", err)
@@ -445,27 +479,6 @@ func TestEnsureBindingsPinsPaneNumbering(t *testing.T) {
 	}
 }
 
-func sessionOf(t *testing.T, detach, review, editor []string) keybind.Table {
-	t.Helper()
-	return keybind.DefaultSession().
-		With(keybind.Detach, bindingOf(t, detach...)).
-		With(keybind.Review, bindingOf(t, review...)).
-		With(keybind.Editor, bindingOf(t, editor...))
-}
-
-func bindingOf(t *testing.T, specs ...string) keybind.Binding {
-	t.Helper()
-	keys := make([]keybind.Key, 0, len(specs))
-	for _, spec := range specs {
-		key, err := keybind.Parse(spec)
-		if err != nil {
-			t.Fatalf("Parse(%q): %v", spec, err)
-		}
-		keys = append(keys, key)
-	}
-	return keybind.Keys(keys...)
-}
-
 // ownedRootLines reads the root-table bindings the manager owns, keyed by
 // the key name as unbind-key takes it.
 func ownedRootLines(t *testing.T, server func(args ...string) *exec.Cmd) map[string]string {
@@ -516,7 +529,7 @@ func TestEnsureBindingsFollowsTheKeyTable(t *testing.T) {
 	driver := requireTmux(t)
 	server := bindingServer(t, driver)
 	restoreDefaultKeys(t, driver)
-	custom := sessionOf(t, []string{"f9", "alt+q"}, []string{"ctrl+g"}, nil)
+	custom := keybindtest.Session(t, []string{"f9", "alt+q"}, []string{"ctrl+g"}, nil)
 	driver.SetSessionKeys(custom)
 	if err := driver.EnsureBindings(); err != nil {
 		t.Fatalf("EnsureBindings: %v", err)
@@ -592,7 +605,7 @@ func TestEnsureBindingsLeavesTheUsersOwnBindingsAlone(t *testing.T) {
 }
 
 func TestAttachStatusRightNamesTheKeyTable(t *testing.T) {
-	custom := sessionOf(t, []string{"f9", "alt+q"}, []string{"ctrl+g"}, nil)
+	custom := keybindtest.Session(t, []string{"f9", "alt+q"}, []string{"ctrl+g"}, nil)
 	for _, tc := range []struct {
 		name, primary, secondary string
 		keys                     keybind.Table
@@ -613,7 +626,7 @@ func TestAttachStatusRightNamesTheKeyTable(t *testing.T) {
 func TestSessionFooterNamesTheConfiguredKeys(t *testing.T) {
 	driver := requireTmux(t)
 	restoreDefaultKeys(t, driver)
-	driver.SetSessionKeys(sessionOf(t, []string{"f9"}, []string{"ctrl+g"}, nil))
+	driver.SetSessionKeys(keybindtest.Session(t, []string{"f9"}, []string{"ctrl+g"}, nil))
 	id := "footerkeys"
 	if err := driver.Create(id, paneDir(), "", nil, 0, 0); err != nil {
 		t.Fatalf("Create: %v", err)

@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/config"
@@ -51,6 +50,9 @@ type State struct {
 	FeedPending bool
 	Applying    bool
 	RestartPath string
+	// Unlisted comes only from a completed check. A catalog read back from
+	// disk can predate the running nightly.
+	Unlisted bool
 	// WhatsNewVersion mirrors the persisted whats_new_version setting so
 	// the notices list, rebuilt every frame, never reads the database.
 	WhatsNewVersion string
@@ -90,8 +92,8 @@ func setting(st Store, key string) string {
 // show before the first check returns.
 func (s *State) UseCached(configDir string) {
 	cached := update.Cached(configDir, s.Version)
-	s.Latest = cached.Latest
-	s.URL = cached.URL
+	// Availability is resolved off the event loop by the first check.
+	s.Latest, s.URL = "", ""
 	s.Releases = cached.Releases
 	s.Checked = len(cached.Releases) > 0
 }
@@ -137,8 +139,15 @@ func (s *State) Greet(st Store) (string, error) {
 		}
 		return SetupGreeting, nil
 	}
-	if !update.Newer(s.Version, seen) {
-		return "", st.SetSetting(LastSeenSetting, s.Version)
+	if !upgraded(s.Releases, seen, s.Version) {
+		for _, write := range [][2]string{{WhatsNewFromSetting, ""}, {WhatsNewSetting, ""}, {LastSeenSetting, s.Version}} {
+			if err := st.SetSetting(write[0], write[1]); err != nil {
+				return "", err
+			}
+		}
+		s.WhatsNewFrom, s.WhatsNewVersion = "", ""
+		s.IndexRanges()
+		return "", nil
 	}
 	for _, write := range [][2]string{{WhatsNewFromSetting, seen}, {WhatsNewSetting, s.Version}, {LastSeenSetting, s.Version}} {
 		if err := st.SetSetting(write[0], write[1]); err != nil {
@@ -149,6 +158,22 @@ func (s *State) Greet(st Store) (string, error) {
 	s.WhatsNewVersion = s.Version
 	s.IndexRanges()
 	return "whatsnew-" + s.Version, nil
+}
+
+// upgraded is true for a channel move or a newer build. A nightly the catalog
+// cannot place before seen counts as newer, since boundaries expire.
+func upgraded(releases []update.Release, seen, current string) bool {
+	if !update.IsRelease(seen) || !update.IsRelease(current) {
+		return false
+	}
+	if update.IsNightly(seen) != update.IsNightly(current) {
+		return true
+	}
+	if !update.IsNightly(current) {
+		return update.Newer(current, seen)
+	}
+	older := update.NightlyBetween(releases, current, seen)
+	return !older.Complete || len(older.Releases) == 0
 }
 
 func (s *State) Sources() notices.Sources {
@@ -163,11 +188,14 @@ func (s *State) Sources() notices.Sources {
 			Accent:  msg.Accent,
 			URL:     msg.URL,
 			Action:  msg.Action,
+			Pinned:  msg.Pinned,
 			Expires: msg.ExpiresAt,
 		}
 	}
 	return notices.Sources{
 		Update: notices.Update{
+			Nightly:    update.IsNightly(s.Version),
+			Unlisted:   s.Unlisted,
 			Version:    s.Version,
 			Latest:     s.Latest,
 			URL:        s.URL,
@@ -196,8 +224,15 @@ func noticeKind(kind string) notices.Kind {
 // IndexRanges keeps catalog scans out of the paint path. It runs only when
 // startup state or a background GitHub result changes.
 func (s *State) IndexRanges() {
-	s.Available = releaseRange(update.Between(s.Releases, s.Version, s.Latest))
-	s.Installed = releaseRange(update.Between(s.Releases, s.WhatsNewFrom, s.Version))
+	between := update.Between
+	if update.IsNightly(s.Version) {
+		between = update.NightlyBetween
+	}
+	s.Available = releaseRange(between(s.Releases, s.Version, s.Latest))
+	s.Installed = releaseRange(between(s.Releases, s.WhatsNewFrom, s.Version))
+	if update.IsNightly(s.WhatsNewFrom) && !update.IsNightly(s.Version) {
+		s.Installed = releaseRange(update.Only(s.Releases, s.Version))
+	}
 }
 
 func releaseRange(catalog update.ReleaseRange) notices.ReleaseRange {
@@ -216,15 +251,16 @@ func releaseRange(catalog update.ReleaseRange) notices.ReleaseRange {
 			thanks[i] = notices.Thanks{Handle: entry.Handle, Group: entry.Group, Text: entry.Text, Refs: entry.Refs}
 		}
 		out.Releases = append(out.Releases, notices.Release{
-			Version:      release.Version,
-			URL:          release.URL,
-			PublishedAt:  release.PublishedAt,
-			Headline:     release.Headline,
-			Summary:      release.Summary,
-			Highlights:   highlights,
-			Thanks:       thanks,
-			Changes:      changes,
-			TotalChanges: release.TotalChanges,
+			Version:          release.Version,
+			URL:              release.URL,
+			PublishedAt:      release.PublishedAt,
+			Headline:         release.Headline,
+			Summary:          release.Summary,
+			Highlights:       highlights,
+			Thanks:           thanks,
+			Changes:          changes,
+			TotalChanges:     release.TotalChanges,
+			ChangesTruncated: release.ChangesTruncated,
 		})
 	}
 	return out
@@ -239,6 +275,8 @@ type UpdateMsg struct {
 	Failed   bool
 	Manual   bool
 	Err      error
+	// Stale marks Releases as the catalog on disk after the check failed.
+	Stale bool
 }
 
 type FeedMsg struct {
@@ -321,16 +359,35 @@ func fetchUpdates(version string, force bool) tea.Msg {
 	} else {
 		result, err = update.Check(context.Background(), dir, version)
 	}
+	stale := err != nil
+	result, channelErr := forInstall(dir, version, force, result)
+	if err == nil {
+		err = channelErr
+	}
 	if err != nil {
 		return UpdateMsg{
 			Latest: result.Latest, URL: result.URL, Releases: result.Releases,
-			Failed: true, Manual: force, Err: err,
+			Failed: true, Stale: stale, Manual: force, Err: err,
 		}
 	}
 	return UpdateMsg{Latest: result.Latest, URL: result.URL, Releases: result.Releases, Manual: force}
 }
 
+func forInstall(dir, version string, force bool, result update.Result) (update.Result, error) {
+	if result.Latest == "" {
+		return result, nil
+	}
+	execPath, err := os.Executable()
+	if err != nil {
+		return update.Result{Releases: result.Releases}, err
+	}
+	return update.ForInstall(context.Background(), dir, version, DetectManager(execPath), force, result)
+}
+
 func fetchFeed(version string, force bool) FeedMsg {
+	if update.IsNightly(version) {
+		return FeedMsg{Manual: force}
+	}
 	dir, err := config.Dir()
 	if err != nil {
 		return FeedMsg{Failed: true, Manual: force, Err: err}
@@ -364,6 +421,9 @@ func (s *State) Route(root Root, msg tea.Msg) (tea.Cmd, bool) {
 			s.URL = msg.URL
 			s.Releases = msg.Releases
 			s.Checked = true
+			if !msg.Stale {
+				s.Unlisted = update.NightlyUnlisted(msg.Releases, s.Version)
+			}
 			s.IndexRanges()
 		})
 		if msg.Manual && msg.Err != nil {
@@ -435,24 +495,27 @@ var RefreshForApply = update.Refresh
 // between the in-place swap and a delegated package manager.
 var DetectManager = update.DetectManager
 
+// Upgraded is the seam for checking what a delegated upgrade actually did.
+var Upgraded = update.Manager.Upgraded
+
 // Apply routes u by install source. A package-manager install hands the
 // terminal to that manager's upgrade command; a direct install downloads the
 // latest release off the event loop and swaps the running binary. Both
 // report the path to restart into.
 func (s *State) Apply() tea.Cmd {
-	execPath, err := os.Executable()
-	if err != nil {
-		return func() tea.Msg { return AppliedMsg{Err: err} }
-	}
-	manager := DetectManager(execPath)
-	if manager.Advice != "" {
-		return func() tea.Msg { return AppliedMsg{Err: errors.New(manager.Advice)} }
-	}
-	if manager.Delegated() {
-		return delegatedCmd(manager, execPath)
-	}
-	version := s.Version
+	version, expected := s.Version, s.Latest
 	return func() tea.Msg {
+		execPath, err := os.Executable()
+		if err != nil {
+			return AppliedMsg{Err: err}
+		}
+		manager := DetectManager(execPath)
+		if manager.Advice != "" {
+			return AppliedMsg{Err: errors.New(manager.Advice)}
+		}
+		if manager.Delegated() {
+			return delegatedCmd(manager, update.RestartTarget(execPath), version, expected)()
+		}
 		dir, err := config.Dir()
 		if err != nil {
 			return AppliedMsg{Err: err}
@@ -474,16 +537,40 @@ func (s *State) Apply() tea.Cmd {
 // delegatedCmd suspends the TUI and runs the manager's upgrade command on
 // the real terminal, so its progress output and any password prompt work as
 // in a plain shell.
-func delegatedCmd(manager update.Manager, execPath string) tea.Cmd {
-	command := exec.Command(manager.Command[0], manager.Command[1:]...)
-	return uiterminal.ExecProcess(command, func(err error) tea.Msg {
-		return delegatedResult(manager, execPath, err)
+func delegatedCmd(manager update.Manager, execPath, version, expected string) tea.Cmd {
+	return uiterminal.ExecProcess(manager.UpgradeCommand(), func(err error) tea.Msg {
+		// Bubble Tea runs this callback on the event loop, and the result
+		// execs the new binary, so it goes out as a command.
+		return tea.BatchMsg{func() tea.Msg { return delegatedResult(manager, execPath, version, expected, err) }}
 	})
 }
 
-func delegatedResult(manager update.Manager, execPath string, err error) AppliedMsg {
+func delegatedResult(manager update.Manager, execPath, version, expected string, err error) AppliedMsg {
 	if err != nil {
 		return AppliedMsg{Err: fmt.Errorf("%s: %w", manager.String(), err)}
 	}
-	return AppliedMsg{Path: update.RestartTarget(execPath)}
+	target, upgraded, err := Upgraded(manager, execPath, version, expected)
+	if err != nil {
+		return AppliedMsg{Err: fmt.Errorf("%s: %w", manager.Name, err)}
+	}
+	if !upgraded {
+		if expected == "" {
+			dir, err := config.Dir()
+			var result update.Result
+			if err == nil {
+				result, err = RefreshForApply(context.Background(), dir, version)
+			}
+			if err == nil {
+				result, err = update.ForInstall(context.Background(), dir, version, manager, true, result)
+			}
+			if err != nil {
+				return AppliedMsg{Err: fmt.Errorf("%s finished, still on %s: %w", manager.Name, version, err)}
+			}
+			if result.Latest == "" {
+				return AppliedMsg{Result: result, UpToDate: true}
+			}
+		}
+		return AppliedMsg{Err: fmt.Errorf("%s finished, still on %s", manager.Name, version)}
+	}
+	return AppliedMsg{Path: target}
 }

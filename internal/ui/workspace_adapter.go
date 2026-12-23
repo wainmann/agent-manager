@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -82,12 +83,10 @@ func (m *Model) railFootLines(width int) []string {
 }
 
 func (m *Model) fullFootLine(width int) []string {
-	return uiworkspace.FootLine(m.workspace.snap, m.workspace.net, width)
+	return uiworkspace.FootLine(m.workspace.snap, m.workspace.net, width, m.prefs.glyphMode)
 }
 
 var postNotification = notify.Notify
-
-var showCommand = notify.ShowCommand
 
 type poller struct {
 	runner       *execution.Runner
@@ -96,7 +95,7 @@ type poller struct {
 }
 
 func newPoller(st *store.Store, driver *tmux.Driver, engine *status.Engine, hookManager *hooks.Manager, gitDriver *git.Driver, statusSources, sessionStores, mcpStyles, reportStyles map[string]string, shellTools map[string]bool, binaries execution.ToolBinaries, interval time.Duration) *poller {
-	deps := execution.Dependencies{Store: st, TMux: driver, Engine: engine, Hooks: hookManager, Git: gitDriver, Notify: postNotification, ShowCommand: showCommand, TakeFocus: takeNotifyFocus}
+	deps := execution.Dependencies{Store: st, TMux: driver, Engine: engine, Hooks: hookManager, Git: gitDriver, Notify: postNotification, TakeFocus: takeNotifyFocus}
 	opts := execution.Options{StatusSources: statusSources, SessionStores: sessionStores, MCPStyles: mcpStyles, ReportStyles: reportStyles, ShellTools: shellTools, Binaries: binaries, Interval: interval}
 	return &poller{runner: execution.New(deps, opts), dependencies: deps, options: opts}
 }
@@ -110,7 +109,8 @@ func pollMessage(result execution.Result) tea.Msg {
 		groupWorktrees: s.GroupWorktrees, groupBases: s.GroupBases, groupEnvs: s.GroupEnvs, envProfiles: s.EnvProfiles, envKeys: s.EnvKeys, archivedGroups: s.ArchivedGroups, snap: s.Snap, snapOK: s.SnapOK,
 		proc: s.Proc, procFor: s.ProcFor, preview: s.Preview, agents: agentStats{count: s.Agents.Count, cpu: s.Agents.CPU, ram: s.Agents.RAM, rss: s.Agents.RSS},
 		queuedMessages: s.QueuedMessages, paneLines: s.PaneLines, panePrompts: s.PanePrompts, panes: s.Panes,
-		tmuxSocket: s.TmuxSocket, leadingManager: s.LeadingManager, focusID: s.FocusID, turnsEnded: s.TurnsEnded, followWarning: s.FollowWarning}
+		tmuxSocket: s.TmuxSocket, leadingManager: s.LeadingManager, focusID: s.FocusID, turnsEnded: s.TurnsEnded, followWarning: s.FollowWarning,
+		hookFailures: s.HookFailures, hooksConfigError: s.HooksConfigError, notifyNotCarried: s.NotifyNotCarried, notifyFailed: s.NotifyFailed}
 }
 
 func (p *poller) refreshOnce() tea.Msg                                { return pollMessage(p.runner.Step()) }
@@ -185,7 +185,11 @@ type refreshMsg struct {
 	turnsEnded []string
 	// followWarning reports a session whose conversation the pass could not
 	// follow, the first time it fails that way.
-	followWarning string
+	followWarning    string
+	hookFailures     []store.HookFailure
+	hooksConfigError string
+	notifyNotCarried string
+	notifyFailed     string
 }
 
 // StartPoller launches the background polling loop. It runs outside the
@@ -194,11 +198,22 @@ type refreshMsg struct {
 func (m *Model) StartPoller(ctx context.Context, send func(tea.Msg)) <-chan struct{} {
 	m.focus.runtime.Watch = newFocusWatch(m.services.tmux, send)
 	m.syncPollInput()
+	stopFocusEndpoint, err := sessioncmd.ListenFocus(m.services.tmux.FocusEndpoint(), func(delivery sessioncmd.FocusDelivery) {
+		send(focusRequestMsg{delivery})
+	})
+	if err != nil {
+		stopFocusEndpoint = func() {}
+		// send blocks until the program runs, which starts after this returns.
+		go send(errMsg{fmt.Errorf("focus and select from other shells will not reach this window: %w", err)})
+	}
 	results := m.poller.results(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer m.focus.runtime.Watch.Close()
+		// Removing the socket with the poller tells a later caller no
+		// manager is running, rather than one that never acts.
+		defer stopFocusEndpoint()
 		for result := range results {
 			send(pollMessage(result))
 		}
@@ -257,8 +272,23 @@ func (m *Model) refreshExistingSessionUX() tea.Msg {
 	if err != nil {
 		return errMsg{err}
 	}
+	if len(sessions) == 0 {
+		return nil
+	}
+	// One listing says which rows still have a window. Asking tmux about
+	// each row starts a process per stored session, archived ones included,
+	// so that is kept for a listing that fails, and the failure is reported
+	// once the rows are restyled.
+	live := m.services.tmux.Exists
+	panes, listErr := m.services.tmux.Panes()
+	if listErr == nil {
+		live = func(id string) bool {
+			_, listed := panes[id]
+			return listed
+		}
+	}
 	for _, sess := range sessions {
-		if !m.services.tmux.Exists(sess.ID) {
+		if !live(sess.ID) {
 			continue
 		}
 		// Best-effort per session: one that dies between the check and here
@@ -266,6 +296,9 @@ func (m *Model) refreshExistingSessionUX() tea.Msg {
 		// matter are already installed above.
 		_ = m.services.tmux.RefreshChrome(sess.ID)
 		_ = m.services.tmux.SetLabel(sess.ID, sessioncmd.SessionLabel(sess.Group, sess.Name))
+	}
+	if listErr != nil {
+		return errMsg{listErr}
 	}
 	return nil
 }
@@ -288,6 +321,10 @@ func (m *Model) listingFenced(listedAt time.Time) bool {
 func (m *Model) routeRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case refreshMsg:
+		m.notices.HookFailures = hookFailuresFrom(msg.hookFailures)
+		m.notices.HooksConfigError = msg.hooksConfigError
+		m.notices.NotifyNotCarried = msg.notifyNotCarried
+		m.notices.NotifyFailed = msg.notifyFailed
 		// A listing older than a committed mutation or a newer listing keeps
 		// its rows out, but still carries focus consumed from a notification,
 		// the turns it saw end and its pane facts.
@@ -374,14 +411,11 @@ func (m *Model) routeRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.settleInstall()
 		m.rebuildRows()
 		if msg.focusID != "" {
-			focused, ok := m.selected()
-			// Moving the cursor under a focused pane would leave the
-			// keyboard pinned to the session the user was in while the
-			// list claims another. The click steps back to the list, and
-			// only once its session turns out to have a row to land on.
-			if m.focusSession(msg.focusID) && m.focused() && (!ok || focused.ID != msg.focusID) {
-				focusExit = m.leaveFocus()
+			_, jump, err := m.bringForward(msg.focusID, forwardClick)
+			if err != nil {
+				m.reportErr(err.Error())
 			}
+			focusExit = tea.Batch(focusExit, jump)
 		}
 		reviewStatuses := m.reviewStatusesCmd()
 		// A pass that ran with a stale selection (a session created this

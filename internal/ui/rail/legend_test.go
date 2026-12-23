@@ -6,6 +6,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/ui/rail"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestRowLegendReadsTheRowRootPasses(t *testing.T) {
@@ -68,5 +70,90 @@ func TestRootLegendOnlyOffersApplicableActions(t *testing.T) {
 		if pair[1] == "terminal" {
 			t.Fatal("archived view offers terminal")
 		}
+	}
+}
+
+func TestRemoteLegendOffersDeleteOnAnAgentOnly(t *testing.T) {
+	model := rail.New(nil)
+	ctx := rail.LegendContext{ListKeys: keybind.DefaultList()}
+	agent := model.RemoteLegend(ctx, rail.RemoteRow{Kind: rail.SessionRow, Host: "box"}, false)
+	if !slices.Contains(agent.Pairs, [2]string{"d", "delete"}) {
+		t.Fatalf("a remote agent should offer delete, got %+v", agent.Pairs)
+	}
+	// d on a shell closes it, which x already offers.
+	shell := model.RemoteLegend(ctx, rail.RemoteRow{Kind: rail.SessionRow, Host: "box", Terminal: true}, false)
+	if slices.Contains(shell.Pairs, [2]string{"d", "delete"}) {
+		t.Fatalf("a remote shell should leave delete to close, got %+v", shell.Pairs)
+	}
+}
+
+// d on a remote group deletes it there in the active view only; the
+// archived view's delete has no host call.
+func TestRemoteGroupLegendOffersDeleteOutsideTheArchive(t *testing.T) {
+	model := rail.New(nil)
+	ctx := rail.LegendContext{ListKeys: keybind.DefaultList()}
+	group := rail.RemoteRow{Kind: rail.GroupRow, Host: "box"}
+	if legend := model.RemoteLegendInView(ctx, group, false, false); !slices.Contains(legend.Pairs, [2]string{"d", "delete"}) {
+		t.Fatalf("a remote group should offer delete, got %+v", legend.Pairs)
+	}
+	if legend := model.RemoteLegendInView(ctx, group, false, true); slices.ContainsFunc(legend.Pairs, func(pair [2]string) bool { return pair[1] == "delete" }) {
+		t.Fatalf("a remote group in the archived view should not offer delete, got %+v", legend.Pairs)
+	}
+}
+
+func TestRemoteLegendOffersRenameOnAgentsShellsAndGroups(t *testing.T) {
+	model := rail.New(nil)
+	ctx := rail.LegendContext{ListKeys: keybind.DefaultList()}
+	for _, row := range []rail.RemoteRow{{Kind: rail.SessionRow, Host: "box"}, {Kind: rail.SessionRow, Host: "box", Terminal: true}, {Kind: rail.GroupRow, Host: "box"}} {
+		if legend := model.RemoteLegend(ctx, row, false); !slices.Contains(legend.Pairs, [2]string{"r", "rename"}) {
+			t.Fatalf("%s should offer rename, got %+v", legend.Title, legend.Pairs)
+		}
+	}
+}
+
+func TestRemoteLegendOffersCopyOnAgentsAndShells(t *testing.T) {
+	model := rail.New(nil)
+	ctx := rail.LegendContext{ListKeys: keybind.DefaultList()}
+	for _, row := range []rail.RemoteRow{{Kind: rail.SessionRow, Host: "box"}, {Kind: rail.SessionRow, Host: "box", Terminal: true}} {
+		if legend := model.RemoteLegend(ctx, row, false); !slices.Contains(legend.Pairs, [2]string{"y", "copy"}) {
+			t.Fatalf("%s should offer copy, got %+v", legend.Title, legend.Pairs)
+		}
+	}
+	if legend := model.RemoteLegend(ctx, rail.RemoteRow{Kind: rail.GroupRow, Host: "box"}, false); slices.Contains(legend.Pairs, [2]string{"y", "copy"}) {
+		t.Fatalf("a remote group has no copy menu, got %+v", legend.Pairs)
+	}
+}
+
+func TestRemoteLegendOffersMoveOnAnAgentOnly(t *testing.T) {
+	model := rail.New(nil)
+	remapped, err := keybind.Parse("M")
+	testenv.Must(t, err)
+	for key, keys := range map[string]keybind.Table{
+		"m": keybind.DefaultList(),
+		"M": keybind.DefaultList().With(keybind.Move, keybind.Keys(remapped)),
+	} {
+		ctx := rail.LegendContext{ListKeys: keys}
+		agent := model.RemoteLegend(ctx, rail.RemoteRow{Kind: rail.SessionRow, Host: "box"}, false)
+		if !slices.Contains(agent.Pairs, [2]string{key, "move"}) {
+			t.Fatalf("a remote agent should offer move on %s, got %+v", key, agent.Pairs)
+		}
+		shell := model.RemoteLegend(ctx, rail.RemoteRow{Kind: rail.SessionRow, Host: "box", Terminal: true}, false)
+		if slices.ContainsFunc(shell.Pairs, func(pair [2]string) bool { return pair[1] == "move" }) {
+			t.Fatalf("a remote shell is neither moved nor nested there, got %+v", shell.Pairs)
+		}
+	}
+}
+
+// y opens the copy menu on an archived session, so its footer names it; an
+// archived group has no copy menu.
+func TestArchivedFooterNamesCopyOnSessionsOnly(t *testing.T) {
+	model := rail.New(nil)
+	ctx := rail.LegendContext{ListKeys: keybind.DefaultList(), RowOK: true, Row: rail.Selection{Kind: rail.SessionRow, SessionID: "old"}}
+	if legend := model.RowLegendInView(ctx, true); !slices.Contains(legend.Pairs, [2]string{"y", "copy"}) {
+		t.Fatalf("archived session footer = %+v, want y copy", legend.Pairs)
+	}
+	ctx.Row = rail.Selection{Kind: rail.GroupRow, Group: "old"}
+	if legend := model.RowLegendInView(ctx, true); slices.Contains(legend.Pairs, [2]string{"y", "copy"}) {
+		t.Fatalf("archived group footer = %+v, want no copy", legend.Pairs)
 	}
 }

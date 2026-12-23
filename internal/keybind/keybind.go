@@ -205,17 +205,22 @@ func (b Binding) Has(name string) bool {
 }
 
 func (b Binding) Label() string {
-	names := make([]string, 0, len(b.keys))
-	for _, key := range b.keys {
-		names = append(names, key.tea)
-	}
-	return strings.Join(names, " / ")
+	return b.Text(" / ", false)
 }
 
 func (b Binding) Glyph(separator string) string {
+	return b.Text(separator, true)
+}
+
+// Text joins canonical key names or their display glyphs without rewriting literal keys.
+func (b Binding) Text(separator string, drawn bool) string {
 	names := make([]string, 0, len(b.keys))
 	for _, key := range b.keys {
-		names = append(names, key.Glyph())
+		name := key.Tea()
+		if drawn {
+			name = key.Glyph()
+		}
+		names = append(names, name)
 	}
 	return strings.Join(names, separator)
 }
@@ -283,6 +288,7 @@ var sessionActions = []Action{
 	{Editor, "open its directory", keys("f3")},
 	{TmuxPrefix, "replaces your tmux prefix while attached", Binding{}},
 	{SavedPrompt, "open saved prompts", keys("f4")},
+	{Resize, "resize the split", keys("ctrl+]")},
 }
 
 var listActions = []Action{
@@ -300,9 +306,9 @@ var listActions = []Action{
 	{NewConnection, "new SSH connection", keys("C")},
 	{Fork, "fork the session", keys("f")},
 	{Prompt, "quick prompt mode", keys("space")},
-	{CopyReply, "copy the session's newest reply to the clipboard", keys("y")},
+	{CopyReply, "open the copy menu: the session's newest reply, name, id, directory, branch or conversation id", keys("y")},
 	{Review, "review the session's diff", keys("ctrl+r")},
-	{MarkIdle, "mark a finished session idle", keys(".")},
+	{MarkIdle, "mark a finished or waiting session idle", keys(".")},
 	{Rename, "rename the session, edit the group", keys("r")},
 	{Move, "move the row to another group", keys("m")},
 	{Editor, "open the directory in your editor", keys("o")},
@@ -320,7 +326,7 @@ var listActions = []Action{
 	{Archived, "archived view", keys("T")},
 	{EmptyGroups, "hide / show empty groups", keys("e")},
 	{FoldAll, "fold / unfold every group", keys("F")},
-	{Resize, "resize the split", keys("|")},
+	{Resize, "resize the split", keys("ctrl+]")},
 	{Settings, "settings", keys("s")},
 	{Messages, "messages", keys("M")},
 	{Help, "the key map", keys("?")},

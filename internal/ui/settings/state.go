@@ -26,27 +26,32 @@ const (
 	ListDensitySetting   = "list_density"
 	HideHeaderSetting    = "hide_header"
 	HideStatsSetting     = "hide_stats"
+	AgentIconsSetting    = "agent_icons"
 	// BackgroundSetting is what fills the backdrop's cells: "terminal"
 	// leaves the terminal's own colors, anything else paints the theme's.
 	BackgroundSetting = "background"
 	FocusKeySetting   = "focus_key"
-	// ArrowStepSetting is the ←→ step in/out pair: "off" turns it off,
-	// anything else leaves it on.
+	// ArrowStepSetting is the ←→ step in/out pair.
 	ArrowStepSetting = "arrow_step_keys"
+	// ScrollStepSetting is the lines a wheel notch or shift+↑↓ moves a
+	// focused pane's history.
+	ScrollStepSetting = "scroll_step"
 	// MouseSetting is app-wide mouse reporting: "off" gives the rail and
 	// content column back to the terminal's own click-drag text selection,
 	// anything else leaves it on (the default).
-	MouseSetting      = "mouse_mode"
-	QuickCloseSetting = "quick_prompt_close"
-	WorktreeSetting   = "worktree_default"
+	MouseSetting    = "mouse_mode"
+	WorktreeSetting = "worktree_default"
 	// BaseFetchSetting is the fetch ahead of a worktree spawn: "off" skips
 	// it, anything else fetches (the default).
 	BaseFetchSetting      = "worktree_fetch"
 	CoordinationSetting   = "coordination"
 	NotificationsSetting  = "notifications"
+	CrashReportsSetting   = "crash_reports"
 	NotifyFinishedSetting = "notify_finished"
-	// NotifyCommandSetting is a shell command run on every notification,
-	// with the event in AM_* variables. Empty runs nothing.
+	// NotifyCommandSetting is the leftover of the shell command an older
+	// release ran on a notification. It stays so an old export still
+	// imports. The command now lives in hooks.toml, and a non-empty
+	// settings set is refused.
 	NotifyCommandSetting = "notify_command"
 	// HiddenToolsSetting lists CLI tools omitted from new-session pickers
 	// (comma-separated names). Empty means every configured tool is shown.
@@ -62,21 +67,23 @@ const (
 	FieldThemeAuto
 	FieldBackground
 	FieldGlyphs
+	FieldAgentIcons
 	FieldDensity
 	FieldSessionLayout
 	FieldHeader
 	FieldStats
 	FieldLayout
 	FieldReviewScope
-	FieldQuickClose
 	FieldFocusKey
 	FieldArrowStep
+	FieldScrollStep
 	FieldMouse
 	FieldWorktree
 	FieldBaseFetch
 	FieldCoordination
 	FieldNotify
 	FieldNotifyFinish
+	FieldCrashReports
 	FieldEditor
 	FieldKeybindings
 	FieldCLIs
@@ -100,9 +107,10 @@ type State struct {
 	Field           int
 	LayoutSplit     bool
 	ReviewScope     string
-	QuickCloseSend  bool
+	ScrollStep      string
 	EnterFocuses    bool
-	ArrowStep       bool
+	ArrowStep       string
+	AgentIcons      bool
 	ComfortableRows bool
 	FullLayout      bool
 	HideHeader      bool
@@ -111,6 +119,7 @@ type State struct {
 	WorktreeDefault bool
 	BaseFetch       bool
 	Proactive       bool
+	CrashReports    bool
 	Notifications   bool
 	NotifyFinished  bool
 	ThemeAuto       bool
@@ -210,6 +219,8 @@ func FromSnapshot(s Snapshot) State {
 	state := State{
 		GlyphMode:   presentation.GlyphMode(value(GlyphModeSetting)),
 		ReviewScope: reviewScope(value(ReviewScopeSetting)),
+		ArrowStep:   ArrowStep(value(ArrowStepSetting)),
+		ScrollStep:  scrollStep(value(ScrollStepSetting)),
 		ToolNames:   names,
 		ToolIndex:   ToolIndex(names, value(DefaultToolSetting)),
 		ThemeIndex:  uitheme.Index(s.Theme),

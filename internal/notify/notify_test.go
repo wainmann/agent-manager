@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func restore() func() {
@@ -141,7 +143,7 @@ func TestNotifyDarwinPostsThroughHelper(t *testing.T) {
 	}{
 		{Waiting, "◆ Waiting for your input", "Funk"},
 		{Finished, "● Finished", "Hero"},
-		{Errored, "✕ Errored", "Basso"},
+		{Errored, "! Errored", "Basso"},
 	}
 	for _, test := range tests {
 		t.Run(test.sound, func(t *testing.T) {
@@ -178,7 +180,7 @@ func TestNotifyBodyCarriesTheRowsLine(t *testing.T) {
 	}{
 		{"waiting question", Waiting, "Do you want to create probe.txt?", "◆ Waiting: Do you want to create probe.txt?"},
 		{"finished prompt", Finished, "write three sentences about rivers", "● Finished: write three sentences about rivers"},
-		{"errored keeps the state", Errored, "curl: (6) Could not resolve host", "✕ Errored"},
+		{"errored keeps the state", Errored, "curl: (6) Could not resolve host", "! Errored"},
 		{"nothing to quote", Waiting, "", "◆ Waiting for your input"},
 		{"multiline squashed", Finished, "first\nsecond\tthird", "● Finished: first second third"},
 		{"long line cut", Finished, strings.Repeat("x", 200), "● Finished: " + strings.Repeat("x", bodyTextCap-1) + "…"},
@@ -264,7 +266,7 @@ func TestNotifyDarwinHelperFailureFallsBackToAppleScript(t *testing.T) {
 		t.Fatalf("want one osascript call, got %v", rec.calls())
 	}
 	call := rec.calls()[0]
-	want := []string{"agent-manager", "deploy · codex", "✕ Errored", "Basso"}
+	want := []string{"agent-manager", "deploy · codex", "! Errored", "Basso"}
 	if len(call) < len(want) || !slices.Equal(call[len(call)-len(want):], want) {
 		t.Fatalf("notification fields should ride argv unquoted, got %v", call)
 	}
@@ -311,7 +313,7 @@ func TestNotifyLinuxUsesPortableStatusHints(t *testing.T) {
 	}{
 		{Waiting, "◆ Waiting for your input", "dialog-question", "normal", "dialog-question", "x-agent-manager.session.waiting"},
 		{Finished, "● Finished", "complete-download", "low", "emblem-default", "x-agent-manager.session.finished"},
-		{Errored, "✕ Errored", "dialog-error", "critical", "dialog-error", "x-agent-manager.session.errored"},
+		{Errored, "! Errored", "dialog-error", "critical", "dialog-error", "x-agent-manager.session.errored"},
 	}
 	for _, test := range tests {
 		t.Run(test.urgency, func(t *testing.T) {
@@ -357,18 +359,16 @@ func TestNotifyLinuxClickRaisesTerminalAndSelectsSession(t *testing.T) {
 	configDir = func() (string, error) { return dir, nil }
 	emitSeq = func(string) error { return nil }
 	Notify(Event{ID: "sess-9", Session: "deploy", Tool: "claude", Kind: Waiting})
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if id, ok := TakeFocus(dir); ok {
-			if id != "sess-9" {
-				t.Fatalf("focus request = %q, want sess-9", id)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the click never left a focus request")
-		}
-		time.Sleep(10 * time.Millisecond)
+	var id string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var ok bool
+		id, ok = TakeFocus(dir)
+		return ok
+	}) {
+		t.Fatal("the click never left a focus request")
+	}
+	if id != "sess-9" {
+		t.Fatalf("focus request = %q, want sess-9", id)
 	}
 	var send, raise []string
 	for _, call := range rec.calls() {
@@ -552,18 +552,16 @@ func TestNotifyLinuxDelayedClickStillSelectsSession(t *testing.T) {
 		t.Fatal("nothing was clicked yet")
 	}
 	close(answered)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if id, ok := TakeFocus(dir); ok {
-			if id != "sess-late" {
-				t.Fatalf("focus request = %q, want sess-late", id)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the delayed click never reached the manager")
-		}
-		time.Sleep(10 * time.Millisecond)
+	var id string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var ok bool
+		id, ok = TakeFocus(dir)
+		return ok
+	}) {
+		t.Fatal("the delayed click never reached the manager")
+	}
+	if id != "sess-late" {
+		t.Fatalf("focus request = %q, want sess-late", id)
 	}
 }
 

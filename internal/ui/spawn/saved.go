@@ -90,12 +90,10 @@ func (l *SavedList) Key(msg tea.KeyMsg) (tea.Cmd, SavedPick) {
 		l.Close()
 		return nil, SavedPick{Closed: true}
 	case "up":
-		l.cursor = max(0, l.cursor-1)
+		l.step(-1)
 		return nil, SavedPick{}
 	case "down":
-		if matches := l.matches(); len(matches) > 0 {
-			l.cursor = min(l.cursor+1, len(matches)-1)
-		}
+		l.step(1)
 		return nil, SavedPick{}
 	case "enter":
 		return nil, l.pick()
@@ -104,6 +102,19 @@ func (l *SavedList) Key(msg tea.KeyMsg) (tea.Cmd, SavedPick) {
 	l.filter, cmd = l.filter.Update(msg)
 	l.cursor = 0
 	return cmd, SavedPick{}
+}
+
+// step moves the cursor, and past either end it lands on the other.
+func (l *SavedList) step(delta int) {
+	if count := len(l.matches()); count > 0 {
+		l.cursor = (l.cursor + delta + count) % count
+	}
+}
+
+// Wheel moves the cursor and stops at either end, so a long scroll does not
+// cycle the list.
+func (l *SavedList) Wheel(delta int) {
+	l.cursor = max(0, min(l.cursor+delta, len(l.matches())-1))
 }
 
 func (l *SavedList) pick() SavedPick {
@@ -144,6 +155,7 @@ func (l *SavedList) Lines(width, visible int, st Styles) []string {
 		return note("no saved prompts match")
 	}
 	l.cursor = max(0, min(l.cursor, len(matches)-1))
+	presentation.FitInput(&l.filter, width-3)
 	lines := []string{st.Input(l.filter)}
 	l.lines.Skip(1)
 	visible = max(1, visible-1)
@@ -159,8 +171,9 @@ func (l *SavedList) Lines(width, visible int, st Styles) []string {
 	return lines
 }
 
-func (l *SavedList) Hint(enter, esc string) [][2]string {
-	return [][2]string{{"type", "filter"}, {"↑↓", "pick"}, {"↵", enter}, {"esc", esc}}
+// Hint is the list's key hint, with what enter does to the pick.
+func (l *SavedList) Hint(enter, esc string, mode presentation.GlyphMode) [][2]string {
+	return [][2]string{{"type", "filter"}, {presentation.NavigationLabel(mode, "↑↓"), "pick"}, {"↵", enter}, {"esc", esc}}
 }
 
 func SavedPreview(text string, width int) string {

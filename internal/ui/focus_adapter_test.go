@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // Enter focuses the selected session by mounting the surface, which hands
@@ -48,10 +50,22 @@ func TestFullFocusFrameRecordsNoRailHits(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	createSession(t, m, "alpha", t.TempDir(), "")
+	// No displayed age can advance while real tmux effects drain.
+	for i := range m.workspace.sessions {
+		m.workspace.sessions[i].CreatedAt = time.Time{}
+		m.workspace.sessions[i].LastStatusAt = time.Time{}
+	}
+	m.rebuildRows()
 	m.selectSessionRow(t, "alpha")
 	preparedView(m)
 	if len(m.layout.displayedRail.Hits()) == 0 {
 		t.Fatal("test setup: the list frame should record the rail's hits")
+	}
+
+	warm := m.layout.displayedRail
+	preparedView(m)
+	if &warm.Lines[0] != &m.layout.displayedRail.Lines[0] {
+		t.Fatal("unchanged list did not reuse the warmed rail")
 	}
 
 	m.prefs.fullLayout = true
@@ -64,6 +78,40 @@ func TestFullFocusFrameRecordsNoRailHits(t *testing.T) {
 	preparedView(m)
 	if len(m.layout.displayedRail.Hits()) != 0 {
 		t.Fatalf("full focus paints no rail, got %d hits", len(m.layout.displayedRail.Hits()))
+	}
+	m.leaveFocus()
+	m.prefs.fullLayout = false
+	preparedView(m)
+	if len(m.layout.displayedRail.Hits()) == 0 {
+		t.Fatal("leaving full focus did not restore rail hits")
+	}
+	if &warm.Lines[0] != &m.layout.displayedRail.Lines[0] {
+		t.Fatal("reentry did not restore the cached rail frame")
+	}
+	reentry := m.layout.displayedRail
+	selected, ok := m.selected()
+	if !ok {
+		t.Fatal("reentry has no selected session")
+	}
+	x, ok := reentry.Handles["s:"+selected.ID]
+	if !ok {
+		t.Fatal("restored frame has no session handle")
+	}
+	lineY := -1
+	for i, line := range reentry.Lines {
+		if line.HitOK && line.Hit.SessionID == selected.ID {
+			lineY = i
+			break
+		}
+	}
+	if lineY < 0 {
+		t.Fatal("restored frame has no session hit")
+	}
+	y0, _ := m.bodyYRange()
+	updated, _ = m.handleMouse(tea.MouseMsg{X: x, Y: y0 + lineY, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = updated.(*Model)
+	if selected, ok := m.selected(); !m.onList() || !m.rail.Reordering() || !ok || selected.Name != "alpha" {
+		t.Fatal("restored frame's handle did not lift its displayed session")
 	}
 }
 
@@ -105,6 +153,27 @@ func TestFocusClickOpensTheLink(t *testing.T) {
 	}
 	if opened != "" {
 		t.Fatalf("a linkless click opened %q", opened)
+	}
+}
+
+// Hovering a link names its target on the status line, since a label can
+// hide where it goes, until the mouse leaves it or a card covers the pane.
+func TestFocusHoverNamesTheLinkTarget(t *testing.T) {
+	m, _ := focusedShotPane(t, 80, 0, 0, "read \x1b]8;;https://example.com/real\x1b\\the docs\x1b]8;;\x1b\\ now")
+	hover := func(x int) string {
+		m.handleMouse(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonNone, X: x, Y: 0})
+		return ansi.Strip(m.statusLine())
+	}
+	if got := hover(7); got != "link https://example.com/real" {
+		t.Fatalf("hovering the label shows %q", got)
+	}
+	if got := hover(1); got != "" {
+		t.Fatalf("off the link the status shows %q", got)
+	}
+	hover(7)
+	m.openFocusSaved()
+	if got := ansi.Strip(m.statusLine()); got != "" {
+		t.Fatalf("a list over the pane still shows %q", got)
 	}
 }
 
@@ -374,17 +443,42 @@ func TestFailedChildDeleteRestoresSurvivingParentWatcher(t *testing.T) {
 	seedLifecycleWatcher(t, m, parent.ID)
 	child := store.Session{ID: "cafe", ParentID: parent.ID}
 	path := m.services.hooks.StatusFile(child.ID)
-	if err := os.MkdirAll(path, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path, "block"), []byte("x"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(path, 0755))
+	testenv.Must(t, os.WriteFile(filepath.Join(path, "block"), []byte("x"), 0644))
 	m.openConfirm(confirmTarget{prompt: uidialogs.Confirm{Action: uidialogs.ConfirmDelete}, lifecycle: uilifecycle.Target{Action: uilifecycle.Action(uidialogs.ConfirmDelete), Sessions: []store.Session{parent, child}}})
 	if _, err := m.deleteConfirmed(); err == nil {
 		t.Fatal("expected child cleanup failure")
 	}
 	if got := m.focus.runtime.Watch.Watching(); got != parent.ID {
 		t.Fatalf("watching=%q, want surviving %q", got, parent.ID)
+	}
+}
+
+func TestFocusedClipboardWriteReachesTheTerminal(t *testing.T) {
+	t.Setenv("TMUX", "")
+	var terminal strings.Builder
+	saved := termseq.Out
+	termseq.Out = &terminal
+	t.Cleanup(func() { termseq.Out = saved })
+
+	m := shotModel()
+	sess, ok := m.selected()
+	if !ok {
+		t.Fatal("test setup: no selected session")
+	}
+	if cmd := m.passFocusedClipboard(focusruntime.ClipboardMsg{SessionID: sess.ID, Text: "hello"}); cmd != nil {
+		t.Fatal("passed on a copy while no session was focused")
+	}
+	m.push(newFocusSurface(m))
+	if cmd := m.passFocusedClipboard(focusruntime.ClipboardMsg{SessionID: "another", Text: "other"}); cmd != nil {
+		t.Fatal("passed on a copy from a session out of focus")
+	}
+	_, cmd := m.Update(focusruntime.ClipboardMsg{SessionID: sess.ID, Text: "hello"})
+	if cmd == nil {
+		t.Fatal("the focused session's copy was dropped")
+	}
+	m.applyTestMsg(t, cmd())
+	if got, want := terminal.String(), "\x1b]52;c;aGVsbG8=\a"; got != want {
+		t.Fatalf("terminal got %q, want %q", got, want)
 	}
 }
