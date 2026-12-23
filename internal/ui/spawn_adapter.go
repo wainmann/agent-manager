@@ -290,6 +290,7 @@ var _ spawn.SurfaceRoot = spawnFormRoot{}
 func (m *Model) ensureCatalog(toolName string) tea.Cmd {
 	env := m.choiceEnv()
 	m.ledger.spawner.ChoiceEnv = env
+	m.ledger.spawner.ChoiceRemote = m.spawnHost().ChoiceRemoteHost() != ""
 	cmd := m.ledger.spawner.EnsureCatalog(m.services.cfg, m.services.configDir, m.services.store, uilaunch.CatalogKey{Tool: toolName, Env: env}, time.Now())
 	if f := m.form(); f != nil {
 		f.RestartChoice(m.spawnHost())
@@ -318,9 +319,12 @@ func (m *Model) choiceEnv() string {
 }
 
 // followChoiceEnv looks again once the environment moved, whatever moved it:
-// a key, a click, another group, or the group's default edited elsewhere.
+// a key, a click, another group, or the group's default edited elsewhere. It
+// also looks again when a choice started for a connection comes back to this
+// machine, whose remembered pick that choice left out.
 func (m *Model) followChoiceEnv() tea.Cmd {
-	if m.choiceEnv() == m.ledger.spawner.ChoiceEnv {
+	cameBack := m.ledger.spawner.ChoiceRemote && m.spawnHost().ChoiceRemoteHost() == ""
+	if m.choiceEnv() == m.ledger.spawner.ChoiceEnv && !cameBack {
 		return nil
 	}
 	if m.form() != nil {

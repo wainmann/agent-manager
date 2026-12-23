@@ -19,6 +19,9 @@ type State struct {
 	// ChoiceEnv is the environment the open form's or bar's choice was
 	// started on.
 	ChoiceEnv string
+	// ChoiceRemote is whether that choice was started for a connection,
+	// which leaves out the pick remembered for this machine.
+	ChoiceRemote bool
 	// LastSpawnTool and LastSpawnWorktree are the CLI and the worktree
 	// toggle the last spawn used. The toggle seeds the next spawn's
 	// worktree default while that CLI stays enabled.

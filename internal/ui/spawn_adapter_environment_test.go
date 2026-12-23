@@ -240,6 +240,28 @@ func TestABarOnAConnectionReadsNoEnvironment(t *testing.T) {
 	wantQuickModels(t, m, "on the connection", "", "alpha", "shared")
 }
 
+func TestABarBackFromAConnectionHasItsRememberedPick(t *testing.T) {
+	m := environments(t, connectedModel(t, &fakeSSH{}))
+	m.settings.Cache.ApplyValues([]uisettings.Value{{Key: "choice.claude", Value: `{"Model":"alpha"}`}})
+	m.selectGroupRow(t, "office")
+	settle(t, m, m.openQuickMode())
+	m.rail.Focus(boxGroup)
+	press(t, m, nil)
+	quickPick := func() spawn.Pick {
+		picked, err := m.quick().Choice().Launch(m.quickBarHost(), "claude", "")
+		testenv.Must(t, err)
+		return picked
+	}
+	if picked := quickPick(); picked != (spawn.Pick{}) {
+		t.Fatalf("this machine's pick reached the connection as %+v", picked)
+	}
+	m.selectGroupRow(t, "home")
+	press(t, m, nil)
+	if picked, want := quickPick(), (spawn.Pick{Model: "alpha"}); picked != want {
+		t.Fatalf("back on home the pick is %+v, want %+v", picked, want)
+	}
+}
+
 func TestAnEditedOrRemovedProfileIsNotOfferedItsOldModels(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	m := environments(t, buildModel(t))
