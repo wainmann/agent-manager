@@ -236,7 +236,7 @@ chrome_block = "^• (?:Queued(?: follow-|\\s*\\n\\s+(?:follow-up|inputs))|Messa
 message_start = "^• "
 # a command's output is drawn under this glyph, on its own indented row
 tool_result = "^\\s*└ "
-input_placeholder = "^Ask Codex to do anything"
+input_placeholder = "^Ask Codex to do anything$"
 # a submitted prompt echoes into the transcript on its own › line
 user_echo = "^› "
 limit_line = "(?m)You've hit your usage limit"
@@ -620,7 +620,7 @@ trailing_note = "^\\s*[A-Z][A-Z]+ {2,}"
 message_start = "^⠶ "
 # a submitted prompt echoes into the transcript on its own ❯ line
 user_echo = "^❯ "
-input_placeholder = "^Ask your question"
+input_placeholder = "^Ask your question(?:…|\\.\\.\\.)$"
 limit_line = "^\\s*⚠ You have insufficient credits"
 chrome_line = "^\\s*[─]{4,}\\s*$|^# .*$|^[ \\t█]*$|^\\s*\\? for shortcuts.*$|^\\s*» .*$"
 # The composer paints its own block cursor inside the placeholder when empty;

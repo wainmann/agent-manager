@@ -35,12 +35,12 @@ func ComposerHoldsDraft(engine *Engine, tool, styled string, caretY int) bool {
 
 // WithoutComposerHint is a captured pane as plain text, less the hint its
 // tool draws into an empty composer: without its pen the hint reads as a
-// draft. A composer that holds a draft keeps every word.
+// draft. Text that may be anything else stays.
 func WithoutComposerHint(engine *Engine, tool, styled string, caretY int) string {
 	plain := ansi.Strip(styled)
 	pane := newComposerPane(engine, tool, styled)
-	y, drafted := pane.composer(caretY)
-	if y < 0 || drafted {
+	y := pane.hintRow(caretY)
+	if y < 0 {
 		return plain
 	}
 	start, row := pane.composerText(y)
@@ -57,6 +57,43 @@ func WithoutComposerHint(engine *Engine, tool, styled string, caretY int) string
 
 func newComposerPane(engine *Engine, tool, styled string) composerPane {
 	return composerPane{engine: engine, tool: tool, styled: styled, rows: strings.Split(engine.Plain(tool, styled), "\n")}
+}
+
+// hintRow is the row that can only hold the composer's hint, or nothing,
+// and -1 when there is none.
+func (p *composerPane) hintRow(caretY int) int {
+	y, drafted := p.composer(caretY)
+	if y < 0 {
+		return -1
+	}
+	if y == caretY {
+		if drafted {
+			return -1
+		}
+		return y
+	}
+	tr := p.engine.tools[p.tool]
+	// opencode draws its marker on the rows under the hint too, so with no
+	// caret on the hint only its wording finds it.
+	for above := y - 1; above >= 0 && tr.placeholder != nil; above-- {
+		if _, ok := p.engine.InputPrefix(p.tool, p.rows[above]); !ok {
+			break
+		}
+		if tr.placeholder.MatchString(p.text(above)) {
+			return above
+		}
+	}
+	if drafted {
+		return -1
+	}
+	// A sent prompt can carry the composer's marker. Only the composer has
+	// its border right under it.
+	if tr.userEcho != nil && tr.userEcho.MatchString(p.rows[y]) {
+		if y+1 >= len(p.rows) || strings.TrimSpace(p.rows[y+1]) == "" || tr.chromeLine == nil || !tr.chromeLine.MatchString(p.rows[y+1]) {
+			return -1
+		}
+	}
+	return y
 }
 
 // composer finds the marker row of the composer under the caret, -1 when
@@ -121,12 +158,18 @@ func (p *composerPane) composerText(y int) (int, string) {
 	return ansi.StringWidth(prefix), row
 }
 
+// text is what row y holds past its prompt marker.
+func (p *composerPane) text(y int) string {
+	start, row := p.composerText(y)
+	line := []rune(row)
+	return strings.TrimSpace(string(line[RuneAtColumn(line, start):]))
+}
+
 // holdsDraft reports text on row y, past its prompt marker when it has one,
 // that is not the tool's hint.
 func (p *composerPane) holdsDraft(y int) bool {
 	start, row := p.composerText(y)
-	line := []rune(row)
-	text := strings.TrimSpace(string(line[RuneAtColumn(line, start):]))
+	text := p.text(y)
 	if text == "" {
 		return false
 	}

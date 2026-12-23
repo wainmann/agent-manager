@@ -204,6 +204,7 @@ func TestComposerTellsADraftFromTheHint(t *testing.T) {
 		{"kiro draft", "kiro", []string{rule, "› draft text not sent"}, 1, true},
 		{"cursor faint hint under its painted caret, caret parked below", "cursor", []string{"  → " + inverse + "A" + reset + faint + "dd a follow-up — /plan to review and build" + reset, "", "  Auto", "", ""}, 4, false},
 		{"cursor draft, caret parked below", "cursor", []string{"  → fix the login bug", "", "  Auto", "", ""}, 4, true},
+		{"command-code draft opening on the hint's words", "command-code", []string{rule, "❯ Ask your question about this repository", rule}, 1, true},
 		{"command-code draft, caret parked below", "command-code", []string{rule, "❯ fix the login bug", rule, "  ? for shortcuts", "", ""}, 5, true},
 		{"caret below the captured rows of an empty composer", "claude", []string{rule, "❯\u00a0"}, 5, false},
 		{"caret below the captured rows of a parked draft", "command-code", []string{"❯ fix the login bug", "", "  ? for shortcuts"}, 6, true},
@@ -289,6 +290,13 @@ func TestPlainPaneLeavesOutTheComposerHint(t *testing.T) {
 		{"claude line sent and not answered yet", "claude", []string{"❯ " + faint + "push it" + reset, "", ""}, 2, []string{"❯ push it", "", ""}},
 		{"cursor hint under its painted caret, caret parked below", "cursor", []string{"  → " + inverse + "A" + reset + faint + "dd a follow-up" + reset, "", "  Auto", "", ""}, 4, []string{"  →", "", "  Auto", "", ""}},
 		{"grok hint keeps the side of its box", "grok", []string{"  │ ❯ " + faint + "Ask" + reset + "   │"}, 0, []string{"  │ ❯       │"}},
+		{"command-code draft opening on the hint's words", "command-code", []string{rule, "❯ Ask your question about this repository", rule}, 1, []string{rule, "❯ Ask your question about this repository", rule}},
+		{"command-code hint, caret parked below", "command-code", []string{rule, "❯ Ask your question...", rule, "  ? for shortcuts", "", ""}, 5, []string{rule, "❯", rule, "  ? for shortcuts", "", ""}},
+		{"codex draft opening on the hint's words", "codex", []string{rule, "› Ask Codex to do anything about the login bug", rule}, 1, []string{rule, "› Ask Codex to do anything about the login bug", rule}},
+		{"claude sent prompt above output, with no composer", "claude", []string{"❯ " + faint + "push it" + reset, "", "⏺ Done."}, below, []string{"❯ push it", "", "⏺ Done."}},
+		{"claude sent prompt above output, caret parked on a blank row", "claude", []string{"❯ " + faint + "push it" + reset, "", "  ⏺ Done.", "", ""}, 4, []string{"❯ push it", "", "  ⏺ Done.", "", ""}},
+		{"opencode hint in a stopped screen", "opencode", []string{"  ┃  sent", "", "  ┃", "  ┃  Ask anything… \"Fix a TODO\"", "  ┃", "  ┃  Build · Claude", "  ╹▀▀▀", "  footer"}, below, []string{"  ┃  sent", "", "  ┃", "  ┃", "  ┃", "  ┃  Build · Claude", "  ╹▀▀▀", "  footer"}},
+		{"opencode draft in a stopped screen", "opencode", []string{"  ┃", "  ┃  fix the login bug", "  ┃", "  ┃  Build · Claude", "  ╹▀▀▀"}, below, []string{"  ┃", "  ┃  fix the login bug", "  ┃", "  ┃  Build · Claude", "  ╹▀▀▀"}},
 		{"opencode hint told by its words", "opencode", []string{"  ┃", "  ┃  Ask anything… \"Fix a TODO\"", "  ┃", "  ╹▀▀▀"}, 1, []string{"  ┃", "  ┃", "  ┃", "  ╹▀▀▀"}},
 	}
 	for _, test := range cases {
