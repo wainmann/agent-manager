@@ -75,6 +75,16 @@ The manager runs its sessions on a dedicated tmux socket (`-L`), so a developmen
 
 `make build` writes `./agent-manager` (`agent-manager.exe` on Windows) and `make install` puts it in your Go bin directory. Both stamp the commit from `git describe`, such as `0.47.1-10-g1656b508-dirty`, which Settings, `--version` and bug reports show. A build without the stamp, such as `go run .` or a plain `go build`, reports `dev`, except a plain `go build` on a clean checkout of a release tag: Go stamps that tag as the module version, so it reports the release. Add `-buildvcs=false` to keep it `dev`. Source outside its own git repository, such as an unpacked archive, reports `dev` from `make build` too. Neither kind is offered updates or the what's-new notice. Without `make`, pass the stamp yourself: `go build -ldflags "-X main.version=$(git describe --tags --always --dirty --long)" .`
 
+If you keep several checkouts at once, such as one worktree per agent session, build with `-trimpath`:
+
+```bash
+go env -w GOFLAGS=-trimpath
+```
+
+Go puts the checkout's directory into its build cache key. Without `-trimpath` every worktree compiles and stores its own copy of each package, 100 to 170 MB for `internal/ui` alone, and Go keeps unused entries for five days. With it, worktrees of the same commit share one cache.
+
+Panics and race reports then name files by module path. `github.com/YoanWai/agent-manager/internal/ui/updates.go` is `internal/ui/updates.go` in your checkout. Delve, including VS Code's debugger, can't map a trimmed build to your files without `substitutePath` rules, so build debug binaries with `GOFLAGS=-trimpath=false`, for example in the `env` of your `launch.json`. Outside the repo, `pprof -list` needs `-source_path=<checkout> -trim_path=github.com/YoanWai/agent-manager`. `go env -u GOFLAGS` removes the setting.
+
 ## Checks
 
 CI runs these on every pull request. The other jobs in `.github/workflows/ci.yml` are gitleaks, govulncheck, shellcheck on `install.sh`, a run of `install.sh` on Linux and macOS and of `install.ps1` on Windows against the latest release, the test suite on Windows and on macOS (all but one echo-latency test), the real-terminal e2e scenarios, the Windows ssh client against a WSL host, and a goreleaser snapshot build of every release target. Run these locally first:
