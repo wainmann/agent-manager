@@ -289,7 +289,7 @@ def rename(sandbox, remote, agent_id):
     for the steps after, then the group the other agent is filed in."""
     agent = f"SELECT name FROM sessions WHERE id = '{agent_id}'"
     grouped = f"SELECT group_name FROM sessions WHERE name = '{GROUPED_AGENT}'"
-    for name, needle, before, after, done, query in (
+    for name, needle, before, after, kind, query in (
             ('remote-rename', f'{REMOTE_AGENT}  on {CONNECTION}', REMOTE_AGENT, RENAMED_AGENT, '', agent),
             ('remote-rename-back', f'{RENAMED_AGENT}  on {CONNECTION}', RENAMED_AGENT, REMOTE_AGENT, '', agent),
             ('remote-group-rename', f'{REMOTE_GROUP}  on {CONNECTION}', REMOTE_GROUP, RENAMED_GROUP, 'group ', grouped)):
@@ -299,9 +299,7 @@ def rename(sandbox, remote, agent_id):
         key(sandbox, 'C-u')
         sandbox.tmux('send-keys', '-l', '-t', 'scen:0.0', after)
         key(sandbox, 'Enter')
-        # On CI the group's done line can age out before a capture; the host and the preview prove it.
-        if not done:
-            frame(sandbox, name + '-done', f'renamed {before} to {after} on {CONNECTION}')
+        frame(sandbox, name + '-done', f'renamed {kind}{before} to {after} on {CONNECTION}')
         sandbox.wait(name + '-stored', lambda query=query: str(remote.query(query)),
                      lambda value, after=after: value == str([(after,)]))
         # A preview still on the old name sends the next select off this row.
