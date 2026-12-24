@@ -1,6 +1,7 @@
 package sessioncmd
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -297,6 +298,21 @@ func TestSessionsListCoversAgentsOnlyAndMarksTheCaller(t *testing.T) {
 	}
 	if !seen[created.ID].Running || seen[created.ID].Name != "worker" || seen[created.ID].SpawnedBy != h.caller.ID || seen[h.caller.ID].SpawnedBy != "" {
 		t.Fatalf("listed spawn = %+v", seen[created.ID])
+	}
+}
+
+func TestSessionRowCarriesCreationTime(t *testing.T) {
+	created := time.Date(2026, 12, 24, 10, 13, 0, 0, time.UTC)
+	row := sessionRow(store.Session{ID: "s1", CreatedAt: created}, false, false, "")
+	if row.CreatedAt != "2026-12-24T10:13:00Z" {
+		t.Fatalf("created_at = %q", row.CreatedAt)
+	}
+	encoded, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"created_at":"2026-12-24T10:13:00Z"`) {
+		t.Fatalf("JSON lacks created_at: %s", encoded)
 	}
 }
 
