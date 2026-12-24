@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/launch"
 
@@ -689,9 +690,11 @@ func (p *Runner) step(ctx context.Context) Result {
 	}
 	envNames := make([]string, len(profiles))
 	envKeys := make(map[string][]string, len(profiles))
+	envStamps := make(map[string]string, len(profiles))
 	for i, profile := range profiles {
 		envNames[i] = profile.Name
 		envKeys[profile.Name] = slices.Sorted(maps.Keys(profile.Vars))
+		envStamps[profile.Name] = catalog.VarsStamp(profile)
 	}
 	names := make([]string, len(groups))
 	paths := make(map[string]string, len(groups))
@@ -735,6 +738,7 @@ func (p *Runner) step(ctx context.Context) Result {
 		GroupEnvs:      environments,
 		EnvProfiles:    envNames,
 		EnvKeys:        envKeys,
+		EnvStamps:      envStamps,
 		ArchivedGroups: archivedGroups,
 		Proc:           proc,
 		ProcFor:        selectedID,

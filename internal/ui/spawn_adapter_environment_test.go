@@ -229,20 +229,30 @@ func TestQuickBarFollowsAGroupDefaultChangedElsewhere(t *testing.T) {
 	wantQuickModels(t, m, "after the default changed", "", "beta", "shared")
 }
 
-func TestAnOpenFormNoticesItsProfileWasRemoved(t *testing.T) {
+func TestAnOpenFormNoticesItsProfileWasEditedOrRemoved(t *testing.T) {
 	m := environments(t, buildModel(t))
+	refresh := func() {
+		listing := m.refreshCmd()().(refreshMsg)
+		listing.listedAt = m.freshListingAt()
+		press(t, m, listing)
+		if m.followChoiceEnv() != nil {
+			t.Fatal("the profile is looked up again on every message")
+		}
+	}
 	m.selectGroupRow(t, "office")
 	press(t, m, key("n"))
-	wantFormModels(t, m, "before the removal,", "", "beta", "shared")
-	_, err := m.services.store.DeleteEnvProfile("work")
+	wantFormModels(t, m, "before the edit,", "", "beta", "shared")
+
+	_, err := m.services.store.SetEnvVars("work", map[string]string{"AM_TEST_ENV": "edited"})
 	testenv.Must(t, err)
-	listing := m.refreshCmd()().(refreshMsg)
-	listing.listedAt = m.freshListingAt()
-	press(t, m, listing)
+	testenv.Must(t, catalog.Keep(m.services.configDir, "claude", m.services.cfg.Tools["claude"], workProfile(t, m), plainAnswer))
+	refresh()
+	wantFormModels(t, m, "after the edit,", "", "alpha", "shared")
+
+	_, err = m.services.store.DeleteEnvProfile("work")
+	testenv.Must(t, err)
+	refresh()
 	wantFormModels(t, m, "after the removal,")
-	if m.followChoiceEnv() != nil {
-		t.Fatal("the removed profile is looked up again on every message")
-	}
 }
 
 func TestABarOnAConnectionReadsNoEnvironment(t *testing.T) {
