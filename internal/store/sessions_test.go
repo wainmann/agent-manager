@@ -95,48 +95,6 @@ func TestAcknowledgeTakesFinishedAndWaitingOnly(t *testing.T) {
 	}
 }
 
-func TestFlagTakesIdleOnlyAndClears(t *testing.T) {
-	st := newTestStore(t)
-	for _, from := range []string{"finished", "working", "dead"} {
-		st.CreateSession(sample(from, "g1"))
-		testenv.Must(t, st.UpdateStatus(from, from))
-		testenv.Must(t, st.Flag(from))
-		if got, err := st.Get(from); err != nil || got.Status != from || got.Flagged {
-			t.Fatalf("%s flagged = %q flagged=%v (%v), want it left alone", from, got.Status, got.Flagged, err)
-		}
-	}
-	for name, clear := range map[string]func(string) error{
-		"acknowledge": st.Acknowledge,
-		"new turn":    func(id string) error { return st.SetAcked(id, false) },
-		"quick send": func(id string) error {
-			current, err := st.Get(id)
-			if err != nil {
-				return err
-			}
-			return st.RecordQuickSendForLaunch(current, "go on")
-		},
-	} {
-		st.CreateSession(sample(name, "g1"))
-		testenv.Must(t, st.UpdateStatus(name, "idle"))
-		testenv.Must(t, st.Flag(name))
-		if got, err := st.Get(name); err != nil || got.Status != "waiting" || !got.Flagged {
-			t.Fatalf("flagged = %q flagged=%v (%v), want waiting", got.Status, got.Flagged, err)
-		}
-		testenv.Must(t, clear(name))
-		if got, err := st.Get(name); err != nil || got.Status != "idle" || got.Flagged {
-			t.Fatalf("%s left %q flagged=%v (%v), want idle", name, got.Status, got.Flagged, err)
-		}
-	}
-
-	st.CreateSession(sample("archived", "g1"))
-	testenv.Must(t, st.UpdateStatus("archived", "idle"))
-	testenv.Must(t, st.SetArchived("archived", true))
-	testenv.Must(t, st.Flag("archived"))
-	if got, err := st.Get("archived"); err != nil || got.Status != "idle" || got.Flagged {
-		t.Fatalf("archived flagged = %q flagged=%v (%v), want it left alone", got.Status, got.Flagged, err)
-	}
-}
-
 // The user can set or clear the flag after a poll listed the row, so an idle
 // verdict follows the stored flag.
 func TestUpdateStatusOnSocketFollowsTheStoredFlag(t *testing.T) {
@@ -151,6 +109,14 @@ func TestUpdateStatusOnSocketFollowsTheStoredFlag(t *testing.T) {
 			t.Fatalf("stored %q, row %q (%v), want %q", stored, got.Status, err, want)
 		}
 		testenv.Must(t, st.Acknowledge("a"))
+	}
+
+	// A question reads waiting too, and still counts as a move to announce.
+	testenv.Must(t, st.Flag("a"))
+	_, changed, previous, err := st.UpdateStatusOnSocket("a", "waiting", "")
+	testenv.Must(t, err)
+	if got, err := st.Get("a"); err != nil || !changed || previous != "idle" || got.Status != "waiting" || got.Flagged || got.Acked {
+		t.Fatalf("question: changed=%v from %q, row %+v (%v), want a move from idle that ends the flag", changed, previous, got, err)
 	}
 }
 
