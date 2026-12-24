@@ -795,6 +795,35 @@ func TestResumeNoticeBelowSummary(t *testing.T) {
 	}
 }
 
+// A note owns its row and the indented rows under it, so a turn below the
+// notes of a usage limit is newer than the limit. Rows as Claude Code
+// 2.1.357 lays them out, with made-up text.
+func TestTurnBelowTrailingNotes(t *testing.T) {
+	engine := defaultEngine(t)
+	limit := "❯ Move the files.\n  ⎿  You've hit your 5-hour limit · resets 11pm (Australia/Melbourne)\n" +
+		"     /upgrade or /usage-credits to finish what you’re working on.\n\n"
+	notes := "∷ Usage limit reached · set to continue automatically at 11pm\n\n" +
+		"∷ Automatic continue stopped · your login changed or ended · send a prompt to continue\n\n"
+	recap := "※ recap: Moving the files; next is the\n  commit. (disable recaps in /config)\n\n"
+	resumed := "❯ continue\n  ⎿  9 skills available\n\n∷ Claude can't use thinking from another organization\n" +
+		"  Claude's earlier thinking was written while you were signed in to another\n  organization.\n\n"
+	composer := "────\n❯ \n────"
+	for _, tc := range []struct{ name, pane, want string }{
+		{"limit with only notes below", limit + notes, Errored},
+		{"limit with its summary and a recap below", limit + "✻ Baked for 9s\n\n" + recap, Errored},
+		{"question after the limit", limit + notes + resumed + "● Moved. Shall I commit?\n\n✻ Churned for 10s\n\n", Waiting},
+		{"answer after the limit", limit + notes + resumed + "● Moved.\n\n✻ Churned for 10s\n\n", Finished},
+		{"question after a recap", limit + recap + "❯ continue\n\n● Moved. Shall I commit?\n\n✻ Churned for 10s\n\n", Waiting},
+		{"turn running after the limit", limit + notes + resumed + "✳ Drizzling… (6s · thinking)\n\n", Working},
+		{"turn running with no prompt of its own", limit + notes + "✳ Drizzling… (6s · thinking)\n\n", Working},
+		{"prompt after an older question", "● Shall I go on?\n\n✻ Baked for 9s\n\n" + recap + "❯ continue\n\n", Idle},
+	} {
+		if got, _ := engine.Match("claude", tc.pane+composer); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestQuotedSignalsDoNotTrigger(t *testing.T) {
 	engine := defaultEngine(t)
 	cases := []struct {
