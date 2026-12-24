@@ -94,9 +94,9 @@ type poller struct {
 	options      execution.Options
 }
 
-func newPoller(st *store.Store, driver *tmux.Driver, engine *status.Engine, hookManager *hooks.Manager, gitDriver *git.Driver, statusSources, sessionStores, mcpStyles, reportStyles map[string]string, shellTools map[string]bool, binaries execution.ToolBinaries, interval time.Duration) *poller {
+func newPoller(st *store.Store, driver *tmux.Driver, engine *status.Engine, hookManager *hooks.Manager, gitDriver *git.Driver, clis map[string]config.CLI, shellTools map[string]bool, binaries execution.ToolBinaries, interval time.Duration) *poller {
 	deps := execution.Dependencies{Store: st, TMux: driver, Engine: engine, Hooks: hookManager, Git: gitDriver, Notify: postNotification, TakeFocus: takeNotifyFocus}
-	opts := execution.Options{StatusSources: statusSources, SessionStores: sessionStores, MCPStyles: mcpStyles, ReportStyles: reportStyles, ShellTools: shellTools, Binaries: binaries, Interval: interval}
+	opts := execution.Options{CLIs: clis, ShellTools: shellTools, Binaries: binaries, Interval: interval}
 	return &poller{runner: execution.New(deps, opts), dependencies: deps, options: opts}
 }
 

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/YoanWai/agent-manager/internal/deps"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
@@ -25,8 +26,28 @@ type Rule struct {
 	Pattern string `toml:"pattern"`
 }
 
-// CLI is an agent CLI the manager runs in a session.
+// CLI is an agent CLI the manager runs in a session: its definition, read
+// from the cli.toml in its folder under clis/, and the code beside it.
+//
+// The rules that read its screen are matched top-down against the visible
+// pane text (ANSI stripped); first match wins, except a matching waiting rule
+// outranks a working match. A limit_line match is errored even when a
+// turn-end summary or a limit dialog would otherwise settle the turn. When no
+// rule matches, the newest turn decides: the content region is the text above
+// the last activity_cutoff match (the CLI's input box). If the region's last
+// content line, skipping chrome_line matches (blanks, separators, input-box
+// borders), is a turn_end marker, the turn just ended: finished, or waiting
+// when the line above it carries a question mark. A blocked_line there (e.g.
+// an interrupt banner) also derives waiting. Otherwise default_status
+// applies, and a region that changed since the previous poll counts as
+// working (streaming output often renders without any spinner). A turn that
+// closes without any turn_end marker still resolves: when a working region
+// stops changing and nothing matches, its last content line decides finished
+// versus waiting (question mark waits).
 type CLI struct {
+	Adapter `toml:"-"`
+	// Label is the CLI's name as people write it.
+	Label   string `toml:"label"`
 	Command string `toml:"command"`
 	// Icon is the CLI's one-cell mark in Nerd Fonts, empty when the font
 	// has none.
@@ -34,9 +55,13 @@ type CLI struct {
 	// MinimumVersion is the oldest release of the CLI the launch, revive,
 	// fork and catalog commands still work with. Empty skips the check.
 	MinimumVersion string `toml:"minimum_version"`
-	ReviveCommand  string `toml:"revive_command"`
-	PromptFlag     string `toml:"prompt_flag"`
-	PromptMode     string `toml:"prompt_mode"`
+	// Install is how to get the CLI on a machine that lacks it.
+	Install deps.Recipe `toml:"install"`
+	// NotOnWindows is why native Windows cannot run the CLI, empty when it can.
+	NotOnWindows  string `toml:"not_on_windows"`
+	ReviveCommand string `toml:"revive_command"`
+	PromptFlag    string `toml:"prompt_flag"`
+	PromptMode    string `toml:"prompt_mode"`
 	// SessionIDFlag makes a new session launch with an id we choose (e.g.
 	// claude/grok/pi "--session-id <uuid>"), so revive can later resume that
 	// exact conversation deterministically.
@@ -56,40 +81,28 @@ type CLI struct {
 	ResumePickerKeys string `toml:"resume_picker_keys"`
 	// ForkCommand creates a new conversation from an existing one. Templates
 	// can use {id}, {session_file}, {new_id}, and {name}; Agent Manager quotes
-	// each value. {session_file} needs SessionStore to keep one ("gemini").
-	// With {new_id} and no {id}, SessionStore makes the copy and names it
-	// ("opencode"), and the command opens it.
+	// each value. {session_file} needs the CLI's SessionFile. With {new_id}
+	// and no {id}, its Fork makes the copy and names it, and the command opens
+	// it.
 	ForkCommand string `toml:"fork_command"`
 	// ForkKeys forks from inside the running source, for a CLI that can only
 	// fork there (muse's /fork). They are typed into the resting source, the
-	// fork's id is read back from SessionStore, and ForkCommand opens the fork
+	// fork's id is read back through Forks, and ForkCommand opens the fork
 	// through {new_id}.
 	ForkKeys string `toml:"fork_keys"`
-	// SessionStore names the built-in capturer that reads back the id a CLI
-	// minted itself when it has no SessionIDFlag ("codex", "opencode",
-	// "gemini", "hermes", "command-code", "muse", "antigravity", "omp", "cursor"
-	// or "kiro").
-	SessionStore string `toml:"session_store"`
-	// MCP picks how the agent-manager MCP server is registered into this
-	// CLI's sessions: "claude", "codex", "opencode", "grok", "gemini",
-	// "hermes", "command-code", "muse", "antigravity", "cursor", "kiro",
-	// "copilot" or "none".
-	// Empty uses the CLI's config key when it names a known style.
-	MCP string `toml:"mcp"`
-	// SessionReport names how the manager learns each conversation the
-	// running agent switches to, so revive resumes the one it was on: the
-	// agent reports it ("claude", "pi", "omp", "opencode", "command-code",
-	// "codex", "gemini", "copilot"), or the manager reads it from what the CLI keeps
-	// ("muse", "grok", "antigravity", "hermes"). "none" keeps the id
-	// captured at launch.
-	SessionReport  string `toml:"session_report"`
-	StatusSource   string `toml:"status_source"`
-	DefaultStatus  string `toml:"default_status"`
-	ActivityCutoff string `toml:"activity_cutoff"`
-	TurnEnd        string `toml:"turn_end"`
-	ChromeLine     string `toml:"chrome_line"`
-	BlockedLine    string `toml:"blocked_line"`
-	TrailingNote   string `toml:"trailing_note"`
+	// ConversationEnv is the variable the CLI names the conversation in for
+	// every process it runs, which says whose conversation asks the manager
+	// for something from outside a pane.
+	ConversationEnv string `toml:"conversation_env"`
+	// Daemon is how the arguments of the CLI's own daemon begin, the program
+	// by its name: one process that runs conversations of every session.
+	Daemon         []string `toml:"daemon"`
+	DefaultStatus  string   `toml:"default_status"`
+	ActivityCutoff string   `toml:"activity_cutoff"`
+	TurnEnd        string   `toml:"turn_end"`
+	ChromeLine     string   `toml:"chrome_line"`
+	BlockedLine    string   `toml:"blocked_line"`
+	TrailingNote   string   `toml:"trailing_note"`
 	// ChromeBlock marks a row that owns the rows drawn under it, up to the
 	// next blank row. Prompt echoes also own deeper-indented rows across
 	// blank paragraphs. Quotes step over the whole block.
@@ -111,14 +124,6 @@ type CLI struct {
 	// caller quoting the last reply starts at its beginning rather than
 	// its tail. CLIs without one quote the newest content line instead.
 	MessageStart string `toml:"message_start"`
-	// BlinkingMarker is the message_start glyph a CLI blinks on a step
-	// still running. Its off frame captures that cell as a styled blank,
-	// which a read of the pane fills back in with this glyph.
-	BlinkingMarker string `toml:"blinking_marker"`
-	// Scrollbar matches the scrollbar a full-screen CLI draws in the
-	// pane's last column, at the end of a row. A read of the pane removes it
-	// from the rows that reach that column, so it never joins a reply.
-	Scrollbar string `toml:"scrollbar"`
 	// ToolResult marks the row a tool call's result is drawn under, which
 	// a copied reply leaves out. Narrower than chrome_line, which every
 	// caller drops: the row quote keeps these.
@@ -174,9 +179,8 @@ type CLI struct {
 	// preview's height, not only grow it. A CLI opts in once a height
 	// shrink is measured to keep its scrollback. Codex clears it (#369).
 	FitsHeight bool `toml:"fits_height"`
-	// Catalog names the reader that asks CatalogCommand for models, efforts
-	// and profiles; empty leaves those choices to the CLI.
-	Catalog        string `toml:"catalog"`
+	// CatalogCommand is what Models starts to ask for models, efforts and
+	// profiles.
 	CatalogCommand string `toml:"catalog_command"`
 	// ModelArgs, EffortArgs and ProfileArgs take {provider}, {model},
 	// {effort} and {profile}; a launch line holding {choice} takes them there.
@@ -189,6 +193,8 @@ type CLI struct {
 	ModelEnv string `toml:"model_env"`
 	// Env is the environment WithChoice gives every launch line.
 	Env map[string]string `toml:"-"`
+	// Order is the CLI's place in the pickers; those without one follow by name.
+	Order int `toml:"-"`
 }
 
 // Choice is what a session launches its CLI on; empty keeps the CLI's default.
@@ -401,36 +407,36 @@ func (c Choice) env(cli CLI) map[string]string {
 	return map[string]string{name: strings.ReplaceAll(value, "{model}", string(model))}
 }
 
-// Default returns the built-in configuration without touching the filesystem.
-func Default() (Config, error) {
-	return parse(builtinCLIs, builtinTools)
+// ReadCLI reads a CLI's definition and joins it with the code beside it.
+func ReadCLI(definition string, adapter Adapter) (CLI, error) {
+	var cli CLI
+	if err := decodeKnown(definition, &cli); err != nil {
+		return CLI{}, err
+	}
+	cli.Adapter = adapter
+	return cli, nil
 }
 
-func parse(clis, tools string) (Config, error) {
-	var shippedCLIs struct {
-		CLIs map[string]CLI `toml:"clis"`
-	}
-	if err := decodeKnown(clis, &shippedCLIs); err != nil {
-		return Config{}, err
-	}
-	var shippedTools struct {
+// New is the configuration of these CLIs beside the manager's own tools.
+func New(clis map[string]CLI) (Config, error) {
+	var shipped struct {
 		Tools map[string]Tool `toml:"tools"`
 	}
-	if err := decodeKnown(tools, &shippedTools); err != nil {
+	if err := decodeKnown(builtinTools, &shipped); err != nil {
 		return Config{}, err
 	}
-	for name := range shippedTools.Tools {
-		if _, both := shippedCLIs.CLIs[name]; both {
+	for name := range shipped.Tools {
+		if _, both := clis[name]; both {
 			return Config{}, fmt.Errorf("%q is defined as both a CLI and a tool; a session row names one or the other", name)
 		}
 	}
-	cfg := Config{CLIs: shippedCLIs.CLIs, Tools: shippedTools.Tools}
+	cfg := Config{CLIs: clis, Tools: shipped.Tools}
 	cfg.applyDefaults()
 	return cfg, nil
 }
 
-// decodeKnown refuses a key the target has no field for, so a CLI declared
-// under [tools] fails to load rather than vanish from the pickers.
+// decodeKnown refuses a key the target has no field for, so a misspelled one
+// fails to load rather than do nothing.
 func decodeKnown(source string, target any) error {
 	meta, err := toml.Decode(source, target)
 	if err != nil {

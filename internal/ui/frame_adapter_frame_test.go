@@ -11,7 +11,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/diff"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/keybind"
@@ -563,7 +563,7 @@ func TestFooterInFocusMode(t *testing.T) {
 }
 
 func TestPagingHintFitsFullFocusFooter(t *testing.T) {
-	shipped, err := config.Default()
+	shipped, err := clis.Default()
 	if err != nil {
 		t.Fatalf("default config: %v", err)
 	}

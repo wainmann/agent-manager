@@ -39,15 +39,15 @@ func fakeVersionCLI(t *testing.T, name, banner string) (path string, asked *int)
 func TestCheckVersionRefusesAnOlderRelease(t *testing.T) {
 	fakeVersionCLI(t, "pi", "0.84.2\n")
 
-	err := CheckVersion(CLI{Command: "pi --mode rpc", MinimumVersion: "0.84.3"})
+	err := CheckVersion(CLI{Command: "pi --mode rpc", MinimumVersion: "0.84.3", Install: vendorInstall})
 	var outdated OutdatedToolError
 	if !errors.As(err, &outdated) {
 		t.Fatalf("err = %v, want OutdatedToolError", err)
 	}
-	if outdated != (OutdatedToolError{Binary: "pi", Installed: "0.84.2", Minimum: "0.84.3"}) {
+	if outdated != (OutdatedToolError{Binary: "pi", Install: vendorInstall, Installed: "0.84.2", Minimum: "0.84.3"}) {
 		t.Fatalf("outdated = %+v", outdated)
 	}
-	if !strings.Contains(strings.ToLower(err.Error()), "update it") {
+	if !strings.Contains(err.Error(), "Update it with: "+vendorInstall.Command("pi")) {
 		t.Fatalf("error should say how to fix it, got %q", err)
 	}
 }
@@ -150,19 +150,6 @@ func TestVersionNumberReadsEachCLIBanner(t *testing.T) {
 		if got := versionNumber.FindString(banner); got != want {
 			t.Errorf("%q read as %q, want %q", banner, got, want)
 		}
-	}
-}
-
-func TestBuiltinMinimumVersionsParse(t *testing.T) {
-	cfg, err := Default()
-	testenv.Must(t, err)
-	for name, tool := range cfg.CLIs {
-		if tool.MinimumVersion != "" && !versionNumber.MatchString(tool.MinimumVersion) {
-			t.Errorf("%s minimum_version %q is not a version", name, tool.MinimumVersion)
-		}
-	}
-	if cfg.CLIs["pi"].MinimumVersion != "0.84.3" {
-		t.Fatalf("pi minimum_version = %q", cfg.CLIs["pi"].MinimumVersion)
 	}
 }
 

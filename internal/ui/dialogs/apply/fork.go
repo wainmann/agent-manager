@@ -18,12 +18,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// ForkSessionFile resolves a source conversation's on-disk session file for
-// tools whose fork loads a file instead of an id (gemini), keyed by the
-// tool's session_store. It is a variable so tests substitute a fixture
-// without touching the real store.
-var ForkSessionFile = agentsession.SessionFile
-
 // ForkRequest freezes a fork dialog submission: the source's manager id,
 // conversation and worktree ownership, the typed name, and the dialog
 // generation it was submitted from. The worker re-reads the source by
@@ -118,18 +112,18 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 		if request.KnownForkID != "" {
 			// A retry after a recorded fork: the keys already landed, and
 			// typing them again would make the source fork a second time.
-			known, ok := agentsession.Forks(tool.SessionStore, request.Source.AgentSessionID)
-			if !ok {
+			known, err := tool.Forks(request.Source.AgentSessionID, time.Time{})
+			if err != nil {
 				return result, fmt.Errorf("cannot read the forks %s recorded of %s", source.Tool, source.Name)
 			}
-			if !known[request.KnownForkID] {
+			if !slices.Contains(known, request.KnownForkID) {
 				return result, fmt.Errorf("the fork %s %s recorded is gone; fork again", request.KnownForkID, source.Name)
 			}
 			agentID = request.KnownForkID
 			baseCommand = ExpandCommand(forkCommand, source.AgentSessionID, agentID, request.Name, "")
 		} else {
-			earlier, ok := agentsession.Forks(tool.SessionStore, source.AgentSessionID)
-			if !ok {
+			earlier, err := tool.Forks(source.AgentSessionID, time.Time{})
+			if err != nil {
 				return result, fmt.Errorf("cannot read the forks %s recorded of %s", source.Tool, source.Name)
 			}
 			since := time.Now()
@@ -137,7 +131,7 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 				return result, fmt.Errorf("fork key delivery outcome is uncertain; inspect the source before trying again: %w", err)
 			}
 			for deadline := since.Add(inSourceWait); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
-				if id, ok := agentsession.ForkedFrom(tool.SessionStore, source.AgentSessionID, since, earlier); ok {
+				if id, ok := newFork(tool, source.AgentSessionID, since, earlier); ok {
 					agentID = id
 					result.RecordedForkID = id
 					baseCommand = ExpandCommand(forkCommand, source.AgentSessionID, id, request.Name, "")
@@ -151,14 +145,14 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 	default:
 		switch {
 		case !strings.Contains(tool.ForkCommand, "{new_id}"):
-		case !agentsession.MintsForkID(tool.SessionStore):
+		case tool.Fork == nil:
 			agentID = uuid.NewString()
 		case request.KnownForkID != "":
 			// A retry after a recorded fork: the store already made the
 			// copy, and asking again would fork the source a second time.
 			agentID = request.KnownForkID
 		default:
-			id, err := agentsession.Fork(tool.SessionStore, request.Source.Cwd, source.AgentSessionID)
+			id, err := tool.Fork(request.Source.Cwd, source.AgentSessionID)
 			if err != nil {
 				return result, err
 			}
@@ -167,7 +161,7 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 		}
 		sessionFile := ""
 		if strings.Contains(tool.ForkCommand, "{session_file}") {
-			resolved, err := ForkSessionFile(tool.SessionStore, source.AgentSessionID)
+			resolved, err := tool.SessionFile(source.AgentSessionID)
 			if err != nil {
 				return result, err
 			}
@@ -205,6 +199,21 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 	return result, launched.LabelError
 }
 
+// newFork is the fork of sourceID the CLI recorded at or after since that the
+// earlier listing did not hold.
+func newFork(tool config.CLI, sourceID string, since time.Time, earlier []string) (string, bool) {
+	forks, err := tool.Forks(sourceID, since.Add(-agentsession.ClockSlack))
+	if err != nil {
+		return "", false
+	}
+	for _, id := range forks {
+		if !slices.Contains(earlier, id) {
+			return id, true
+		}
+	}
+	return "", false
+}
+
 // ForkSource is the CLI a source forks with. A tool pane has no
 // conversation to fork, so it is refused before any CLI field is named.
 func ForkSource(cfg config.Config, source store.Session) (config.CLI, error) {
@@ -225,12 +234,12 @@ func ValidateForkSource(toolName string, tool config.CLI, source store.Session) 
 		return fmt.Errorf("CLI %s has no fork_command", toolName)
 	}
 	usesSessionFile := strings.Contains(tool.ForkCommand, "{session_file}")
-	mintsFork := strings.Contains(tool.ForkCommand, "{new_id}") && agentsession.MintsForkID(tool.SessionStore)
+	mintsFork := strings.Contains(tool.ForkCommand, "{new_id}") && tool.Fork != nil
 	if !strings.Contains(tool.ForkCommand, "{id}") && !usesSessionFile && tool.ForkKeys == "" && !mintsFork {
 		return fmt.Errorf("CLI %s fork_command must reference the source via {id} or {session_file}", toolName)
 	}
-	if usesSessionFile && !agentsession.SupportsSessionFile(tool.SessionStore) {
-		return fmt.Errorf("CLI %s fork_command uses {session_file}, which needs session_store = \"gemini\"", toolName)
+	if usesSessionFile && tool.SessionFile == nil {
+		return fmt.Errorf("CLI %s fork_command uses {session_file}, and its folder does not say where that file is", toolName)
 	}
 	if source.AgentSessionID == "" {
 		return fmt.Errorf("%s has no captured conversation id", source.Name)

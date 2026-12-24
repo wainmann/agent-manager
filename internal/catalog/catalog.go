@@ -36,27 +36,14 @@ func Match(models []Model, key string) []Model { return value.Match(models, key)
 // Default is the model the CLI starts on when none is given, if it says.
 func Default(models []Model) (Model, bool) { return value.Default(models) }
 
-// opencode reading its provider catalogs, the slowest, took about 20s.
+// The slowest CLI, reading its providers' own catalogs, took about 20s.
 const fetchTimeout = 45 * time.Second
 
-var readers = map[string]func(ctx context.Context, command, dir string) (Catalog, error){
-	"antigravity": readAntigravity,
-	"claude":      readClaude,
-	"codex":       readCodex,
-	"acp":         readACP,
-	"pi":          readPiRPC,
-	"omp":         readPiRPC,
-	"muse":        readMuse,
-	"opencode":    readOpencode,
-	"hermes":      readHermes,
-}
+// Reader asks a CLI, started with command in dir, what it offers.
+type Reader = value.Reader
 
-// Fetch starts command in dir and asks it over the interface named kind.
-func Fetch(ctx context.Context, kind, command, dir string) (Catalog, error) {
-	read, ok := readers[kind]
-	if !ok {
-		return Catalog{}, fmt.Errorf("no catalog reader named %q", kind)
-	}
+// Fetch starts command in dir and asks it with read.
+func Fetch(ctx context.Context, read Reader, command, dir string) (Catalog, error) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	cat, err := read(ctx, command, dir)
@@ -66,14 +53,14 @@ func Fetch(ctx context.Context, kind, command, dir string) (Catalog, error) {
 	return cat, err
 }
 
-// printedRows runs command to its end and returns the lines row matches. The
+// PrintedRows runs command to its end and returns the lines row matches. The
 // other lines are what it said, which name the failure when it exits nonzero.
-func printedRows(ctx context.Context, command, dir string, row *regexp.Regexp) ([]string, error) {
-	proc, err := start(command, dir, true)
+func PrintedRows(ctx context.Context, command, dir string, row *regexp.Regexp) ([]string, error) {
+	proc, err := Start(command, dir, true)
 	if err != nil {
 		return nil, err
 	}
-	defer proc.stop()
+	defer proc.Stop()
 	var rows, said []string
 	for {
 		select {
@@ -96,9 +83,9 @@ func printedRows(ctx context.Context, command, dir string, row *regexp.Regexp) (
 	}
 }
 
-// process runs in a group of its own, so the servers and MCP children it
-// starts leave with it.
-type process struct {
+// Process is a CLI asked for its catalog. It runs in a group of its own, so
+// the servers and MCP children it starts leave with it.
+type Process struct {
 	cmd      *exec.Cmd
 	tree     tree
 	stdin    io.WriteCloser
@@ -112,33 +99,33 @@ type process struct {
 // running lets a caller exiting mid-answer stop CLIs its signals never reach.
 var running = struct {
 	sync.Mutex
-	procs map[*process]struct{}
-}{procs: map[*process]struct{}{}}
+	procs map[*Process]struct{}
+}{procs: map[*Process]struct{}{}}
 
 // StopAll ends every CLI still answering.
 func StopAll() {
 	running.Lock()
-	procs := make([]*process, 0, len(running.procs))
+	procs := make([]*Process, 0, len(running.procs))
 	for proc := range running.procs {
 		procs = append(procs, proc)
 	}
 	running.Unlock()
 	for _, proc := range procs {
-		proc.stop()
+		proc.Stop()
 	}
 }
 
-// start reads a server's stderr too, since it may announce its address there.
-func start(command, dir string, server bool, env ...string) (*process, error) {
+// Start reads a server's stderr too, since it may announce its address there.
+func Start(command, dir string, server bool, env ...string) (*Process, error) {
 	fields := strings.Fields(command)
 	if len(fields) == 0 {
 		return nil, errors.New("empty catalog command")
 	}
-	return startArgs(fields[0], fields[1:], dir, server, env...)
+	return StartArgs(fields[0], fields[1:], dir, server, env...)
 }
 
-// startArgs is start for a program path that may itself hold a space.
-func startArgs(name string, args []string, dir string, server bool, env ...string) (*process, error) {
+// StartArgs is Start for a program path that may itself hold a space.
+func StartArgs(name string, args []string, dir string, server bool, env ...string) (*Process, error) {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
@@ -163,7 +150,7 @@ func startArgs(name string, args []string, dir string, server bool, env ...strin
 		_ = cmd.Wait()
 		return nil, err
 	}
-	proc := &process{cmd: cmd, tree: tree, stdin: stdin, lines: make(chan []byte, 64), quit: make(chan struct{}), exited: make(chan struct{})}
+	proc := &Process{cmd: cmd, tree: tree, stdin: stdin, lines: make(chan []byte, 64), quit: make(chan struct{}), exited: make(chan struct{})}
 	running.Lock()
 	running.procs[proc] = struct{}{}
 	running.Unlock()
@@ -171,7 +158,7 @@ func startArgs(name string, args []string, dir string, server bool, env ...strin
 	return proc, nil
 }
 
-func (p *process) readLines(out *bufio.Reader) {
+func (p *Process) readLines(out *bufio.Reader) {
 	for {
 		line, err := out.ReadBytes('\n')
 		if len(line) > 0 {
@@ -189,7 +176,7 @@ func (p *process) readLines(out *bufio.Reader) {
 	}
 }
 
-func (p *process) next(ctx context.Context) ([]byte, error) {
+func (p *Process) Next(ctx context.Context) ([]byte, error) {
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -204,12 +191,12 @@ func (p *process) next(ctx context.Context) ([]byte, error) {
 	}
 }
 
-func (p *process) send(line []byte) error {
+func (p *Process) Send(line []byte) error {
 	_, err := p.stdin.Write(append(line, '\n'))
 	return err
 }
 
-func (p *process) stop() {
+func (p *Process) Stop() {
 	p.stopOnce.Do(func() {
 		close(p.quit)
 		_ = p.stdin.Close()
@@ -227,14 +214,14 @@ func (p *process) stop() {
 }
 
 // awaitExit is bounded, since a child that left the tree can hold stdout open.
-func (p *process) awaitExit() {
+func (p *Process) awaitExit() {
 	select {
 	case <-p.exited:
 	case <-time.After(2 * time.Second):
 	}
 }
 
-// secret keeps other local processes off a server this package starts.
-func secret() string {
+// Secret keeps other local processes off a server this package starts.
+func Secret() string {
 	return rand.Text()
 }

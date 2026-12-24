@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/app"
 	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/cli"
@@ -332,11 +333,15 @@ var callerAncestry = sessionFromAncestry
 // seen is false when the ancestry cannot be read, including every failure,
 // so the other ways to identify the caller still get their turn.
 func sessionFromAncestry() (id string, seen bool) {
+	cfg, err := clis.Default()
+	if err != nil {
+		return "", false
+	}
 	driver, err := tmux.New()
 	if err != nil {
 		return "", false
 	}
-	id, seen, err = driver.SessionOfProcess(os.Getpid(), os.Getppid())
+	id, seen, err = driver.SessionOfProcess(os.Getpid(), os.Getppid(), cfg.Daemons())
 	if err != nil {
 		return "", false
 	}

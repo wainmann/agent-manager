@@ -3,7 +3,6 @@ package execution
 import (
 	"database/sql"
 	"fmt"
-	"github.com/YoanWai/agent-manager/internal/testenv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 
 	"github.com/google/uuid"
@@ -98,7 +98,7 @@ func (p *twoManagers) spawnReady(t *testing.T) store.Session {
 	t.Helper()
 	id := uuid.NewString()[:8]
 	tool := p.cfg.CLIs["ready-tool"]
-	plan := launch.Assemble("ready-tool", tool, "", false, false)
+	plan := launch.Assemble(tool, "", false, false)
 	cwd := t.TempDir()
 	command, env, _, err := launch.Environment(p.hooks, "ready-tool", tool, plan.Command, id, cwd, time.Time{}, nil)
 	testenv.Must(t, err)

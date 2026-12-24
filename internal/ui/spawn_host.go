@@ -33,7 +33,7 @@ func (m *Model) spawnHost() spawnHost { return spawnHost{m: m} }
 func (h spawnHost) ChoiceCaps(toolName string) spawn.Caps {
 	tool := h.m.services.cfg.CLIs[toolName]
 	return spawn.Caps{
-		Catalog:  tool.Catalog != "",
+		Catalog:  tool.Models != nil,
 		Profiles: tool.ProfileArgs != "",
 		Models:   tool.ModelArgs != "" || tool.ModelEnv != "",
 		Efforts:  tool.EffortArgs != "",

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -171,7 +171,7 @@ func TestManualThemeCycleDisablesAuto(t *testing.T) {
 }
 
 func TestGlyphModesCoverEveryBuiltinTool(t *testing.T) {
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	testenv.Must(t, err)
 	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced, presentation.GlyphModeNerd} {
 		t.Run(string(mode), func(t *testing.T) {

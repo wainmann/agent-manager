@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/status"
 )
 
@@ -50,7 +50,7 @@ func (r markerRules) ParksItsCaret() bool { return r.placeholder != "" }
 func (markerRules) EmptyShellPromptAtCaret(string, int) bool { return false }
 
 func TestCaretAtPromptHeadRecognizesEmptyShellPrompt(t *testing.T) {
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		t.Fatal(err)
 	}

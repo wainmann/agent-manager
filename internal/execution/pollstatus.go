@@ -68,7 +68,7 @@ func (p *Runner) paneVerdict(sess store.Session, pane string, agentAlive bool, p
 		regionHash = hashString(p.engine.RegionContent(sess.Tool, region))
 		paneHashes[sess.ID] = regionHash
 	}
-	if p.statusSources[sess.Tool] == hooks.StatusSourceClaude {
+	if p.clis[sess.Tool].StatusHooks != nil {
 		if !agentAlive {
 			// The agent died without its SessionEnd cleanup hook
 			// (crash, SIGKILL); a stale file must not mask the pane.

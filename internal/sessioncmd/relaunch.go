@@ -19,11 +19,12 @@ import (
 )
 
 func SnapshotRelaunch(st *store.Store, sess store.Session, tool config.CLI, agentSessionID string) error {
-	if agentSessionID != "" || tool.SessionStore == "" {
+	if agentSessionID != "" || tool.Conversations == nil {
 		return nil
 	}
-	snapshot, ok := agentsession.Snapshot(tool.SessionStore, sess.Cwd)
-	if !ok {
+	snapshot, err := tool.Conversations.Snapshot(agentsession.ManagerEnv, sess.Cwd, "")
+	if err != nil {
+		// A nil snapshot has the recapture refuse rather than guess.
 		snapshot = nil
 	}
 	return st.SetRelaunchSnapshot(sess.ID, snapshot)
@@ -118,7 +119,7 @@ func RelaunchInPane(driver *tmux.Driver, st *store.Store, hookManager *hooks.Man
 	if running {
 		return store.Session{}, "", fmt.Errorf("session %s is still running; revive brings back an agent that exited", sess.Name)
 	}
-	if sess, err = settleBeforeRevive(st, hookManager, sess, tool.SessionReport, false); err != nil {
+	if sess, err = settleBeforeRevive(st, hookManager, sess, tool, false); err != nil {
 		return store.Session{}, "", err
 	}
 	conversation := override.conversation(sess.AgentSessionID)

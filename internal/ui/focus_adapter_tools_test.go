@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/testenv"
@@ -56,7 +57,7 @@ var builtinKeyModes = map[string]struct {
 // send them as Enter and submit the prompt. Each built-in CLI is accounted for
 // by the key mode its pane was seen in.
 func TestFocusedModifiedEnterFollowsEachToolsKeyMode(t *testing.T) {
-	shipped, err := config.Default()
+	shipped, err := clis.Default()
 	if err != nil {
 		t.Fatalf("default config: %v", err)
 	}

@@ -18,6 +18,7 @@ import (
 
 type OutdatedToolError struct {
 	Binary            string
+	Install           deps.Recipe
 	Installed         string
 	Minimum           string
 	ManagedExternally bool
@@ -25,7 +26,7 @@ type OutdatedToolError struct {
 
 func (e OutdatedToolError) Error() string {
 	head := e.Binary + " " + e.Installed + " is older than " + e.Minimum + ", the oldest version agent-manager supports."
-	if command := deps.Command(e.Binary); command != "" && !e.ManagedExternally {
+	if command := e.Install.Command(e.Binary); command != "" && !e.ManagedExternally {
 		return head + " Update it with: " + command
 	}
 	return head + " Update it the way you installed it."
@@ -60,7 +61,7 @@ func CheckVersion(cli CLI) error {
 	if cli.MinimumVersion == "" || len(fields) == 0 {
 		return nil
 	}
-	if err := CheckInstalled(cli.Command); err != nil {
+	if err := cli.CheckInstalled(cli.Command); err != nil {
 		return err
 	}
 	binary := fields[0]
@@ -71,7 +72,7 @@ func CheckVersion(cli CLI) error {
 	if update.VersionWithin(installed, cli.MinimumVersion, "") {
 		return nil
 	}
-	return OutdatedToolError{Binary: binary, Installed: installed, Minimum: cli.MinimumVersion,
+	return OutdatedToolError{Binary: binary, Install: cli.Install, Installed: installed, Minimum: cli.MinimumVersion,
 		ManagedExternally: strings.HasPrefix(filepath.ToSlash(resolved), "/nix/store/")}
 }
 

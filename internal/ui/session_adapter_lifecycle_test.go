@@ -1419,7 +1419,7 @@ func TestRestartClearsCapturedConversationID(t *testing.T) {
 	// whatever flags the fake tools happen to carry.
 	tool := m.services.cfg.CLIs[sess.Tool]
 	tool.SessionIDFlag = ""
-	tool.SessionStore = "codex"
+	tool.Conversations = shippedCLI(t, "codex").Conversations
 	m.services.cfg.CLIs[sess.Tool] = tool
 
 	testenv.Must(t, m.services.store.SetAgentSessionID(sess.ID, "captured-conversation"))
@@ -2026,7 +2026,7 @@ func TestReviveStartsTheAgentAgainInALivePane(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		hooked.Command = testfixture.ModeCommand("cat-stdin")
 	}
-	hooked.StatusSource = "claude-hooks"
+	hooked.StatusHooks = shippedCLI(t, "claude").StatusHooks
 	m.services.cfg.CLIs[sess.Tool] = hooked
 	quitAgent(t, m, sess.ID)
 	if err := m.services.store.SetAcked(sess.ID, true); err != nil {

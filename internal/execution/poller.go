@@ -33,21 +33,18 @@ import (
 // updates keep landing in the store even while the TUI is suspended
 // inside a tmux attach. Consumers receive typed Result observations.
 type Runner struct {
-	store         *store.Store
-	inboxOwner    sessioncmd.InboxMaintenance
-	tmux          *tmux.Driver
-	engine        *status.Engine
-	hooks         *hooks.Manager
-	gitDrv        *git.Driver
-	statusSources map[string]string
-	sessionStores map[string]string
-	transcripts   map[string]transcriptTailCache
-	mcpStyles     map[string]string
-	reportStyles  map[string]string
-	shellTools    map[string]bool
-	binaries      ToolBinaries
-	interval      time.Duration
-	poke          chan struct{}
+	store       *store.Store
+	inboxOwner  sessioncmd.InboxMaintenance
+	tmux        *tmux.Driver
+	engine      *status.Engine
+	hooks       *hooks.Manager
+	gitDrv      *git.Driver
+	clis        map[string]config.CLI
+	transcripts map[string]transcriptTailCache
+	shellTools  map[string]bool
+	binaries    ToolBinaries
+	interval    time.Duration
+	poke        chan struct{}
 
 	mu              sync.Mutex
 	includeArchived bool

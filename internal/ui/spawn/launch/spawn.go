@@ -141,7 +141,7 @@ func Run(services Services, request Request) (Result, error) {
 		if err != nil {
 			return result, err
 		}
-		plan = launch.Assemble(request.ToolName, tool, request.Prompt, request.AutoNamed, proactive)
+		plan = launch.Assemble(tool, request.Prompt, request.AutoNamed, proactive)
 	}
 	result.Plan = &plan
 	var worktree *sessioncmd.WorktreeRequest

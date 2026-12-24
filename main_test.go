@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/app"
 	"github.com/YoanWai/agent-manager/internal/cli"
 	"github.com/YoanWai/agent-manager/internal/hooks"
@@ -609,6 +610,17 @@ func isolateTmux(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", tmpdir)
 }
 
+func clearConversationEnv(t *testing.T) {
+	t.Helper()
+	cfg, err := clis.Default()
+	testenv.Must(t, err)
+	for _, tool := range cfg.CLIs {
+		if tool.ConversationEnv != "" {
+			t.Setenv(tool.ConversationEnv, "")
+		}
+	}
+}
+
 // A process no managed pane started is no session's caller, though it
 // carries a session's variable and pane: Claude Code's daemon, started from
 // one session, hands both to the conversations it serves for every other.
@@ -642,7 +654,7 @@ func TestCallerSessionIgnoresWhatAProcessOutsideThePanesInherited(t *testing.T) 
 	t.Setenv("TMUX_PANE", pane)
 
 	t.Setenv(hooks.EnvSessionID, id)
-	t.Setenv(sessioncmd.EnvConversation, "")
+	clearConversationEnv(t)
 	if got := callerSession(t.TempDir()); got != "" {
 		t.Fatalf("callerSession outside every pane, with its variable and pane inherited = %q, want none", got)
 	}
@@ -729,7 +741,7 @@ func TestCallerSessionOutsideTmuxLeavesTheCommandToExplainIt(t *testing.T) {
 	t.Setenv(hooks.EnvSessionID, "")
 	t.Setenv("TMUX", "")
 	t.Setenv("TMUX_PANE", "")
-	t.Setenv(sessioncmd.EnvConversation, "")
+	clearConversationEnv(t)
 	if got := callerSession(t.TempDir()); got != "" {
 		t.Fatalf("callerSession outside tmux = %q, want empty", got)
 	}

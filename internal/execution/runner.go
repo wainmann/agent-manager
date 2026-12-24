@@ -7,7 +7,6 @@ import (
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
-	"github.com/YoanWai/agent-manager/internal/mcpreg"
 	"github.com/YoanWai/agent-manager/internal/notify"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -29,13 +28,10 @@ type Dependencies struct {
 }
 
 type Options struct {
-	StatusSources map[string]string
-	SessionStores map[string]string
-	MCPStyles     map[string]string
-	ReportStyles  map[string]string
-	ShellTools    map[string]bool
-	Binaries      ToolBinaries
-	Interval      time.Duration
+	CLIs       map[string]config.CLI
+	ShellTools map[string]bool
+	Binaries   ToolBinaries
+	Interval   time.Duration
 }
 
 type AgentStats struct {
@@ -103,8 +99,7 @@ func New(deps Dependencies, opts Options) *Runner {
 	return &Runner{
 		store: deps.Store, tmux: deps.TMux, engine: deps.Engine, hooks: deps.Hooks,
 		gitDrv: deps.Git, inboxOwner: inbox, notifyFn: notifyFn, events: deps.Events, takeFocus: deps.TakeFocus,
-		statusSources: opts.StatusSources, sessionStores: opts.SessionStores,
-		mcpStyles: opts.MCPStyles, reportStyles: opts.ReportStyles, shellTools: opts.ShellTools, binaries: opts.Binaries,
+		clis: opts.CLIs, shellTools: opts.ShellTools, binaries: opts.Binaries,
 		interval: interval, poke: make(chan struct{}, 1), paneHashes: map[string]uint64{}, turnMarks: map[string]turnMark{},
 		transcripts: map[string]transcriptTailCache{}, quietSince: map[string]quietTimer{}, waitingScreens: map[string]uint64{},
 		recaptureSeen: map[string]recaptureSighting{},
@@ -112,13 +107,7 @@ func New(deps Dependencies, opts Options) *Runner {
 }
 
 func OptionsFromConfig(cfg config.Config) Options {
-	opts := Options{Interval: config.PollInterval, StatusSources: map[string]string{}, SessionStores: map[string]string{}, MCPStyles: map[string]string{}, ReportStyles: map[string]string{}, ShellTools: map[string]bool{}, Binaries: NewToolBinaries(cfg)}
-	for name, tool := range cfg.CLIs {
-		opts.StatusSources[name] = tool.StatusSource
-		opts.SessionStores[name] = tool.SessionStore
-		opts.MCPStyles[name] = mcpreg.Style(name, tool.MCP)
-		opts.ReportStyles[name] = tool.SessionReport
-	}
+	opts := Options{Interval: config.PollInterval, CLIs: cfg.CLIs, ShellTools: map[string]bool{}, Binaries: NewToolBinaries(cfg)}
 	for name := range cfg.Tools {
 		opts.ShellTools[name] = true
 	}

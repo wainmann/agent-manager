@@ -534,7 +534,6 @@ func TestPollRetypesARowOntoTheCLIItsPaneRuns(t *testing.T) {
 	m.services.engine = engine
 	m.poller.dependencies.Engine = engine
 	m.poller.options.Binaries = execution.NewToolBinaries(m.services.cfg)
-	m.poller.options.StatusSources["tail-tool"] = ""
 
 	resetExecution(m)
 	createSessionOn(t, m, "swapped", "quietchat", t.TempDir())

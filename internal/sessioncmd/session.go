@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/git"
@@ -71,7 +72,7 @@ func NewSessionsWithBackend(backend *Backend, words Vocabulary) *Sessions {
 
 func newSessions(configDir string, words Vocabulary, newDriver func() (*tmux.Driver, error), newGit func() (*git.Driver, error)) *Sessions {
 	return &Sessions{
-		commands:    commands{configDir: configDir, words: words, newDriver: newDriver, loadConfig: config.Default},
+		commands:    commands{configDir: configDir, words: words, newDriver: newDriver, loadConfig: clis.Default},
 		newGit:      newGit,
 		loadCatalog: loadCatalog,
 	}

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/execution"
 	"github.com/YoanWai/agent-manager/internal/feed"
 	"github.com/YoanWai/agent-manager/internal/keybind"
@@ -915,7 +915,7 @@ func TestNewerReleaseOpensNoticesModal(t *testing.T) {
 
 func TestFeedArrivingDuringSetupWaitsForTheList(t *testing.T) {
 	m := footModel(t)
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	testenv.Must(t, err)
 	m.services.cfg = cfg
 	m.layout.width, m.layout.height = 100, 34

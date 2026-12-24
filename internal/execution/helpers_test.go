@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/hooks"
@@ -109,21 +110,23 @@ func buildModel(t *testing.T) *harness {
 	if _, err := exec.LookPath(tmux.Binary); err != nil {
 		t.Skip(tmux.Binary + " not installed")
 	}
+	builtin := builtinCLIs(t)
 	cfg := config.Config{
 		CLIs: map[string]config.CLI{
-			"claude": {Command: "cat", DefaultStatus: status.Idle},
+			"claude": {Adapter: config.Adapter{MCP: builtin["claude"].MCP}, Command: "cat", DefaultStatus: status.Idle},
 			// Parks the terminal cursor below its footer and paints the
 			// composer's caret itself, so the arrow step reads the
 			// placeholder instead of the cursor cell.
 			"command-code": {
+				Adapter:             config.Adapter{MCP: builtin["command-code"].MCP},
 				Command:             "cat",
 				DefaultStatus:       status.Idle,
 				ActivityCutoff:      "(?m)^❯",
 				ComposerPlaceholder: "Ask your question...",
 			},
 			"claude-hooked": {
+				Adapter:        config.Adapter{StatusHooks: builtin["claude"].StatusHooks},
 				Command:        `sh -c 'exec cat' --`,
-				StatusSource:   "claude-hooks",
 				DefaultStatus:  status.Idle,
 				ActivityCutoff: "(?m)^❯",
 				TurnEnd:        `^[✻✳✶✽✢·✦✧+*] \S+ for \d.*$`,
@@ -254,7 +257,7 @@ func buildModel(t *testing.T) *harness {
 			},
 		},
 	}
-	for _, frames := range composerFrames {
+	for _, frames := range composerFrames(t) {
 		for _, start := range []string{"composer-empty", "composer-draft-start"} {
 			cfg.CLIs[frames.replay(start)] = replayComposer(t, frames, start)
 		}
@@ -301,6 +304,18 @@ func buildModel(t *testing.T) *harness {
 	})
 	return h
 }
+func builtinCLIs(t *testing.T) map[string]config.CLI {
+	t.Helper()
+	cfg, err := clis.Default()
+	testenv.Must(t, err)
+	return cfg.CLIs
+}
+func reportThroughHooks(t *testing.T, h *harness, toolName string) {
+	t.Helper()
+	tool := h.poller.clis[toolName]
+	tool.StatusHooks = builtinCLIs(t)["claude"].StatusHooks
+	h.poller.clis[toolName] = tool
+}
 func (h *harness) refreshCmd() func() any {
 	return func() any { h.poller.SetInput(h.showArchived, ""); return testPollMessage(h.poller.Step()) }
 }
@@ -333,7 +348,7 @@ func (h *harness) spawnSession(toolName, name, dir, group, prompt string, autoNa
 			return err
 		}
 	}
-	plan := launch.Assemble(toolName, tool, prompt, autoNamed, false)
+	plan := launch.Assemble(tool, prompt, autoNamed, false)
 	command, env, _, err := launch.Environment(h.hooks, toolName, tool, plan.Command, id, dir, time.Time{}, nil)
 	if err != nil {
 		return err
@@ -591,7 +606,7 @@ func fakeClaude(t *testing.T, layout string, submit int) config.CLI {
 func fakeClaudeHooked(t *testing.T, delay int) config.CLI {
 	t.Helper()
 	tool := claudeStandIn(t, "2.1.335", fmt.Sprint(delay))
-	tool.StatusSource = hooks.StatusSourceClaude
+	tool.StatusHooks = builtinCLIs(t)["claude"].StatusHooks
 	return tool
 }
 
@@ -599,12 +614,10 @@ func fakeClaudeHooked(t *testing.T, delay int) config.CLI {
 // pane rules.
 func claudeStandIn(t *testing.T, release, args string) config.CLI {
 	t.Helper()
-	defaults, err := config.Default()
-	testenv.Must(t, err)
-	frames, err := filepath.Abs(filepath.Join("testdata", "claude", release))
+	frames, err := filepath.Abs(composerDir("claude", release))
 	testenv.Must(t, err)
 	command := fmt.Sprintf("sh %s %s %s", tmux.ShellQuote(filepath.Join(frames, "fake-claude.sh")), tmux.ShellQuote(frames), args)
-	return paneRules(defaults.CLIs["claude"], command)
+	return paneRules(builtinCLIs(t)["claude"], command)
 }
 
 // paneRules is a built-in tool's pane rules under a stand-in command. The
@@ -612,6 +625,7 @@ func claudeStandIn(t *testing.T, release, args string) config.CLI {
 // arguments, which no stand-in takes.
 func paneRules(tool config.CLI, command string) config.CLI {
 	return config.CLI{
+		Adapter:          config.Adapter{Screen: tool.Screen},
 		Command:          command,
 		DefaultStatus:    tool.DefaultStatus,
 		ActivityCutoff:   tool.ActivityCutoff,
@@ -627,29 +641,36 @@ func paneRules(tool config.CLI, command string) config.CLI {
 		BusyFooter:       tool.BusyFooter,
 		LimitLine:        tool.LimitLine,
 		MessageStart:     tool.MessageStart,
-		BlinkingMarker:   tool.BlinkingMarker,
 		ToolResult:       tool.ToolResult,
 		UserEcho:         tool.UserEcho,
-		Scrollbar:        tool.Scrollbar,
 		InputPlaceholder: tool.InputPlaceholder,
 		Rules:            tool.Rules,
 	}
 }
 
 // composerFrame names the composer frames captured from one release of a
-// built-in tool, under testdata/<tool>/<version>.
+// built-in tool, under clis/<tool>/testdata/composer/<version>.
 type composerFrame struct {
 	tool, version string
 }
 
-var composerFrames = []composerFrame{
-	{"claude", "2.1.335"},
-	{"codex", "0.167.0"},
-	{"gemini", "0.67.0"},
-	{"opencode", "2.2.5"},
-	{"antigravity", "1.5.22"},
-	{"pi", "1.8.0"},
-	{"copilot", "1.0.119"},
+func composerDir(tool, version string) string {
+	return filepath.Join("..", "..", "clis", tool, "testdata", "composer", version)
+}
+
+func composerFrames(t *testing.T) []composerFrame {
+	t.Helper()
+	captured, err := filepath.Glob(filepath.Join(composerDir("*", "*"), "carets"))
+	testenv.Must(t, err)
+	if len(captured) == 0 {
+		t.Fatal("no composer was captured to replay")
+	}
+	frames := make([]composerFrame, len(captured))
+	for i, carets := range captured {
+		release := filepath.Dir(carets)
+		frames[i] = composerFrame{tool: filepath.Base(filepath.Join(release, "..", "..", "..")), version: filepath.Base(release)}
+	}
+	return frames
 }
 
 // claudeNoColor holds Claude Code's composer as it draws it under NO_COLOR,
@@ -665,13 +686,11 @@ func (f composerFrame) replay(start string) string {
 // rules, starting on the frame start.
 func replayComposer(t *testing.T, frames composerFrame, start string) config.CLI {
 	t.Helper()
-	defaults, err := config.Default()
-	testenv.Must(t, err)
-	dir, err := filepath.Abs(filepath.Join("testdata", frames.tool, frames.version))
+	dir, err := filepath.Abs(composerDir(frames.tool, frames.version))
 	testenv.Must(t, err)
 	script, err := filepath.Abs(filepath.Join("testdata", "replay-composer.sh"))
 	testenv.Must(t, err)
-	return paneRules(defaults.CLIs[frames.tool], fmt.Sprintf("sh %s %s %s", tmux.ShellQuote(script), tmux.ShellQuote(dir), start))
+	return paneRules(builtinCLIs(t)[frames.tool], fmt.Sprintf("sh %s %s %s", tmux.ShellQuote(script), tmux.ShellQuote(dir), start))
 }
 
 func TestReplayComposerReadsAByteStream(t *testing.T) {
@@ -685,7 +704,7 @@ func TestReplayComposerReadsAByteStream(t *testing.T) {
 			testenv.Must(t, os.WriteFile(filepath.Join(dir, "dd"), []byte(command), 0o755))
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "sh", "testdata/replay-composer.sh", "testdata/pi/1.8.0", "composer-empty")
+			cmd := exec.CommandContext(ctx, "sh", "testdata/replay-composer.sh", composerDir("pi", "1.8.0"), "composer-empty")
 			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			cmd.Stdin = strings.NewReader("\x1b[200~hello\rworld\x1b[201~\r\r")
 			var output, stderr bytes.Buffer

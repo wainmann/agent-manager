@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
@@ -311,7 +312,7 @@ func TestOpenForkRequiresConfiguredCommandAndConversationID(t *testing.T) {
 // Every fork_command the manager ships has to satisfy its own validator, so
 // a placeholder can never outrun the session store that resolves it.
 func TestShippedForkCommandsValidate(t *testing.T) {
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	testenv.Must(t, err)
 	if len(cfg.CLIs) < 6 {
 		t.Fatalf("built-in tools = %d, expected every shipped CLI", len(cfg.CLIs))
@@ -326,6 +327,9 @@ func TestShippedForkCommandsValidate(t *testing.T) {
 		if err := uiapply.ValidateForkSource(name, tool, source); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+		if tool.ForkKeys != "" && tool.Forks == nil {
+			t.Errorf("%s: fork_keys with no Forks to read back the fork they make", name)
+		}
 	}
 	if forkable == 0 {
 		t.Fatal("no shipped tool defines a fork_command")
@@ -333,7 +337,7 @@ func TestShippedForkCommandsValidate(t *testing.T) {
 }
 
 // {session_file} only resolves for a store that keeps conversations in a
-// file. A tool without one would otherwise fork against a gemini path.
+// file.
 func TestOpenForkRejectsSessionFileWithoutAFileBackedStore(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()
@@ -349,16 +353,9 @@ func TestOpenForkRejectsSessionFileWithoutAFileBackedStore(t *testing.T) {
 	loadStoredRows(t, m)
 	m.selectSessionRow(t, "source")
 
-	previousResolver := uiapply.ForkSessionFile
-	uiapply.ForkSessionFile = func(sessionStore, id string) (string, error) {
-		t.Errorf("resolver called for session store %q, id %q", sessionStore, id)
-		return "", nil
-	}
-	t.Cleanup(func() { uiapply.ForkSessionFile = previousResolver })
-
 	tool := m.services.cfg.CLIs["claude"]
-	if tool.SessionStore != "" {
-		t.Fatalf("claude session_store = %q, want empty", tool.SessionStore)
+	if tool.SessionFile != nil {
+		t.Fatal("claude resolves a session file, want it to have none")
 	}
 	tool.ForkCommand = "claude --session-file {session_file}"
 	m.services.cfg.CLIs["claude"] = tool
@@ -369,8 +366,8 @@ func TestOpenForkRejectsSessionFileWithoutAFileBackedStore(t *testing.T) {
 		t.Fatal("fork opened for a tool whose store keeps no session file")
 	}
 	if !strings.Contains(m.errBar.text, "{session_file}") ||
-		!strings.Contains(m.errBar.text, `session_store = "gemini"`) {
-		t.Fatalf("err = %q, want it to name the placeholder and the store it needs", m.errBar.text)
+		!strings.Contains(m.errBar.text, "its folder does not say where that file is") {
+		t.Fatalf("err = %q, want it to name the placeholder and what it needs", m.errBar.text)
 	}
 }
 
@@ -419,7 +416,6 @@ func TestForkAgentSessionIDFollowsNewIDPlaceholder(t *testing.T) {
 
 			tool := m.services.cfg.CLIs[tc.tool]
 			tool.ForkCommand = tc.forkCmd
-			tool.MCP = "none"
 			m.services.cfg.CLIs[tc.tool] = tool
 
 			m.openFork()
@@ -472,7 +468,8 @@ func TestForkOpencodeOpensTheCopyItsStoreMade(t *testing.T) {
 	loadStoredRows(t, m)
 	m.selectSessionRow(t, "source")
 	argsFile := filepath.Join(t.TempDir(), "fork-args")
-	m.services.cfg.CLIs["opencode"] = config.CLI{SessionStore: "opencode", ForkCommand: captureArgsCommand(argsFile, "{new_id}"), MCP: "none"}
+	opencode := shippedCLI(t, "opencode")
+	m.services.cfg.CLIs["opencode"] = config.CLI{ForkCommand: captureArgsCommand(argsFile, "{new_id}"), Adapter: config.Adapter{Conversations: opencode.Conversations, Fork: opencode.Fork}}
 
 	m.openFork()
 	if m.errBar.text != "" {
@@ -541,23 +538,16 @@ func TestForkGeminiResolvesSessionFile(t *testing.T) {
 	m.selectSessionRow(t, "source")
 
 	const sourceFile = "/store/gemini/session-source.jsonl"
-	previousResolver := uiapply.ForkSessionFile
-	uiapply.ForkSessionFile = func(sessionStore, id string) (string, error) {
-		if sessionStore != "gemini" {
-			t.Errorf("resolver session store = %q, want gemini", sessionStore)
-		}
+	argsFile := filepath.Join(t.TempDir(), "fork-args")
+	tool := m.services.cfg.CLIs["gemini"]
+	tool.ForkCommand = captureArgsCommand(argsFile, "{session_file}")
+	tool.Conversations = shippedCLI(t, "gemini").Conversations
+	tool.SessionFile = func(id string) (string, error) {
 		if id != source.AgentSessionID {
 			t.Errorf("resolver id = %q, want %q", id, source.AgentSessionID)
 		}
 		return sourceFile, nil
 	}
-	t.Cleanup(func() { uiapply.ForkSessionFile = previousResolver })
-
-	argsFile := filepath.Join(t.TempDir(), "fork-args")
-	tool := m.services.cfg.CLIs["gemini"]
-	tool.ForkCommand = captureArgsCommand(argsFile, "{session_file}")
-	tool.SessionStore = "gemini"
-	tool.MCP = "none"
 	m.services.cfg.CLIs["gemini"] = tool
 
 	m.openFork()
@@ -608,15 +598,12 @@ func TestForkGeminiResolverFailureReportsError(t *testing.T) {
 	loadStoredRows(t, m)
 	m.selectSessionRow(t, "source")
 
-	previousResolver := uiapply.ForkSessionFile
-	uiapply.ForkSessionFile = func(_, id string) (string, error) {
-		return "", fmt.Errorf("no gemini session file found for conversation %s", id)
-	}
-	t.Cleanup(func() { uiapply.ForkSessionFile = previousResolver })
-
 	tool := m.services.cfg.CLIs["gemini"]
 	tool.ForkCommand = "gemini --session-file {session_file}"
-	tool.SessionStore = "gemini"
+	tool.Conversations = shippedCLI(t, "gemini").Conversations
+	tool.SessionFile = func(id string) (string, error) {
+		return "", fmt.Errorf("no gemini session file found for conversation %s", id)
+	}
 	m.services.cfg.CLIs["gemini"] = tool
 
 	before := len(m.sessionRows())
@@ -679,8 +666,9 @@ func forkInSourceModel(t *testing.T) (*Model, store.Session, string) {
 	m.selectSessionRow(t, source.Name)
 
 	argsFile := filepath.Join(t.TempDir(), "fork-args")
+	muse := shippedCLI(t, "muse")
 	tool := m.services.cfg.CLIs[source.Tool]
-	tool.SessionStore = "muse"
+	tool.Conversations, tool.Forks = muse.Conversations, muse.Forks
 	tool.ForkKeys = "/fork"
 	tool.ForkCommand = captureArgsCommand(argsFile, "{new_id}")
 	m.services.cfg.CLIs[source.Tool] = tool
@@ -988,23 +976,18 @@ func TestForkUpdateReturnsWhileWorkerIsBlocked(t *testing.T) {
 	}
 	m.rebuildRows()
 	m.selectSessionRow(t, "source")
-	tool := m.services.cfg.CLIs["claude"]
-	tool.SessionStore = "gemini"
-	tool.ForkCommand = "cat {session_file}; cat"
-	m.services.cfg.CLIs["claude"] = tool
-
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var signal sync.Once
-	original := uiapply.ForkSessionFile
-	uiapply.ForkSessionFile = func(sessionStore, id string) (string, error) {
+	tool := m.services.cfg.CLIs["claude"]
+	tool.Conversations = shippedCLI(t, "gemini").Conversations
+	tool.SessionFile = func(string) (string, error) {
 		signal.Do(func() { close(started) })
 		<-release
 		return "/fork/session.jsonl", nil
 	}
-	defer func() {
-		uiapply.ForkSessionFile = original
-	}()
+	tool.ForkCommand = "cat {session_file}; cat"
+	m.services.cfg.CLIs["claude"] = tool
 
 	m, cmd := submitForkDialog(t, m, "file fork")
 	completed := make(chan tea.Msg, 1)

@@ -19,7 +19,7 @@ import (
 
 func TestSnapshotRelaunchClearsUnavailableAndSkipsKnownIDs(t *testing.T) {
 	h := newSessionHarness(t)
-	tool := config.CLI{SessionStore: "codex"}
+	tool := shippedCLI(t, "codex")
 	testenv.Must(t, h.store.SetRelaunchSnapshot(h.caller.ID, map[string]int64{"stale": 1}))
 	t.Setenv("CODEX_HOME", t.TempDir())
 	testenv.Must(t, SnapshotRelaunch(h.store, h.caller, tool, ""))

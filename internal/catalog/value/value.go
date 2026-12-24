@@ -2,7 +2,10 @@
 // profiles, without the processes that ask it.
 package value
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
 
 // Model is one model a CLI offers.
 type Model struct {
@@ -81,3 +84,6 @@ func Default(models []Model) (Model, bool) {
 	}
 	return Model{}, false
 }
+
+// Reader asks a CLI, started with command in dir, what it offers.
+type Reader func(ctx context.Context, command, dir string) (Catalog, error)

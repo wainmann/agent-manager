@@ -135,9 +135,9 @@ func (s *Sessions) Create(sessionID string, opts CreateSessionOptions) (Session,
 	if worktreeGit != nil {
 		worktree = &WorktreeRequest{Base: base, Fetch: fetchSetting != "off"}
 	}
-	plan := launch.Assemble(toolName, chosen, prompt, autoNamed, proactive)
+	plan := launch.Assemble(chosen, prompt, autoNamed, proactive)
 	if resume != "" {
-		plan = launch.AssembleResume(toolName, chosen, prompt, resume, autoNamed, proactive)
+		plan = launch.AssembleResume(chosen, prompt, resume, autoNamed, proactive)
 	}
 	launched, err := lifecycle.Spawn(SpawnRequest{
 		Session:  store.Session{ID: id, Name: name, Tool: toolName, Cwd: dir, Group: group, Choice: choice, Environment: environment, SpawnedBy: caller.ID},
@@ -183,7 +183,7 @@ func (r *runtime) resumable(req resumeRequest) (string, error) {
 		return "", err
 	}
 	env := agentsession.Env(launch.Variables(profile, req.tool))
-	saved, err := agentsession.Saved(req.tool.SessionStore, req.tool.SessionReport, resume, agentsession.Launch{Cwd: req.dir, Env: env, Profile: req.profile})
+	saved, err := req.tool.HasSaved(req.toolName, resume, agentsession.Launch{Cwd: req.dir, Env: env, Profile: req.profile})
 	if errors.Is(err, agentsession.ErrNoStore) {
 		return resume, nil
 	}

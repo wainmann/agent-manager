@@ -9,10 +9,10 @@ import (
 	"regexp"
 )
 
-// serverAddress returns announced's first group from the server's ready line.
-func serverAddress(ctx context.Context, proc *process, announced *regexp.Regexp) (string, error) {
+// ServerAddress returns announced's first group from the server's ready line.
+func ServerAddress(ctx context.Context, proc *Process, announced *regexp.Regexp) (string, error) {
 	for {
-		line, err := proc.next(ctx)
+		line, err := proc.Next(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -22,7 +22,7 @@ func serverAddress(ctx context.Context, proc *process, announced *regexp.Regexp)
 	}
 }
 
-func getJSON(ctx context.Context, url string, auth func(*http.Request), out any) error {
+func GetJSON(ctx context.Context, url string, auth func(*http.Request), out any) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err

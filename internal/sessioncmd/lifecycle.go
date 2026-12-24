@@ -399,7 +399,7 @@ func (l *Lifecycle) revive(sess store.Session, pane PaneSize, reason string, ove
 		relaunched.Status = status.Starting
 		return RelaunchResult{Session: relaunched, LaunchedAt: relaunched.AgentLaunchedAt, ReusedPane: true, Degraded: degraded(relaunched), Warning: warning}, nil
 	}
-	if sess, err = settleBeforeRevive(l.runtime.Store, l.runtime.Hooks, sess, tool.SessionReport, true); err != nil {
+	if sess, err = settleBeforeRevive(l.runtime.Store, l.runtime.Hooks, sess, tool, true); err != nil {
 		return RelaunchResult{}, err
 	}
 	tool = tool.WithChoice(sess.Choice)

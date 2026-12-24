@@ -2,7 +2,6 @@ package ui
 
 import (
 	"errors"
-	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,11 +11,11 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/config"
-	"github.com/YoanWai/agent-manager/internal/deps"
 	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/ui/composer"
 	uiinstall "github.com/YoanWai/agent-manager/internal/ui/launchhint/install"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
+	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -27,7 +26,7 @@ func TestCatalogIsReadFromTheKeptAnswer(t *testing.T) {
 	m := buildModel(t)
 	m.services.configDir = t.TempDir()
 	tool := m.services.cfg.CLIs["claude"]
-	tool.Catalog, tool.CatalogCommand, tool.ModelArgs = "claude", "sh", "--model {model}"
+	tool.Models, tool.CatalogCommand, tool.ModelArgs = shippedCLI(t, "claude").Models, "sh", "--model {model}"
 	m.services.cfg.CLIs["claude"] = tool
 	if _, err := os.Stat(filepath.Join(m.services.configDir, "catalogs")); err == nil {
 		t.Fatal("a fresh config dir holds catalogs")
@@ -51,7 +50,7 @@ func TestQuickTabReadsTheModelsOfTheCLIItLandsOn(t *testing.T) {
 	m := buildModel(t)
 	m.services.configDir = t.TempDir()
 	tool := m.services.cfg.CLIs["claude-hooked"]
-	tool.Catalog, tool.CatalogCommand, tool.ModelArgs = "claude", "sh", "--model {model}"
+	tool.Models, tool.CatalogCommand, tool.ModelArgs = shippedCLI(t, "claude").Models, "sh", "--model {model}"
 	m.services.cfg.CLIs["claude-hooked"] = tool
 	testenv.Must(t, catalog.Keep(m.services.configDir, "claude-hooked", tool, claudeAnswer))
 	m.openQuickMode()
@@ -113,11 +112,13 @@ func TestAnOlderCLIOpensTheUpdateDialogInsteadOfListingModels(t *testing.T) {
 	bin := t.TempDir()
 	testenv.Must(t, os.WriteFile(filepath.Join(bin, "pi"), []byte("#!/bin/sh\necho 0.84.2\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	pi := shippedCLI(t, "pi")
 	tool := config.CLI{
 		Command:        "pi",
-		Catalog:        "pi",
+		Install:        pi.Install,
 		CatalogCommand: "pi --mode rpc --no-session",
 		MinimumVersion: "0.84.3",
+		Adapter:        config.Adapter{Models: pi.Models},
 	}
 	m.services.cfg.CLIs["pi"] = tool
 	testenv.Must(t, catalog.Keep(m.services.configDir, "pi", tool, catalog.Catalog{Models: []catalog.Model{{ID: "kept"}}}))
@@ -127,7 +128,7 @@ func TestAnOlderCLIOpensTheUpdateDialogInsteadOfListingModels(t *testing.T) {
 
 	m.applyCmd(t, m.ensureCatalog("pi"))
 
-	if !hintOpen(m) || !hintFix(m).Update || hintFix(m).Command != deps.Command("pi") {
+	if !hintOpen(m) || !hintFix(m).Update || hintFix(m).Command != pi.Install.Command("pi") {
 		t.Fatalf("mode %v fix %+v catalog %+v", m.screenID(), hintFix(m), m.ledger.spawner.Catalogs["pi"])
 	}
 	if len(m.ledger.spawner.Catalogs["pi"].Cat.Models) != 0 {
@@ -148,11 +149,13 @@ func TestAnUpdatedCLIIsAskedAgainRightAway(t *testing.T) {
 	script := filepath.Join(bin, "pi")
 	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\necho 0.84.2\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	pi := shippedCLI(t, "pi")
 	tool := config.CLI{
 		Command:        "pi",
-		Catalog:        "pi",
+		Install:        pi.Install,
 		CatalogCommand: "pi --mode rpc --no-session",
 		MinimumVersion: "0.84.3",
+		Adapter:        config.Adapter{Models: pi.Models},
 	}
 	m.services.cfg.CLIs["pi"] = tool
 	kept := catalog.Catalog{Models: []catalog.Model{{ID: "kept"}}}
@@ -232,9 +235,9 @@ func TestAMissingCLIWithAFloorDoesNotOpenTheUpdateDialog(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	m.services.cfg.CLIs["pi"] = config.CLI{
 		Command:        "pi",
-		Catalog:        "pi",
 		CatalogCommand: "pi --mode rpc --no-session",
 		MinimumVersion: "0.84.3",
+		Adapter:        config.Adapter{Models: shippedCLI(t, "pi").Models},
 	}
 
 	m.applyCmd(t, m.ensureCatalog("pi"))

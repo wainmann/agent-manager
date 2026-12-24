@@ -122,7 +122,7 @@ func TestATurnAnnouncedBeforeAFailedPassIsNotAnnouncedAgain(t *testing.T) {
 	m := buildModel(t)
 	drawer := m.cfg.CLIs["claude-hooked"]
 	drawer.Command = `sh -c 'stty -echo; while IFS= read -r f; do printf "\033[H\033[2J"; cat "$f"; done' --`
-	drawer.StatusSource = ""
+	drawer.StatusHooks = nil
 	drawer.UserEcho = "^❯ "
 	m.cfg.CLIs["claude-hooked"] = drawer
 	engine, err := status.NewEngine(m.cfg)

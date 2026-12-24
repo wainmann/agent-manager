@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	uirelease "github.com/YoanWai/agent-manager/internal/ui/notices/release"
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
@@ -100,14 +102,28 @@ func openTestStore(t *testing.T, path string) *store.Store {
 	return st
 }
 
+var shippedConfig = sync.OnceValues(clis.Default)
+
+func shippedCLI(t *testing.T, name string) config.CLI {
+	t.Helper()
+	cfg, err := shippedConfig()
+	testenv.Must(t, err)
+	cli, ok := cfg.CLIs[name]
+	if !ok {
+		t.Fatalf("no built-in CLI named %q", name)
+	}
+	return cli
+}
+
 func buildModelWithStorePath(t *testing.T, dbPath string) *Model {
 	t.Helper()
 	if _, err := exec.LookPath(tmux.Binary); err != nil {
 		t.Skip(tmux.Binary + " not installed")
 	}
+	claude := shippedCLI(t, "claude")
 	cfg := config.Config{
 		CLIs: map[string]config.CLI{
-			"claude": {Command: "cat", DefaultStatus: status.Idle},
+			"claude": {Command: "cat", DefaultStatus: status.Idle, Adapter: config.Adapter{MCP: claude.MCP}},
 			// Parks the terminal cursor below its footer and paints the
 			// composer's caret itself, so the arrow step reads the
 			// placeholder instead of the cursor cell.
@@ -119,7 +135,7 @@ func buildModelWithStorePath(t *testing.T, dbPath string) *Model {
 			},
 			"claude-hooked": {
 				Command:        `sh -c 'exec cat' --`,
-				StatusSource:   "claude-hooks",
+				Adapter:        config.Adapter{StatusHooks: claude.StatusHooks},
 				DefaultStatus:  status.Idle,
 				ActivityCutoff: "(?m)^❯",
 				TurnEnd:        `^[✻✳✶✽✢·✦✧+*] \S+ for \d.*$`,

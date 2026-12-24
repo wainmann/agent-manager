@@ -37,7 +37,7 @@ func (s *Sessions) Kill(sessionID, targetID string) (Session, error) {
 	// and no manager screen may be open to have followed it.
 	var followErr error
 	if tool, known := runtime.cfg.CLIs[target.Tool]; known && runtime.driver.Exists(target.ID) {
-		target, followErr = FollowConversation(runtime.store, lifecycle.runtime.Hooks, &conversation.Reader{}, target, tool.SessionReport)
+		target, followErr = FollowConversation(runtime.store, lifecycle.runtime.Hooks, &conversation.Reader{}, target, tool)
 	}
 	killed, err := lifecycle.Kill(target)
 	if err != nil {

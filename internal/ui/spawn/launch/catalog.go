@@ -42,7 +42,7 @@ type CatalogMsg struct {
 // since an answer takes up to seconds. It reports whether a read is due.
 func (s *State) EnsureCatalog(cfg config.Config, configDir, toolName string, now time.Time) (tea.Cmd, bool) {
 	tool := cfg.CLIs[toolName]
-	if tool.Catalog == "" {
+	if tool.Models == nil {
 		return nil, false
 	}
 	if s.Catalogs == nil {

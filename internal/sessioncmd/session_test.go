@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/git"
@@ -36,7 +37,7 @@ type sessionHarness struct {
 const sessionConfig = `[clis.echoer]
 command = "echo"
 revive_command = "echo resumed"
-catalog = "stand-in"
+catalog = "claude"
 model_args = "--model {model}"
 effort_args = "--effort {effort}"
 default_status = "idle"
@@ -112,6 +113,21 @@ command = ""
 default_status = "idle"
 `
 
+type standIn struct {
+	config.CLI
+	SessionStore  string `toml:"session_store"`
+	SessionReport string `toml:"session_report"`
+	MCP           string `toml:"mcp"`
+	Catalog       string `toml:"catalog"`
+}
+
+func shippedCLI(t *testing.T, name string) config.CLI {
+	t.Helper()
+	cfg, err := clis.Default()
+	testenv.Must(t, err)
+	return cfg.CLIs[name]
+}
+
 // testConfigLoader stands the document's tool blocks in for the built-in
 // CLIs, so a test gets a pane it can predict.
 func testConfigLoader(t *testing.T, doc string) func() (config.Config, error) {
@@ -120,15 +136,24 @@ func testConfigLoader(t *testing.T, doc string) func() (config.Config, error) {
 		doc = unwrapExecFixtures.Replace(doc)
 	}
 	var declared struct {
-		CLIs  map[string]config.CLI  `toml:"clis"`
+		CLIs  map[string]standIn     `toml:"clis"`
 		Tools map[string]config.Tool `toml:"tools"`
 	}
 	if _, err := toml.Decode(doc, &declared); err != nil {
 		t.Fatalf("decode the test tools: %v", err)
 	}
-	return func() (config.Config, error) {
-		return config.Config{CLIs: declared.CLIs, Tools: declared.Tools}, nil
+	shipped, err := clis.Default()
+	testenv.Must(t, err)
+	cfg := config.Config{CLIs: map[string]config.CLI{}, Tools: declared.Tools}
+	for name, stand := range declared.CLIs {
+		cli := stand.CLI
+		cli.Conversations = shipped.CLIs[stand.SessionStore].Conversations
+		cli.Follow = shipped.CLIs[stand.SessionReport].Follow
+		cli.MCP = shipped.CLIs[stand.MCP].MCP
+		cli.Models = shipped.CLIs[stand.Catalog].Models
+		cfg.CLIs[name] = cli
 	}
+	return func() (config.Config, error) { return cfg, nil }
 }
 
 // unwrapExecFixtures drops the sh -c wrapper a POSIX launch needs to exec a

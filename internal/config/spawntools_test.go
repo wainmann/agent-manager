@@ -7,13 +7,13 @@ import (
 
 func TestCLINamesOrder(t *testing.T) {
 	cfg := Config{CLIs: map[string]CLI{
-		"grok":     {Command: "grok"},
+		"grok":     {Command: "grok", Order: 4},
 		"muse":     {Command: "muse"},
-		"gemini":   {Command: "gemini"},
-		"codex":    {Command: "codex"},
-		"claude":   {Command: "claude"},
-		"opencode": {Command: "opencode"},
-		"pi":       {Command: "pi"},
+		"gemini":   {Command: "gemini", Order: 5},
+		"codex":    {Command: "codex", Order: 3},
+		"claude":   {Command: "claude", Order: 1},
+		"opencode": {Command: "opencode", Order: 2},
+		"pi":       {Command: "pi", Order: 6},
 		"zephyr":   {Command: "zephyr"},
 		"acme":     {Command: "acme"},
 	}, Tools: map[string]Tool{"terminal": {}}}
@@ -49,16 +49,18 @@ func TestDefaultCLIKeepsAnEnabledChoiceElseTakesTheFirstEnabled(t *testing.T) {
 	}
 }
 
-// Command Code's binary is cmd, which Windows resolves to cmd.exe, so it is
-// refused there and left out of the picker.
-func TestCommandCodeIsUnsupportedOnlyOnWindows(t *testing.T) {
+func TestNotOnWindowsRefusesTheCLIOnlyThere(t *testing.T) {
+	refused := CLI{NotOnWindows: "its binary is named cmd"}
 	for _, goos := range []string{"darwin", "linux", "windows"} {
-		err := checkSupported(goos, "command-code")
+		err := refused.checkSupported(goos, "acme")
 		if (err != nil) != (goos == "windows") {
-			t.Errorf("%s: checkSupported(command-code) = %v", goos, err)
+			t.Errorf("%s: checkSupported(acme) = %v", goos, err)
 		}
-		if err := checkSupported(goos, "claude"); err != nil {
-			t.Errorf("%s: checkSupported(claude) = %v", goos, err)
+		if err != nil && err.Error() != "acme is not supported on Windows: its binary is named cmd" {
+			t.Errorf("%s: checkSupported(acme) = %v, want the CLI and why", goos, err)
+		}
+		if err := (CLI{}).checkSupported(goos, "other"); err != nil {
+			t.Errorf("%s: checkSupported(other) = %v", goos, err)
 		}
 	}
 }

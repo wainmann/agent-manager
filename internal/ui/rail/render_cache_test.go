@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/YoanWai/agent-manager/internal/ui/theme"
@@ -151,7 +151,7 @@ func TestRenderCacheMenuAndProfiles(t *testing.T) {
 }
 
 func TestRenderCacheEveryToolAndEquivalentReconcile(t *testing.T) {
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		t.Fatal(err)
 	}

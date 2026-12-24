@@ -1,55 +1,53 @@
 package config
 
 import (
-	"errors"
-	"maps"
+	"cmp"
+	"fmt"
 	"runtime"
 	"slices"
-	"sort"
 )
-
-// cliDisplayOrder fixes the order CLIs appear in when creating a session and
-// when cycling the quick-spawn CLI. CLIs outside this list follow, sorted
-// alphabetically.
-var cliDisplayOrder = []string{"claude", "opencode", "codex", "grok", "gemini", "pi"}
 
 // CLINames is every configured agent CLI in picker order, leaving out a
 // CLI this OS cannot run.
 func (c Config) CLINames() []string {
 	names := make([]string, 0, len(c.CLIs))
-	for _, name := range slices.Sorted(maps.Keys(c.CLIs)) {
-		if checkSupported(runtime.GOOS, name) == nil {
+	for name, cli := range c.CLIs {
+		if cli.CheckSupported(name) == nil {
 			names = append(names, name)
 		}
 	}
-	rank := make(map[string]int, len(cliDisplayOrder))
-	for i, name := range cliDisplayOrder {
-		rank[name] = i
-	}
-	sort.Slice(names, func(i, j int) bool {
-		ri, iRanked := rank[names[i]]
-		rj, jRanked := rank[names[j]]
-		if iRanked && jRanked {
-			return ri < rj
+	slices.SortFunc(names, func(a, b string) int {
+		first, second := c.CLIs[a].Order, c.CLIs[b].Order
+		if (first == 0) != (second == 0) {
+			return cmp.Compare(second, first)
 		}
-		if iRanked != jRanked {
-			return iRanked
-		}
-		return names[i] < names[j]
+		return cmp.Or(cmp.Compare(first, second), cmp.Compare(a, b))
 	})
 	return names
 }
 
-// CheckSupported refuses a CLI this OS cannot run.
-func CheckSupported(name string) error {
-	return checkSupported(runtime.GOOS, name)
+// CheckSupported refuses a CLI this OS cannot run, by the name it is
+// configured under.
+func (cli CLI) CheckSupported(name string) error {
+	return cli.checkSupported(runtime.GOOS, name)
 }
 
-func checkSupported(goos, name string) error {
-	if goos == "windows" && name == "command-code" {
-		return errors.New("command-code is not supported on Windows: its binary is named cmd, which Windows resolves to cmd.exe")
+func (cli CLI) checkSupported(goos, name string) error {
+	if goos == "windows" && cli.NotOnWindows != "" {
+		return fmt.Errorf("%s is not supported on Windows: %s", name, cli.NotOnWindows)
 	}
 	return nil
+}
+
+// Daemons is how the arguments of each CLI's shared daemon begin.
+func (c Config) Daemons() [][]string {
+	var daemons [][]string
+	for _, cli := range c.CLIs {
+		if len(cli.Daemon) > 0 {
+			daemons = append(daemons, cli.Daemon)
+		}
+	}
+	return daemons
 }
 
 // EnabledCLIs is the create-session picker: configured CLIs minus any the

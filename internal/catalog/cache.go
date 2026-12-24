@@ -42,7 +42,7 @@ func Cached(configDir, toolName string, tool config.CLI) (Catalog, bool, bool) {
 // Refresh asks from the manager's own directory, so a session an interface
 // opens to answer never lands where a real session works.
 func Refresh(ctx context.Context, configDir, toolName string, tool config.CLI) (Catalog, error) {
-	if err := config.CheckInstalled(tool.CatalogCommand); err != nil {
+	if err := tool.CheckInstalled(tool.CatalogCommand); err != nil {
 		return Catalog{}, err
 	}
 	if err := config.CheckVersion(tool); err != nil {
@@ -52,7 +52,7 @@ func Refresh(ctx context.Context, configDir, toolName string, tool config.CLI) (
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return Catalog{}, err
 	}
-	cat, err := Fetch(ctx, tool.Catalog, tool.CatalogCommand, work)
+	cat, err := Fetch(ctx, tool.Models, tool.CatalogCommand, work)
 	if err != nil {
 		return Catalog{}, err
 	}

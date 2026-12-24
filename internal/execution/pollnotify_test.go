@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/notify"
@@ -387,9 +386,9 @@ func TestRefreshQuotesTheConversationFollowedThisPass(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	m := buildModel(t)
-	m.poller.reportStyles["claude-hooked"] = "claude"
 	testenv.Must(t, m.store.SetSetting(notifyFinishedSetting, "on"))
 	hooked := m.cfg.CLIs["claude-hooked"]
+	hooked.Transcript = builtinCLIs(t)["claude"].Transcript
 	if runtime.GOOS != "windows" {
 		hooked.Command = `sh -c 'exec cat' --`
 	}
@@ -402,7 +401,7 @@ func TestRefreshQuotesTheConversationFollowedThisPass(t *testing.T) {
 	testenv.Must(t, m.store.SetAgentSessionID(sess.ID, "old-conv"))
 	write := func(id, prompt string) {
 		t.Helper()
-		path, err := agentsession.ClaudeTranscriptPath(sess.Cwd, id)
+		path, err := hooked.Transcript.Path(sess.Cwd, id)
 		testenv.Must(t, err)
 		testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		line := `{"type":"user","message":{"content":[{"type":"text","text":"` + prompt + `"}]}}` + "\n"

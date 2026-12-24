@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -23,7 +23,7 @@ import (
 // the shell checks a value against the same choices the modal steps
 // through. A key with no row is one the shell alone sets.
 func SettingSpecs() ([]store.SettingSpec, error) {
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		return nil, err
 	}

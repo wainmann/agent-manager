@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -47,7 +48,7 @@ func TestValidateForkSourceRefusesWhatTheToolCannotDo(t *testing.T) {
 		"no command":       {config.CLI{}, "has no fork_command"},
 		"no placeholder":   {config.CLI{ForkCommand: "tool --fork latest"}, "must reference the source"},
 		"no conversation":  {config.CLI{ForkCommand: "tool {id}"}, "no captured conversation id"},
-		"session file":     {config.CLI{ForkCommand: "tool {session_file}"}, `session_store = "gemini"`},
+		"session file":     {config.CLI{ForkCommand: "tool {session_file}"}, "its folder does not say where that file is"},
 		"a working source": {config.CLI{ForkCommand: "tool {id}"}, ""},
 	} {
 		subject := source
@@ -183,6 +184,30 @@ func TestForkRefusesAWorkingDirectoryThatDied(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "working directory no longer exists") {
 		t.Fatalf("dead directory error = %v", err)
+	}
+}
+
+func TestNewForkIsTheOneTheEarlierListingLacked(t *testing.T) {
+	since := time.Now()
+	for name, tc := range map[string]struct {
+		recorded []string
+		err      error
+		want     string
+	}{
+		"a fork the earlier listing lacked": {recorded: []string{"busy-fork", "new-fork"}, want: "new-fork"},
+		"every fork known":                  {recorded: []string{"busy-fork"}},
+		"an unreadable store":               {recorded: []string{"new-fork"}, err: errors.New("unreadable")},
+	} {
+		tool := config.CLI{Adapter: config.Adapter{Forks: func(id string, from time.Time) ([]string, error) {
+			if id != "source" || !from.Equal(since.Add(-agentsession.ClockSlack)) {
+				t.Errorf("%s: forks asked of %q since %v", name, id, from)
+			}
+			return tc.recorded, tc.err
+		}}}
+		id, ok := newFork(tool, "source", since, []string{"busy-fork"})
+		if id != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s: newFork = %q, %v; want %q", name, id, ok, tc.want)
+		}
 	}
 }
 

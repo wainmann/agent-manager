@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/YoanWai/agent-manager/internal/ui/theme"
 	"github.com/charmbracelet/x/ansi"
@@ -13,7 +13,7 @@ import (
 )
 
 func TestContentMarksPreserveQuotedTextForEveryTool(t *testing.T) {
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	testenv.Must(t, err)
 	const text = "❯↳⌕⚙⚠✔✖↓■ ↵⌫🬹🬂🬨 ◂▸╭╮╰╯━╸┃┄▀▄▐▜▟▍▎▏▌║ 界e\u0301"
 	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {

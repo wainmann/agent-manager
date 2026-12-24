@@ -2,11 +2,13 @@
 package testenv
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -97,6 +99,42 @@ func IsolateAgentHome() (cleanup func(), err error) {
 		os.Unsetenv(key)
 	}
 	return func() { os.RemoveAll(home) }, nil
+}
+
+// SetHome points os.UserHomeDir at dir: it reads HOME on Unix and
+// USERPROFILE on Windows.
+func SetHome(t testing.TB, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
+// WriteFile writes a file last written at modTime, making its directory.
+func WriteFile(t testing.TB, path, content string, modTime time.Time) {
+	t.Helper()
+	Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	Must(t, os.WriteFile(path, []byte(content), 0o644))
+	Must(t, os.Chtimes(path, modTime, modTime))
+}
+
+// JSONString encodes s as a JSON string literal, so a Windows path's
+// backslashes survive in a hand-built record.
+func JSONString(s string) string {
+	data, _ := json.Marshal(s)
+	return string(data)
+}
+
+// FakeCLI puts an executable named name on PATH that runs script for every
+// invocation, and returns a directory to use as the hooks directory.
+func FakeCLI(t testing.TB, name, script string) string {
+	t.Helper()
+	SkipPOSIXShell(t)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	Must(t, os.Mkdir(bin, 0o755))
+	Must(t, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return dir
 }
 
 // Must fails the test at the caller's line when err is not nil.

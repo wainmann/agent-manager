@@ -3,11 +3,12 @@ package execution
 import (
 	"context"
 	"errors"
-	"github.com/YoanWai/agent-manager/internal/store"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/store"
 )
 
 func TestRunCancellationClosesResults(t *testing.T) {
