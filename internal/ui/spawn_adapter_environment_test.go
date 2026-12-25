@@ -425,6 +425,15 @@ func TestTheModelRowKeepsItsTextWhenItsProfileIsEdited(t *testing.T) {
 	wantFormModels(t, m, "typed at after it,", "beta")
 	typed("completed,", "beta", tea.KeyMsg{Type: tea.KeyTab})
 	wantPick(t, "completed,", formLaunch(t, m), spawn.Pick{Model: "beta"})
+
+	reading = edit("a third time")
+	typed("at a key that types nothing,", "", tea.KeyMsg{Type: tea.KeyHome})
+	wantPick(t, "at a key that types nothing,", formLaunch(t, m), spawn.Pick{Model: "beta"})
+	typed("emptied during the read,", "", key("x"), tea.KeyMsg{Type: tea.KeyBackspace})
+	wantPick(t, "emptied during the read,", formLaunch(t, m), spawn.Pick{})
+	settle(t, m, reading)
+	typed("emptied during the read, with the list in,", "")
+	wantPick(t, "emptied during the read, with the list in,", formLaunch(t, m), spawn.Pick{})
 }
 
 // The reason a CLI gives no list takes the model row over, so text left in it

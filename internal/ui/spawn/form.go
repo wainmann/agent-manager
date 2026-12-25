@@ -467,9 +467,14 @@ func (d *Form) handleModelKey(h FormHost, msg tea.KeyMsg) (tea.Cmd, bool) {
 		ch.filter, cmd = ch.filter.Update(msg)
 		return cmd, true
 	}
+	typed := ch.filter.Value()
 	ch.filter, cmd = ch.filter.Update(msg)
 	ch.filtering = true
 	if strings.TrimSpace(ch.filter.Value()) == "" {
+		if _, stands := ch.standing(); stands && typed != "" {
+			// An emptied row is the CLI's default, with a list or without.
+			ch.saved = nil
+		}
 		ch.pickModel(h, toolName, "")
 	}
 	ch.sugg = modelSuggest{open: true}
