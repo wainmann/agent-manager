@@ -173,12 +173,12 @@ func TestSessionsCreateAsksAgainBeforeRefusingAModelOnAKeptList(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	h := newSessionHarness(t)
 	dir := t.TempDir()
-	script := filepath.Join(dir, "cli")
-	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\ncd "+dir+"\necho x >> asks\necho p/free\n[ ! -e signed-in ] || echo p/paid\n[ ! -e broken ]\n"), 0o755))
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "listing-cli"), []byte("#!/bin/sh\ncd '"+dir+"'\necho x >> asks\necho p/free\n[ ! -e signed-in ] || echo p/paid\n[ ! -e broken ]\n"), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cfg, err := h.sessions.loadConfig()
 	testenv.Must(t, err)
 	tool := cfg.Tools["echoer"]
-	tool.Catalog, tool.CatalogCommand = "opencode", script
+	tool.Catalog, tool.CatalogCommand = "opencode", "listing-cli"
 	cfg.Tools["echoer"] = tool
 	h.sessions.loadCatalog = loadCatalog
 	spawn := func(step, model, refusal string, wantAsks int) {
