@@ -18,31 +18,37 @@ var mayName = map[string]string{
 	"internal/cli/cli.go":             "help text gives examples",
 	"internal/mcpserver/mcpserver.go": "tool descriptions give examples",
 	"internal/git/git.go":             "skips a directory a repository can hold",
+	"internal/ui/session/editor.go":   "Cursor is an editor too",
 	"internal/clitest/models.go":      "test helper",
 	"internal/testenv/testenv.go":     "test helper",
 	"internal/testfixture/fixture.go": "test helper",
 }
 
-// otherMeanings are names the code has another use for: the terminal's
-// cursor and the editor, and a command to run.
+// otherMeanings are names the code has another use for, the terminal's cursor
+// and a command to run, so only a string that holds nothing else counts.
 var otherMeanings = map[string]bool{"cursor": true, "cmd": true}
 
 var wordEdge = regexp.MustCompile(`([a-z0-9])([A-Z])|_`)
+
+func splitWords(text string) string { return wordEdge.ReplaceAllString(text, "$1 $2") }
 
 // A CLI named in shared code is a special case a new CLI would have to be
 // added to, so the shared code asks for a step by its field instead.
 func TestNoCLIIsNamedOutsideItsFolder(t *testing.T) {
 	cfg, err := Default()
 	testenv.Must(t, err)
-	var words []string
+	var names []string
+	gap := strings.NewReplacer("-", "[- ]?", " ", "[- ]?")
 	for name, cli := range cfg.CLIs {
-		for _, word := range []string{name, strings.Fields(cli.Command)[0]} {
-			if !otherMeanings[word] {
-				words = append(words, strings.ReplaceAll(word, "-", "[- ]?"))
+		for _, word := range []string{name, strings.Fields(cli.Command)[0], cli.Label} {
+			if otherMeanings[word] {
+				names = append(names, `"`+word+`"`)
+			} else {
+				names = append(names, `\b`+gap.Replace(splitWords(word))+`\b`)
 			}
 		}
 	}
-	named := regexp.MustCompile(`(?i)\b(?:` + strings.Join(words, "|") + `)\b`)
+	named := regexp.MustCompile(`(?i)` + strings.Join(names, "|"))
 	root, err := filepath.Abs("..")
 	testenv.Must(t, err)
 	found := map[string]bool{}
@@ -77,7 +83,7 @@ func TestNoCLIIsNamedOutsideItsFolder(t *testing.T) {
 			case *ast.Ident:
 				text = node.Name
 			}
-			name := named.FindString(wordEdge.ReplaceAllString(text, "$1 $2"))
+			name := named.FindString(splitWords(text))
 			if name == "" {
 				return true
 			}

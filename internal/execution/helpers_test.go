@@ -662,8 +662,8 @@ func composerFrames(t *testing.T) []composerFrame {
 	t.Helper()
 	captured, err := filepath.Glob(filepath.Join(composerDir("*", "*"), "carets"))
 	testenv.Must(t, err)
-	if len(captured) == 0 {
-		t.Fatal("no composer was captured to replay")
+	if len(captured) < 7 {
+		t.Fatalf("composers to replay = %q, want the seven captured so far", captured)
 	}
 	frames := make([]composerFrame, len(captured))
 	for i, carets := range captured {

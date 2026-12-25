@@ -19,14 +19,13 @@ from pathlib import Path
 
 from smoke import Sandbox, profile_dir
 
-BUILTIN_CLIS = ('antigravity', 'claude', 'command-code', 'codex', 'gemini',
-                'grok', 'hermes', 'muse', 'opencode', 'pi')
+ROOT = Path(__file__).resolve().parents[2]
 FAKE_CLI = 'command-code'
 FAKE_BIN = 'cmd'
-# [tools.*] blocks in config.toml only ignore builtins, so the fixture swap
-# must live on PATH, not in the file; hidden_tools keeps the pickers to the
-# two fixture tools.
-HIDDEN_TOOLS = [name for name in BUILTIN_CLIS if name != FAKE_CLI]
+# The stand-in takes the CLI's place on PATH, and hidden_tools keeps every
+# other CLI out of the pickers.
+HIDDEN_TOOLS = [folder.parent.name for folder in ROOT.glob('clis/*/cli.toml')
+                if folder.parent.name != FAKE_CLI]
 READY_MARKER = 'fixture-cli ready'
 SESSION_NAME = 'fixagent'
 
@@ -463,12 +462,11 @@ def main():
     parser.add_argument('--binary', type=Path, help='existing binary; otherwise build once before isolating HOME')
     parser.add_argument('--artifacts', type=Path, help='new output directory (always retained)')
     args = parser.parse_args()
-    root = Path(__file__).resolve().parents[2]
     artifacts = (args.artifacts or Path(tempfile.gettempdir()) / f'am-scenarios-{time.time_ns()}').resolve()
     started = time.monotonic()
     sandbox = Sandbox(artifacts)
     try:
-        binary = ensure_binary(root, artifacts, args.binary)
+        binary = ensure_binary(ROOT, artifacts, args.binary)
         scenario(sandbox, binary, args.glyph_mode)
         cleanup_errors = sandbox.close()
         if cleanup_errors:

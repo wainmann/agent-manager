@@ -19,10 +19,10 @@ func TestGeminiLogsTelemetryToAFileOfTheManagers(t *testing.T) {
 	target := clitest.Target(t)
 	testenv.WriteFile(t, target.TelemetryFile, "from an earlier launch", time.Now())
 	env := map[string]string{}
-	command, err := logTelemetry(target, "gemini --resume abc", env)
+	command, err := clitest.Load(t, CLI).Report(target, "gemini --resume abc", env)
 	follower := tmux.ShellQuote(clitest.OddExe) + " follow-telemetry --tool gemini --file " + tmux.ShellQuote(target.TelemetryFile) + " </dev/null >/dev/null 2>&1 & "
 	if err != nil || command != follower+"gemini --resume abc" {
-		t.Fatalf("logTelemetry = %q, %v; want the follower started beside the agent", command, err)
+		t.Fatalf("Report = %q, %v; want the follower started beside the agent", command, err)
 	}
 	want := map[string]string{
 		"GEMINI_TELEMETRY_ENABLED":        "true",
@@ -88,7 +88,7 @@ func TestGeminiKeepsTheUsersOwnTelemetry(t *testing.T) {
 			target := clitest.Target(t)
 			tc.setup(t, home, system, target.Cwd)
 			env := map[string]string{}
-			command, err := logTelemetry(target, "gemini", env)
+			command, err := clitest.Load(t, CLI).Report(target, "gemini", env)
 			testenv.Must(t, err)
 			if wired := env["GEMINI_TELEMETRY_OUTFILE"] != ""; wired != tc.wired {
 				t.Fatalf("wired = %v, want %v (env %v)", wired, tc.wired, env)

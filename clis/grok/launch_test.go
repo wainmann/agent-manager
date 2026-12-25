@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/YoanWai/agent-manager/internal/clitest"
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
@@ -112,8 +113,8 @@ func TestPrepareSetsTheTerminalTheme(t *testing.T) {
 				dir = t.TempDir()
 				t.Setenv("GROK_HOME", dir)
 			}
-			if _, err := prepare("grok"); err != nil {
-				t.Fatalf("prepare: %v", err)
+			if _, err := clitest.Load(t, CLI).Prepare("grok"); err != nil {
+				t.Fatalf("Prepare: %v", err)
 			}
 			written, err := os.ReadFile(filepath.Join(dir, "config.toml"))
 			if err != nil {
@@ -129,9 +130,9 @@ func TestPrepareSetsTheTerminalTheme(t *testing.T) {
 func TestPrepareKeepsGrokOffTheSharedLeader(t *testing.T) {
 	testenv.SetHome(t, t.TempDir())
 	t.Setenv("GROK_HOME", "")
-	command, err := prepare("grok --resume abc")
+	command, err := clitest.Load(t, CLI).Prepare("grok --resume abc")
 	if err != nil {
-		t.Fatalf("prepare: %v", err)
+		t.Fatalf("Prepare: %v", err)
 	}
 	if command != "grok --resume abc --no-leader" {
 		t.Fatalf("grok command = %q, want every launch line to force a local agent", command)
