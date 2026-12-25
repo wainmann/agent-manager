@@ -205,12 +205,14 @@ func helpSections(ctx Context) []helpSection {
 			{"esc", "close"},
 		}},
 		{title: titledWith("settings", list, mode, keybind.Settings), rows: [][2]string{
-			{presentation.NavigationLabel(mode, "↑↓ / wheel"), "pick a field"},
+			{presentation.NavigationLabel(mode, "↑↓ / wheel"), "pick a section or a field"},
 			{presentation.NavigationLabel(mode, "←→"), "change the value, including the set of symbols"},
 			{"click", "pick a field, click it again to change or run it"},
-			{"click once", "the docs, saved prompts and the symbols preview"},
-			{"↵", "run the field's action, like saved prompts or the docs"},
-			{"esc", "save and close"},
+			{"click once", "a section, the docs, saved prompts and the symbols preview"},
+			{"↵", "open a section, change the field or run its action"},
+			{presentation.GlyphsFor(mode).GroupClosedGlyph, "after a name: it opens a page of its own"},
+			{"?", "explain the selected line, and again to stop"},
+			{"esc", "back to the sections, then save and close"},
 		}},
 		{title: "saved prompts", rows: [][2]string{
 			{"n / ↵ / d", "new, edit, delete"},

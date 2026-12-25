@@ -626,7 +626,7 @@ func (m *Model) handleDiffFileChecked(msg editorFileCheckedMsg) (tea.Model, tea.
 
 func (m *Model) launchEditor(editor uisession.Launch, returnTo editorReturnTarget) (tea.Model, tea.Cmd) {
 	if editor.Command == nil {
-		m.reportErr("no editor found: pick one in Settings > editor")
+		m.reportErr("no editor found: pick one in Settings > Sessions > editor")
 		return m, nil
 	}
 	m.clearErr()

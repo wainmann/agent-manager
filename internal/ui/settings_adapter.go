@@ -86,16 +86,13 @@ func (m *Model) applySettingsResult(d *uisettings.State, result uisettings.Resul
 		if m.release.Applying {
 			return nil, false
 		}
-		if m.release.Latest != "" {
-			// A successful swap quits to exec the new build, so
-			// everything staged this visit must land first; the
-			// update command follows the save's completion.
-			m.release.Applying = true
-			m.applySettingsPrefs(d)
-			m.clearErr()
-			return m.captureSettingsSave(d, false, true), false
-		}
-		return nil, true
+		// A successful swap quits to exec the new build, so everything
+		// staged this visit must land first; the update command follows
+		// the save's completion.
+		m.release.Applying = true
+		m.applySettingsPrefs(d)
+		m.clearErr()
+		return m.captureSettingsSave(d, false, true), false
 	case uisettings.Save:
 		return nil, true
 	}
@@ -132,8 +129,11 @@ func (m *Model) runSettingsResult(d *uisettings.State, result uisettings.Result)
 }
 
 // leaveSettings saves what the card chose as it comes off the stack, by esc,
-// the save button or ctrl+c alike. Update starts the queued job.
+// the save hint or ctrl+c alike. Update starts the queued job.
 func (m *Model) leaveSettings(d *uisettings.State) {
+	if d.KeyPicker {
+		m.queueSettingsKeys(d)
+	}
 	m.applySettingsPrefs(d)
 	m.rebuildRows()
 	m.queueSettingsSave(d, true, false)
@@ -192,12 +192,19 @@ func (m *Model) captureHiddenSave(d *uisettings.State) tea.Cmd {
 // writes happen off the update path and a partial commit reconciles the
 // runtime to the store.
 func (m *Model) saveSettingsKeys(d *uisettings.State) tea.Cmd {
-	expectedSession, expectedList := m.settingsKeyTables()
-	request, ok := uipersist.KeysToSubmit(d.KeysToSave(expectedSession, expectedList))
-	if !ok {
+	if !m.queueSettingsKeys(d) {
 		return nil
 	}
-	return m.submitKeys(request)
+	return m.nextEffectCmd()
+}
+
+func (m *Model) queueSettingsKeys(d *uisettings.State) bool {
+	expectedSession, expectedList := m.settingsKeyTables()
+	request, ok := uipersist.KeysToSubmit(d.KeysToSave(expectedSession, expectedList))
+	if ok {
+		m.enqueueEffect(request, 0, false)
+	}
+	return ok
 }
 
 func (m *Model) settingsKeyTables() (keybind.Table, keybind.Table) {
@@ -221,11 +228,6 @@ func (m *Model) queuedKeys() []uipersist.KeysRequest {
 }
 
 func (m *Model) submitSettings(request uipersist.SaveRequest) tea.Cmd {
-	m.enqueueEffect(request, 0, false)
-	return m.nextEffectCmd()
-}
-
-func (m *Model) submitKeys(request uipersist.KeysRequest) tea.Cmd {
 	m.enqueueEffect(request, 0, false)
 	return m.nextEffectCmd()
 }
@@ -374,6 +376,15 @@ func (s effectServices) rebindSessions() error {
 		return err
 	}
 	return s.driver.EnsureBindings()
+}
+
+// refreshSessions puts the stored keys on the running sessions: their
+// bindings, their prefix and the hints in their status bar.
+func (s effectServices) refreshSessions() error {
+	if err := sessioncmd.ApplyBindingSettings(s.store, s.driver); err != nil {
+		return err
+	}
+	return refreshSessionUX(s.driver, s.store)
 }
 
 // mirrorFlag is the one place a two-way row meets its preferences field.
@@ -574,7 +585,7 @@ func (h settingsLoadHost) RebuildSettings(result uipersist.LoadResult, generatio
 		return uipersist.LoadOutcome{}
 	}
 	m.settings.Take(result)
-	field := card.State().Field
+	before := *card.State()
 	card.SetState(m.settings.FromCache(m.services.cfg, uitheme.Current().Name))
 	var follow tea.Cmd
 	// A manual theme the shell changed meanwhile repaints here, so esc
@@ -586,7 +597,7 @@ func (h settingsLoadHost) RebuildSettings(result uipersist.LoadResult, generatio
 		follow = m.syncPaneTheme()
 	}
 	card.State().MarkBaseline()
-	card.State().Field = field
+	card.State().StayAt(before)
 	return uipersist.LoadOutcome{Built: true, Follow: follow}
 }
 
@@ -629,9 +640,21 @@ func (h settingsLoadHost) SettleLoad(err error, follow tea.Cmd) tea.Cmd {
 // the manager's own state.
 type settingsSaveHost struct{ m *Model }
 
-func (h settingsSaveHost) ReportErr(text string) { h.m.reportErr(text) }
+func (h settingsSaveHost) ReportErr(text string) {
+	h.m.reportErr(text)
+	h.keepForQuit(text)
+}
 
-func (h settingsSaveHost) Caveat(text string) { h.m.reportErr(h.m.errBar.text + "; " + text) }
+func (h settingsSaveHost) Caveat(text string) {
+	h.m.reportErr(h.m.errBar.text + "; " + text)
+	h.keepForQuit(text)
+}
+
+func (h settingsSaveHost) keepForQuit(text string) {
+	if h.m.effects.Quitting {
+		h.m.effects.settingsErrs = append(h.m.effects.settingsErrs, text)
+	}
+}
 
 func (h settingsSaveHost) MirrorPrefs(values []uisettings.Readback) string {
 	return h.m.reconcileSettingsPrefs(values)
@@ -651,16 +674,12 @@ func (h settingsSaveHost) Update(staged bool) tea.Cmd {
 	return h.m.release.Apply()
 }
 
-// SaveKeys re-applies the saved tables to the sessions already running.
-func (h settingsSaveHost) SaveKeys(list, session keybind.Table, listChanged, sessionChanged bool) tea.Cmd {
-	m := h.m
+// SaveKeys takes the saved tables; the save's job put them on tmux.
+func (h settingsSaveHost) SaveKeys(list, session keybind.Table, listChanged, sessionChanged bool) {
 	if listChanged {
-		m.services.listKeys = list
+		h.m.services.listKeys = list
 	}
 	if sessionChanged {
-		m.services.keys = session
-		m.services.tmux.SetSessionKeys(session)
-		return func() tea.Msg { return m.refreshExistingSessionUX() }
+		h.m.services.keys = session
 	}
-	return nil
 }
