@@ -15,6 +15,7 @@ func CLI() (config.CLI, error) {
 	return config.ReadCLI(definition, config.Adapter{
 		Conversations: agentsession.Listing(conversations),
 		Models:        readModels,
+		Prepare:       prepare,
 		MCP:           addMCP,
 		Report:        addHooks,
 	})

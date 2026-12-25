@@ -12,6 +12,7 @@ func TestCodexDefaults(t *testing.T) {
 	cli, err := CLI()
 	testenv.Must(t, err)
 	clitest.WantField(t, "command", cli.Command, "codex")
+	clitest.WantField(t, "minimum_version", cli.MinimumVersion, "0.156.0")
 	clitest.WantField(t, "prompt_flag", cli.PromptFlag, "")
 	clitest.WantField(t, "session_id_flag", cli.SessionIDFlag, "")
 	clitest.WantField(t, "resume_by_id_command", cli.ResumeByIDCommand, "codex resume {id}")

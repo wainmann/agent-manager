@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -534,6 +535,32 @@ func TestFailedGroupRestoreReportsRollbackFailure(t *testing.T) {
 	}
 	if !h.driver.Exists(first.ID) || len(result.Sessions) != 1 || result.Sessions[0].Status != status.Starting || !result.Sessions[0].Archived {
 		t.Fatalf("rollback result hid running archived pane: %+v", result)
+	}
+}
+
+func TestRestartKeepsThePaneOfAnOutdatedCLI(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	h := newSessionHarness(t)
+	runtime := harnessRuntime(t, h)
+	lifecycle, err := NewLifecycle(runtime)
+	testenv.Must(t, err)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker", Prompt: "hold the line"})
+	testenv.Must(t, err)
+	sess, err := h.store.RequireSession(created.ID)
+	testenv.Must(t, err)
+	cli := filepath.Join(t.TempDir(), "old-cli")
+	testenv.Must(t, os.WriteFile(cli, []byte("#!/bin/sh\necho 'old-cli 0.1.0'\n"), 0o755))
+	tool := runtime.Config.CLIs[sess.Tool]
+	tool.Command, tool.MinimumVersion = cli, "9.0.0"
+	runtime.Config.CLIs[sess.Tool] = tool
+
+	_, err = lifecycle.Restart(sess, PaneSize{80, 24})
+	var outdated config.OutdatedToolError
+	if !errors.As(err, &outdated) {
+		t.Fatalf("Restart err = %v, want the outdated CLI refused", err)
+	}
+	if !h.driver.Exists(sess.ID) {
+		t.Fatal("a refused restart ended the running pane")
 	}
 }
 

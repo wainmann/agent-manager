@@ -1,6 +1,8 @@
 label = "Codex"
 command = "codex"
 icon = "\uEC81"
+# 0.156.0 is the first codex that takes --no-daemon.
+minimum_version = "0.156.0"
 # codex mints its own session id; capture it after launch and resume it
 resume_by_id_command = "codex resume {id}"
 resume_picker_command = "codex resume"

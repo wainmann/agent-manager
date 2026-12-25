@@ -7,6 +7,11 @@ import (
 	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
+func prepare(command string) (string, error) {
+	// The shared server runs every session's MCP server and hooks under the environment of the session that started it.
+	return command + " --no-daemon", nil
+}
+
 // addHooks adds session-scoped hooks for this launch only. Codex asks the
 // user to review a hook it has not seen before and keeps their answer by the
 // hook's content, so the handler is the same on every launch. SessionStart
