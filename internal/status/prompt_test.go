@@ -204,6 +204,7 @@ func TestComposerTellsADraftFromTheHint(t *testing.T) {
 		{"kiro draft", "kiro", []string{rule, "› draft text not sent"}, 1, true},
 		{"cursor faint hint under its painted caret, caret parked below", "cursor", []string{"  → " + inverse + "A" + reset + faint + "dd a follow-up — /plan to review and build" + reset, "", "  Auto", "", ""}, 4, false},
 		{"cursor draft, caret parked below", "cursor", []string{"  → fix the login bug", "", "  Auto", "", ""}, 4, true},
+		{"command-code draft opening on the hint's words", "command-code", []string{rule, "❯ Ask your question about this repository", rule}, 1, true},
 		{"command-code draft, caret parked below", "command-code", []string{rule, "❯ fix the login bug", rule, "  ? for shortcuts", "", ""}, 5, true},
 		{"caret below the captured rows of an empty composer", "claude", []string{rule, "❯\u00a0"}, 5, false},
 		{"caret below the captured rows of a parked draft", "command-code", []string{"❯ fix the login bug", "", "  ? for shortcuts"}, 6, true},
@@ -264,6 +265,67 @@ func TestComposerReadsTheCapturedPanes(t *testing.T) {
 			}
 			if got := ComposerHoldsDraft(engine, test.tool, strings.Join(rows, "\n"), caretY); got != test.want {
 				t.Fatalf("composer holds a draft = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestPlainPaneLeavesOutTheComposerHint(t *testing.T) {
+	cfg, err := config.Default()
+	testenv.Must(t, err)
+	engine, err := NewEngine(cfg)
+	testenv.Must(t, err)
+	const faint, inverse, reset = "\x1b[2m", "\x1b[7m", "\x1b[0m"
+	rule := strings.Repeat("─", 40)
+	below := 99
+	cases := []struct {
+		name, tool string
+		styled     []string
+		caretY     int
+		want       []string
+	}{
+		{"claude suggestion", "claude", []string{"❯ sent", rule, "❯\u00a0" + faint + "push the dotfiles commit" + reset, rule, "  footer"}, 2, []string{"❯ sent", rule, "❯", rule, "  footer"}},
+		{"claude suggestion in a stopped screen, which has no caret", "claude", []string{rule, "❯\u00a0" + faint + "push the dotfiles commit" + reset, rule, "  footer"}, below, []string{rule, "❯", rule, "  footer"}},
+		{"claude draft", "claude", []string{rule, "❯\u00a0push the dotfiles commit", rule}, 1, []string{rule, "❯\u00a0push the dotfiles commit", rule}},
+		{"claude line sent and not answered yet", "claude", []string{"❯ " + faint + "push it" + reset, "", ""}, 2, []string{"❯ push it", "", ""}},
+		{"cursor hint under its painted caret, caret parked below", "cursor", []string{"  → " + inverse + "A" + reset + faint + "dd a follow-up" + reset, "", "  Auto", "", ""}, 4, []string{"  →", "", "  Auto", "", ""}},
+		{"grok hint keeps the side of its box", "grok", []string{"  │ ❯ " + faint + "Ask" + reset + "   │"}, 0, []string{"  │ ❯       │"}},
+		{"command-code draft opening on the hint's words", "command-code", []string{rule, "❯ Ask your question about this repository", rule}, 1, []string{rule, "❯ Ask your question about this repository", rule}},
+		{"command-code hint, caret parked below", "command-code", []string{rule, "❯ Ask your question...", rule, "  ? for shortcuts", "", ""}, 5, []string{rule, "❯", rule, "  ? for shortcuts", "", ""}},
+		{"codex draft opening on the hint's words", "codex", []string{rule, "› Ask Codex to do anything about the login bug", rule}, 1, []string{rule, "› Ask Codex to do anything about the login bug", rule}},
+		{"claude sent prompt above output, with no composer", "claude", []string{"❯ " + faint + "push it" + reset, "", "⏺ Done."}, below, []string{"❯ push it", "", "⏺ Done."}},
+		{"claude sent prompt above output, caret parked on a blank row", "claude", []string{"❯ " + faint + "push it" + reset, "", "  ⏺ Done.", "", ""}, 4, []string{"❯ push it", "", "  ⏺ Done.", "", ""}},
+		{"opencode hint in a stopped screen", "opencode", []string{"  ┃  sent", "", "  ┃", "  ┃  Ask anything… \"Fix a TODO\"", "  ┃", "  ┃  Build · Claude", "  ╹▀▀▀", "  footer"}, below, []string{"  ┃  sent", "", "  ┃", "  ┃", "  ┃", "  ┃  Build · Claude", "  ╹▀▀▀", "  footer"}},
+		{"opencode draft in a stopped screen", "opencode", []string{"  ┃", "  ┃  fix the login bug", "  ┃", "  ┃  Build · Claude", "  ╹▀▀▀"}, below, []string{"  ┃", "  ┃  fix the login bug", "  ┃", "  ┃  Build · Claude", "  ╹▀▀▀"}},
+		{"opencode hint told by its words", "opencode", []string{"  ┃", "  ┃  Ask anything… \"Fix a TODO\"", "  ┃", "  ╹▀▀▀"}, 1, []string{"  ┃", "  ┃", "  ┃", "  ╹▀▀▀"}},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			got := WithoutComposerHint(engine, test.tool, strings.Join(test.styled, "\n"), test.caretY)
+			if want := strings.Join(test.want, "\n"); got != want {
+				t.Fatalf("plain pane = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// The frames keep their escapes: Claude Code 2.1.357 with its hint in an
+// empty composer, and with a line typed there.
+func TestPlainPaneOfTheCapturedClaudeComposer(t *testing.T) {
+	cfg, err := config.Default()
+	testenv.Must(t, err)
+	engine, err := NewEngine(cfg)
+	testenv.Must(t, err)
+	for frame, composer := range map[string]string{"hint.txt": "❯", "draft.txt": "❯\u00a0fix the login bug"} {
+		t.Run(frame, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("testdata", "claude", "2.1.357", frame))
+			testenv.Must(t, err)
+			styled := strings.TrimRight(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+			// The composer sits between its rule and the rule and footer under it.
+			caretY := strings.Count(styled, "\n") - 2
+			rows := strings.Split(WithoutComposerHint(engine, "claude", styled, caretY), "\n")
+			if rows[caretY] != composer {
+				t.Fatalf("composer row = %q, want %q", rows[caretY], composer)
 			}
 		})
 	}
