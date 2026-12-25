@@ -129,6 +129,11 @@ scoop bucket add yoanwai https://github.com/YoanWai/scoop-bucket
 scoop install yoanwai/agent-manager
 ```
 
+```powershell
+# winget（Windows）
+winget install --id YoanWai.AgentManager -e
+```
+
 全プラットフォーム向けのビルド済みバイナリは [Releases](https://github.com/wainmann/agent-manager/releases) にあります。依存関係、ダウンロードの検証、更新、アンインストールは [docs/install.md](docs/install.md) を参照してください。
 
 ## 使い方

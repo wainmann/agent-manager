@@ -98,15 +98,13 @@ scoop install yoanwai/agent-manager
 
 Installs the version published in [YoanWai/scoop-bucket](https://github.com/YoanWai/scoop-bucket), and Scoop installs psmux from the main bucket. The bucket is updated on its own, so it can lag the latest release. The zip and install script below install the current release. Install git and PowerShell 7 with `scoop install git pwsh` if they are missing.
 
-<!--
-winget is not listed yet. Each release opens a manifest PR to
-microsoft/winget-pkgs (the winget block in .goreleaser.yaml), and
-microsoft/winget-pkgs has no YoanWai.AgentManager until one merges.
-Open on 2026-11-03: microsoft/winget-pkgs#453457 (new package, 0.43.1)
-and microsoft/winget-pkgs#469116 (0.47.1).
-When the package is published, add it here and to the README install block:
+### winget
+
+```powershell
 winget install --id YoanWai.AgentManager -e
--->
+```
+
+Installs the version published in [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs/tree/master/manifests/y/YoanWai/AgentManager), and winget installs psmux with it. Each release opens a manifest pull request there, so winget can lag the latest release until that pull request is reviewed and merged. The zip and install script below install the current release. Install git and PowerShell 7 with `winget install --id Git.Git -e` and `winget install --id Microsoft.PowerShell -e` if they are missing.
 
 ### Download and verify the zip
 
