@@ -158,7 +158,7 @@ release or a user's sessions before.
 - **An agent CLI lives in its folder under `clis/`, and nowhere else.** Its
   `cli.toml` is the definition, and the Go files beside it are the steps only
   that CLI needs, which `cli.go` fills into `config.Adapter`. The rest of the
-  manager asks for a step by its field and never names a CLI
+  manager asks for a step by its field, and its code never names a CLI
   (`clis/clis_names_test.go` fails on one). A CLI that needs a step no field
   covers gets a new field there. `builtinTools` in `internal/config` holds the
   manager's own panes, such as the terminal. Both load on every start, so an

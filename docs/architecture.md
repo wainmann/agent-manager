@@ -12,7 +12,7 @@ invariants live in [AGENTS.md](../AGENTS.md).
 - `conversation.go`, `models.go`, `mcp.go`, `launch.go`, `screen.go`: those steps, and only the ones the CLI needs. A script the CLI loads sits beside them (`clis/pi/extension.ts`).
 - `testdata/`: captures of its screens and answers.
 
-`clis/clis.go` lists the folders in picker order. The code under `internal/` holds a `config.CLI` value and asks it for a step by its field: a nil field is a step that CLI does not have. No name of a CLI appears there outside help text, which `clis/clis_names_test.go` checks, so another CLI is a folder and a line in the list.
+`clis/clis.go` lists the folders in picker order. The code under `internal/` holds a `config.CLI` value and asks it for a step by its field: a nil field is a step that CLI does not have. `clis/clis_names_test.go` fails when code there names a CLI, and lists the few files that may, such as help text. So another CLI is a folder and a line in the list. A comment may name the CLI that a shared rule was measured on.
 
 Under `internal/`:
 

@@ -204,7 +204,7 @@ reviews:
     - path: "internal/config/**"
       instructions: |
         The form every CLI folder fills, and builtinTools, the manager's own
-        panes. No CLI is named here. A
+        panes. No code here names a CLI. A
         config.toml from an earlier release is read once, by the import in
         internal/store, for its editor and key tables. Flag any other read or
         write of that file. A default belongs in code.
