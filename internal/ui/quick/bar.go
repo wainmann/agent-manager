@@ -120,7 +120,13 @@ func (q *Bar) SetTools(names []string, index int) {
 	q.toolNames, q.toolIndex = names, index
 }
 
-func (q *Bar) RestartChoice(h spawn.ChoiceHost) { q.choice = spawn.NewChoice(h, q.Tool()) }
+// RestartChoice starts the choice over, closing a list open on the old one.
+func (q *Bar) RestartChoice(h Host) {
+	if q.picking != PickNone {
+		q.closePick(h)
+	}
+	q.choice = spawn.NewChoice(h, q.Tool())
+}
 
 func (q *Bar) Choice() *spawn.Choice { return &q.choice }
 

@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 )
 
-func readMuse(ctx context.Context, command, dir string) (Catalog, error) {
-	proc, err := start(command, dir, false)
+func readMuse(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error) {
+	proc, err := start(command, dir, false, vars)
 	if err != nil {
 		return Catalog{}, err
 	}

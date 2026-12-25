@@ -17,17 +17,17 @@ const opencodeSettling = "did not finish activating"
 const opencodeAsks = 3
 
 // `opencode models` names no default and no labels, so the picker shows ids.
-func readOpencode(ctx context.Context, command, dir string) (Catalog, error) {
+func readOpencode(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error) {
 	for ask := 1; ; ask++ {
-		cat, err := askOpencode(ctx, command, dir)
+		cat, err := askOpencode(ctx, command, dir, vars)
 		if err == nil || ask == opencodeAsks || !strings.Contains(err.Error(), opencodeSettling) {
 			return cat, err
 		}
 	}
 }
 
-func askOpencode(ctx context.Context, command, dir string) (Catalog, error) {
-	ids, err := printedRows(ctx, command, dir, opencodeModel)
+func askOpencode(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error) {
+	ids, err := printedRows(ctx, command, dir, vars, opencodeModel)
 	if err != nil {
 		return Catalog{}, err
 	}

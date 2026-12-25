@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -324,6 +325,43 @@ func TestHookWorkingYieldsWhenEscCutsTheTurnShort(t *testing.T) {
 	next := cut + "❯ Try again\n✻ Drizzling… (3s · thinking)\n" + composer
 	if got := deriveStatus(t, m, sess, next, true); got != status.Working {
 		t.Fatalf("a new turn under an older interrupt = %q, want working", got)
+	}
+}
+
+// SessionStart reports idle for a resumed conversation whatever it ended on,
+// so an open question or a dialog on its screen still waits on the user. An
+// interrupted turn does not, and neither does an old question under a launch
+// prompt the agent has yet to take.
+func TestHookIdleYieldsToAnOpenQuestion(t *testing.T) {
+	m := buildModel(t)
+	defaultEngine(t, m)
+	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+	resumed := store.Session{ID: "hooked-resumed", Tool: "claude", Status: status.Starting, LastPrompt: "Plan it.", AgentLaunchedAt: time.Now()}
+	prompted := store.Session{ID: "hooked-prompted", Tool: "claude", Status: status.Starting, LaunchPrompt: "Go on."}
+	writeHookStatus(t, m, resumed.ID, status.Idle)
+	writeHookStatus(t, m, prompted.ID, status.Idle)
+
+	composer := "────\n❯ \n────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+	note := "∷ Remote Control doesn’t show this conversation’s earlier messages on your other devices, because they may be\n" +
+		"  from a different account or organization.\n"
+	question := "❯ Plan it.\n⏺ The plan is ready. Shall I go on?\n\n✻ Baked for 9s · done 22:19\n"
+	dialog := "────\n  Ask · Pet\n\n  Cats or dogs?\n  ❯ 1. Cats\n    2. Dogs\n\n  enter to select · esc to cancel"
+	for _, tc := range []struct {
+		name, pane, want string
+		sess             store.Session
+	}{
+		{"question", question + composer, status.Waiting, resumed},
+		{"question over a notice", question + note + composer, status.Waiting, resumed},
+		{"no question", "❯ Plan it.\n⏺ The plan is ready.\n\n✻ Baked for 9s · done 22:19\n" + note + composer, status.Idle, resumed},
+		{"new session", " ▐▛███▛█   Claude Code v2.1.357\n" + composer, status.Idle, resumed},
+		{"interrupted turn", "❯ Plan it.\n  ⎿  Interrupted · What should Claude do instead?\n" + composer, status.Idle, resumed},
+		{"dialog", question + dialog, status.Waiting, resumed},
+		{"old question under a launch prompt", question + composer, status.Idle, prompted},
+		{"dialog before the launch prompt", question + dialog, status.Waiting, prompted},
+	} {
+		if got := deriveStatus(t, m, tc.sess, tc.pane, true); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
