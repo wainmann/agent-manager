@@ -32,7 +32,7 @@ func (m *Model) openQuickModeWithReader(reader uipersist.Reader) tea.Cmd {
 	}
 	names, index := m.cachedDefaultToolSelection()
 	if len(names) == 0 {
-		m.reportErr("no CLIs enabled: open settings (s), then CLIs, to turn some on")
+		m.reportErr("no CLIs enabled: open settings (s), then Sessions > CLIs, to turn some on")
 		return nil
 	}
 	input := textarea.New()

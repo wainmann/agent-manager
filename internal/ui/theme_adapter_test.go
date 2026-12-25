@@ -86,7 +86,7 @@ func TestThemeSwitchPushesPaneBackground(t *testing.T) {
 	t.Cleanup(func() { tmuxCmd(t, "set-option", "-gu", "window-style").Run() })
 
 	m.openSettings()
-	m.settingsCard().State().Field = uisettings.FieldTheme
+	m.settingsCard().State().Show(uisettings.FieldTheme)
 
 	light := uitheme.Palettes[uitheme.Index("solarized light")]
 	m.settingsCard().State().ThemeIndex = uitheme.Index("solarized light") - 1
@@ -130,7 +130,7 @@ func TestThemeAutoPersistsWithoutClobberingManualTheme(t *testing.T) {
 	if m.settingsCard().State().ThemeAuto {
 		t.Fatal("theme auto should default off")
 	}
-	m.settingsCard().State().Field = uisettings.FieldThemeAuto
+	m.settingsCard().State().Show(uisettings.FieldThemeAuto)
 	m.cycleSetting(1)
 	if !m.settingsCard().State().ThemeAuto {
 		t.Fatal("toggle should enable theme auto")
@@ -156,7 +156,7 @@ func TestManualThemeCycleDisablesAuto(t *testing.T) {
 	if !m.settingsCard().State().ThemeAuto {
 		t.Fatal("open should reflect the persisted auto toggle")
 	}
-	m.settingsCard().State().Field = uisettings.FieldTheme
+	m.settingsCard().State().Show(uisettings.FieldTheme)
 	m.cycleSetting(1)
 	if m.settingsCard().State().ThemeAuto {
 		t.Fatal("stepping the theme by hand should turn auto off")

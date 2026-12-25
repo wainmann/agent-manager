@@ -76,7 +76,7 @@ func TestZZShot(t *testing.T) {
 	case "settings":
 		m.push(newSettingsSurface(m, uisettings.State{
 			ToolNames: []string{"claude", "codex", "grok", "opencode"},
-			ToolIndex: 0, ThemeIndex: 1, Field: uisettings.FieldTheme, LayoutSplit: true,
+			ToolIndex: 0, ThemeIndex: 1, SectionOpen: true, Field: uisettings.FieldTheme, LayoutSplit: true,
 		}))
 		m.release.Version = "0.9.2"
 	case "help":

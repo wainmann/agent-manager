@@ -170,7 +170,7 @@ func TestSettingsReopensTheSetup(t *testing.T) {
 	m := buildModel(t)
 	m.layout.width, m.layout.height = 120, 36
 	m.openSettings()
-	m.settingsCard().State().Field = uisettings.FieldSetup
+	m.settingsCard().State().Show(uisettings.FieldSetup)
 	pressKeys(m, enterKey)
 	if !m.setupOpen() {
 		t.Fatalf("the setup row opened mode %v", m.screenID())
