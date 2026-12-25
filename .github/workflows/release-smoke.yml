@@ -4,6 +4,8 @@ run-name: Release smoke of ${{ inputs.tag }}
 # Checks the files people download, not a build of the same commit.
 # nightly.yml and release.yml dispatch it once their files are out.
 on:
+  push:
+    branches: [feat/release-binary-smoke-workflow]
   workflow_dispatch:
     inputs:
       tag:
@@ -38,10 +40,14 @@ jobs:
       - name: Install tmux
         if: runner.os == 'macOS'
         run: brew install tmux
+      - name: Compare the ps keywords
+        run: |
+          ps -eo pid,ppid,pgid,sid,stat,comm | head -3 || true
+          ps -eo pid,ppid,pgid,sess,stat,comm | head -3
       - name: Check the published build
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ inputs.tag || 'v0.51.0' }}
           PREVIOUS_TAG: ${{ inputs.previous_tag }}
         run: python3 tools/release-check/release_smoke.py --tag "$TAG" --previous-tag "$PREVIOUS_TAG" --artifacts "$RUNNER_TEMP/release-smoke"
       - name: Retain smoke evidence
