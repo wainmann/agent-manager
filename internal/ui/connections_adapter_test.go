@@ -575,7 +575,9 @@ func TestRemoteSpawnLeavesThisMachinesChoiceAlone(t *testing.T) {
 	if got := m.settings.Cache.Value("choice.claude"); got != kept {
 		t.Fatalf("a pick for the host was kept as this machine's: %s", got)
 	}
-	m.quick().RestartChoice(m.quickBarHost())
+	m.closeQuick()
+	m.openQuickMode()
+	setQuickTool(m, slices.Index(quickTools(m), "claude"))
 	m.quick().Input.SetValue("build it")
 	_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyEnter})
 	m.runRemoteCmd(t, cmd)

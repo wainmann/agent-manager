@@ -26,6 +26,14 @@ func writeIn(t *testing.T, dir, name, content string) {
 	write(t, dir, name, content)
 }
 
+func linkIn(t *testing.T, dir, name, target string) {
+	t.Helper()
+	testenv.Must(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755))
+	if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+}
+
 func exists(t *testing.T, dir, name string) bool {
 	t.Helper()
 	_, err := os.Stat(filepath.Join(dir, name))
@@ -143,6 +151,209 @@ func TestAddWorktreeSkipsFilesBehindASymlinkTheBaseTracks(t *testing.T) {
 	}
 	if exists(t, path, "real/.env") {
 		t.Error("a copy should not be written through a symlink")
+	}
+}
+
+// git check-ignore refuses its whole list over one path in a submodule, and
+// no directory can be made where the base has a file.
+func TestAddWorktreeSkipsFilesBehindAFileOrSubmoduleTheBaseTracks(t *testing.T) {
+	for _, tracked := range []string{"file", "submodule"} {
+		t.Run(tracked, func(t *testing.T) {
+			driver, dir := includeRepo(t, ".env\n", ".env\n")
+			if tracked == "file" {
+				write(t, dir, "cfg", "x")
+				gitIn(t, dir, "add", "cfg")
+			} else {
+				gitIn(t, dir, "update-index", "--add", "--cacheinfo", submoduleMode+","+strings.Repeat("1", 40)+",cfg")
+			}
+			gitIn(t, dir, "commit", "-m", "cfg is a "+tracked)
+			gitIn(t, dir, "checkout", "-q", "-b", "topic")
+			gitIn(t, dir, "rm", "-q", "--cached", "cfg")
+			testenv.Must(t, os.RemoveAll(filepath.Join(dir, "cfg")))
+			writeIn(t, dir, "cfg/a.txt", "x")
+			commit(t, dir, "cfg is a directory")
+			write(t, dir, ".env", "secret")
+			writeIn(t, dir, "cfg/.env", "secret")
+
+			path, _, err := driver.AddWorktree(dir, "feat", "main")
+			testenv.Must(t, err)
+			if !exists(t, path, ".env") {
+				t.Errorf("one file behind a %s should not keep the others from being copied", tracked)
+			}
+			if _, err := os.Stat(filepath.Join(path, "cfg", ".env")); err == nil {
+				t.Errorf("a copy should not be written into a %s", tracked)
+			}
+		})
+	}
+}
+
+// npm links node_modules/.bin into packages, and pnpm links every package too.
+func TestAddWorktreeRecreatesLinksInsideTheCheckout(t *testing.T) {
+	driver, dir := includeRepo(t, "node_modules/\n", "node_modules/\n")
+	writeIn(t, dir, "packages/app/main", "tracked")
+	commit(t, dir, "workspace package")
+	tool, dep := "node_modules/.pnpm/tool@1/node_modules/", "node_modules/.pnpm/dep@2/node_modules/"
+	writeIn(t, dir, tool+"tool/bin/run", "tool")
+	writeIn(t, dir, dep+"dep/main", "dep")
+	links := map[string]string{
+		"node_modules/.bin/run": "../tool/bin/run",
+		"node_modules/tool":     ".pnpm/tool@1/node_modules/tool",
+		"node_modules/app":      "../packages/app",
+		tool + "dep":            "../../dep@2/node_modules/dep",
+	}
+	for name, target := range links {
+		linkIn(t, dir, name, target)
+	}
+
+	path, _, err := driver.AddWorktree(dir, "feat", "")
+	testenv.Must(t, err)
+	for name, want := range links {
+		if got, err := os.Readlink(filepath.Join(path, name)); err != nil || got != filepath.FromSlash(want) {
+			t.Errorf("%s -> %q, %v; want a link to %s", name, got, err, want)
+		}
+	}
+	for name, want := range map[string]string{"node_modules/.bin/run": "tool", "node_modules/app/main": "tracked", tool + "dep/main": "dep"} {
+		if got, err := os.ReadFile(filepath.Join(path, name)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", name, got, err, want)
+		}
+	}
+}
+
+func TestAddWorktreeCopiesWhatOtherLinksLeadTo(t *testing.T) {
+	driver, dir := includeRepo(t, ".env*\nunlisted/\n", ".env*\n")
+	outside := filepath.Dir(dir)
+	shared := filepath.Join(outside, "shared")
+	writeIn(t, shared, ".env", "shared")
+	write(t, outside, "secret", "outside")
+	write(t, dir, "secret", "tracked")
+	linkIn(t, dir, "tracked", shared)
+	commit(t, dir, "a link that leads outside")
+	writeIn(t, dir, "unlisted/secret", "unlisted")
+
+	type link struct{ target, content string }
+	copied := map[string]link{
+		".env":                {"../shared/.env", "shared"},
+		".env.absolute":       {filepath.Join(shared, ".env"), "shared"},
+		".env.through-a-link": {"tracked/.env", "shared"},
+		".env.unlisted":       {"unlisted/secret", "unlisted"},
+		".env.d/unlisted":     {"../unlisted/secret", "unlisted"},
+	}
+	if runtime.GOOS != "windows" {
+		// Windows drops "tracked/.." by name, which leaves the tracked file.
+		copied[".env.beside-a-link"] = link{"tracked/../secret", "outside"}
+	}
+	leftOut := map[string]string{
+		".env.dangling":          "missing",
+		".env.directory":         "unlisted",
+		"alone/.env":             "../unlisted",
+		".env.outside-directory": "../shared",
+	}
+	linkedToCopies := map[string]string{
+		".env.a": ".env.absolute", ".env.b": ".env.unlisted", ".env.c": ".env.d", ".env.local": ".env",
+	}
+	for name, link := range copied {
+		linkIn(t, dir, name, link.target)
+	}
+	for name, target := range leftOut {
+		linkIn(t, dir, name, target)
+	}
+	for name, target := range linkedToCopies {
+		linkIn(t, dir, name, target)
+	}
+
+	path, _, err := driver.AddWorktree(dir, "feat", "")
+	testenv.Must(t, err)
+	for name, want := range copied {
+		info, err := os.Lstat(filepath.Join(path, name))
+		testenv.Must(t, err)
+		got, err := os.ReadFile(filepath.Join(path, name))
+		if err != nil || string(got) != want.content || !info.Mode().IsRegular() {
+			t.Errorf("%s is %v holding %q, %v; want a file holding %q", name, info.Mode(), got, err, want.content)
+		}
+	}
+	for name := range leftOut {
+		if _, err := os.Lstat(filepath.Join(path, name)); !os.IsNotExist(err) {
+			t.Errorf("%s should be left out, got %v", name, err)
+		}
+	}
+	if exists(t, path, "alone") {
+		t.Error("a link that is left out should not leave its directory behind")
+	}
+	for name, want := range linkedToCopies {
+		if got, err := os.Readlink(filepath.Join(path, name)); err != nil || got != want {
+			t.Errorf("%s -> %q, %v; want a link to the copied %s", name, got, err, want)
+		}
+	}
+}
+
+// Where a link leads is read in the main checkout, whose branch can differ from the base.
+func TestAddWorktreeDoesNotLinkToWhatOnlyTheBaseHas(t *testing.T) {
+	driver, dir := includeRepo(t, ".env*\n", ".env*\n")
+	outside := filepath.Dir(dir)
+	writeIn(t, outside, "shared/dev.env", "outside")
+	write(t, outside, "secret", "outside")
+	for _, name := range []string{"config/dev.env", "config/old.env", "settings", "secret"} {
+		writeIn(t, dir, name, "base")
+	}
+	linkIn(t, dir, "alias", filepath.Join(outside, "shared"))
+	commit(t, dir, "base")
+	gitIn(t, dir, "checkout", "-q", "-b", "topic")
+	gitIn(t, dir, "rm", "-q", "-r", "config", "settings", "alias")
+	linkIn(t, dir, "config", "../shared")
+	linkIn(t, dir, "settings", "../shared/dev.env")
+	writeIn(t, dir, "topic/secret", "topic")
+	writeIn(t, dir, "topic/dir/a.txt", "x")
+	linkIn(t, dir, "alias", "topic/dir")
+	commit(t, dir, "topic")
+
+	type link struct{ target, content string }
+	links := map[string]link{".env": {"config/dev.env", "outside"}, ".env.settings": {"settings", "outside"}}
+	if runtime.GOOS != "windows" {
+		// Windows drops the symlink before a ".." by name, which leaves the tracked file.
+		links[".env.secret"] = link{"config/../secret", "outside"}
+		links[".env.topic"] = link{"alias/../secret", "topic"}
+	}
+	for name, link := range links {
+		linkIn(t, dir, name, link.target)
+	}
+	linkIn(t, dir, ".env.old", "config/old.env")
+
+	path, _, err := driver.AddWorktree(dir, "feat", "main")
+	testenv.Must(t, err)
+	for name, want := range links {
+		if got, err := os.ReadFile(filepath.Join(path, name)); err != nil || string(got) != want.content {
+			t.Errorf("%s = %q, %v; want %q, which it leads to in the main checkout", name, got, err, want.content)
+		}
+	}
+	if exists(t, path, ".env.old") {
+		t.Error("a link that dangles in the main checkout should be left out")
+	}
+}
+
+func TestAddWorktreeKeepsWhatAHookPutInALinksPlace(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	driver, dir := includeRepo(t, ".env*\n", ".env*\n")
+	write(t, dir, ".env", "secret")
+	linkIn(t, dir, ".env.local", ".env")
+	hooks := t.TempDir()
+	testenv.Must(t, os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte("#!/bin/sh\nprintf hook > .env.local\n"), 0o755))
+	gitIn(t, dir, "config", "core.hooksPath", hooks)
+
+	path, _, err := driver.AddWorktree(dir, "feat", "")
+	testenv.Must(t, err)
+	for name, want := range map[string]string{".env": "secret", ".env.local": "hook"} {
+		if got, err := os.ReadFile(filepath.Join(path, name)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", name, got, err, want)
+		}
+	}
+}
+
+func TestAddWorktreeReportsLinksThatLeadToEachOther(t *testing.T) {
+	driver, dir := includeRepo(t, ".env*\n", ".env*\n")
+	linkIn(t, dir, ".env", ".env.local")
+	linkIn(t, dir, ".env.local", ".env")
+	if _, _, err := driver.AddWorktree(dir, "feat", ""); err == nil || !strings.Contains(err.Error(), "copy .env listed in .worktreeinclude") {
+		t.Fatalf("err = %v, want one that names .env", err)
 	}
 }
 

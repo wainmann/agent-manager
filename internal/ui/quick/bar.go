@@ -125,7 +125,7 @@ func (q *Bar) RestartChoice(h Host) {
 	if q.picking != PickNone {
 		q.closePick(h)
 	}
-	q.choice = spawn.NewChoice(h, q.Tool())
+	q.choice.Restart(h, q.Tool())
 }
 
 func (q *Bar) Choice() *spawn.Choice { return &q.choice }

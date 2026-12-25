@@ -1,6 +1,8 @@
 package sessioncmd
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -163,4 +165,41 @@ func TestSessionsCreateChecksTheChoiceUnderItsEnvironment(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "defined are team, work") || asked != 0 {
 		t.Fatalf("an undefined environment asked %d times: %v", asked, err)
 	}
+}
+
+// A list is kept for hours, and signing in to an account adds to it, so a
+// model the kept one lacks is looked for once more before it is refused.
+func TestSessionsCreateAsksAgainBeforeRefusingAModelOnAKeptList(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	h := newSessionHarness(t)
+	dir := t.TempDir()
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "listing-cli"), []byte("#!/bin/sh\ncd '"+dir+"'\necho x >> asks\necho p/free\n[ ! -e signed-in ] || echo p/paid\n[ ! -e broken ]\n"), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg, err := h.sessions.loadConfig()
+	testenv.Must(t, err)
+	tool := cfg.CLIs["echoer"]
+	tool.Catalog, tool.CatalogCommand = "opencode", "listing-cli"
+	cfg.CLIs["echoer"] = tool
+	h.sessions.loadCatalog = loadCatalog
+	spawn := func(step, model, refusal string, wantAsks int) {
+		t.Helper()
+		_, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "echoer", Name: "chosen", Model: model})
+		if refusal == "" && err != nil || refusal != "" && (err == nil || !strings.Contains(err.Error(), refusal)) {
+			t.Fatalf("%s: %v, want refusal %q", step, err, refusal)
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, "asks"))
+		testenv.Must(t, err)
+		if asks := strings.Count(string(raw), "x"); asks != wantAsks {
+			t.Fatalf("%s: the CLI was asked %d times, want %d", step, asks, wantAsks)
+		}
+	}
+	spawn("no list kept yet", "p/paid", "it lists p/free", 1)
+	spawn("on the kept list", "p/free", "", 1)
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "signed-in"), nil, 0o644))
+	spawn("signed in since", "p/paid", "", 2)
+	spawn("on the newer list", "p/paid", "", 2)
+	spawn("on neither list", "p/none", "it lists p/free, p/paid", 3)
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "broken"), nil, 0o644))
+	spawn("no answer the second time", "p/none", "cannot read what echoer offers", 4)
+	spawn("on the list kept through it", "p/paid", "", 4)
 }

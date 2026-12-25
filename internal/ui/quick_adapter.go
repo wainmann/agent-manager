@@ -77,6 +77,7 @@ func (m *Model) applyCachedQuickDefaults() tea.Cmd {
 	if toolName == before || toolName == "" {
 		return nil
 	}
+	*q.Choice() = spawn.NewChoice(m.spawnHost(), toolName)
 	return m.ensureCatalog(toolName)
 }
 

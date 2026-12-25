@@ -193,14 +193,19 @@ func ReviveCommand(tool config.CLI, agentSessionID string) string {
 	return tool.Command
 }
 
-// Variables is the profile with the tool's own variables over it.
-func Variables(profile map[string]string, tool config.CLI) map[string]string {
+// Variables is the profile with the tool's own variables over it. Those carry
+// JSON config, which joins what the user keeps in the same variable.
+func Variables(profile map[string]string, tool config.CLI) (map[string]string, error) {
 	env := maps.Clone(profile)
 	if env == nil {
 		env = map[string]string{}
 	}
-	maps.Copy(env, tool.Env)
-	return env
+	for name, value := range tool.Env {
+		if err := mcpreg.MergeConfig(env, name, []byte(value)); err != nil {
+			return nil, err
+		}
+	}
+	return env, nil
 }
 
 // Environment resolves the shell command and environment a session
@@ -236,7 +241,10 @@ func Environment(manager *hooks.Manager, toolName string, tool config.CLI, baseC
 	}
 	stamp := store.LaunchStamp(launchedAt)
 	launch := strconv.FormatInt(stamp, 10)
-	env := Variables(profile, tool)
+	env, err := Variables(profile, tool)
+	if err != nil {
+		return "", nil, "", err
+	}
 	env[hooks.EnvSessionID], env[hooks.EnvLaunch] = id, launch
 	if toolName == "grok" {
 		// Grok's terminal theme leaves row backgrounds unpainted, and only its config file selects it.

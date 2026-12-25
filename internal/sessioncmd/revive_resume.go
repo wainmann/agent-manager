@@ -40,7 +40,10 @@ func checkReviveResume(st *store.Store, sess store.Session, tool config.CLI, res
 	if err != nil {
 		return resumeOverride{}, err
 	}
-	env := agentsession.Env(launch.Variables(profile, tool))
+	env, err := launch.Variables(profile, tool)
+	if err != nil {
+		return resumeOverride{}, err
+	}
 	saved, err := agentsession.Saved(tool.SessionStore, tool.SessionReport, resume, agentsession.Launch{Cwd: sess.Cwd, Env: env, Profile: sess.Choice.Profile})
 	if err != nil && !errors.Is(err, agentsession.ErrNoStore) {
 		return resumeOverride{}, fmt.Errorf("cannot check conversation %s: %w", resume, err)

@@ -14,11 +14,18 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 )
 
-// loadCatalog stops asking on ctrl+c, so the CLI never outlives the command.
+// loadCatalog and refreshCatalog stop asking on ctrl+c, so the CLI never
+// outlives the command.
 func loadCatalog(configDir, toolName string, tool config.CLI, env store.EnvProfile) (catalog.Catalog, error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	return catalog.Load(ctx, configDir, toolName, tool, env)
+}
+
+func refreshCatalog(configDir, toolName string, tool config.CLI, env store.EnvProfile) (catalog.Catalog, error) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	return catalog.Refresh(ctx, configDir, toolName, tool, env)
 }
 
 // choose refuses what the CLI does not list under environment, as the form
@@ -42,7 +49,13 @@ func (s *Sessions) choose(runtime *runtime, toolName string, tool config.CLI, en
 	if err != nil {
 		return config.Choice{}, err
 	}
-	cat, err := s.loadCatalog(s.configDir, toolName, tool, store.EnvProfile{Name: environment, Vars: vars})
+	env := store.EnvProfile{Name: environment, Vars: vars}
+	_, kept, _ := catalog.Cached(s.configDir, toolName, tool, env)
+	cat, err := s.loadCatalog(s.configDir, toolName, tool, env)
+	if err == nil && kept && model != "" && len(catalog.Match(cat.ModelsFor(profile), model)) == 0 {
+		// A list kept for hours can predate the login that brought the model.
+		cat, err = refreshCatalog(s.configDir, toolName, tool, env)
+	}
 	if err != nil {
 		return config.Choice{}, fmt.Errorf("cannot read what %s offers to check the choice: %w", toolName, err)
 	}

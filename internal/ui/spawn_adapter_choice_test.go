@@ -666,6 +666,40 @@ func TestChoiceIsKeptPerCLI(t *testing.T) {
 	})
 }
 
+// A default loaded after the prompt opened can move it to another CLI, which
+// a pick made for the first one says nothing about.
+func TestAPickStaysWithItsCLIWhenALoadedDefaultMovesThePrompt(t *testing.T) {
+	m := buildModel(t)
+	answered(m, claudeLike, claudeAnswer)
+	other := m.services.cfg.CLIs["command-code"]
+	other.Catalog, other.CatalogCommand, other.ModelArgs = claudeLike.Catalog, claudeLike.CatalogCommand, claudeLike.ModelArgs
+	m.services.cfg.CLIs["command-code"] = other
+	setDefault := func(tool string) {
+		m.settings.Cache.ApplyValues([]uisettings.Value{{Key: uisettings.DefaultToolSetting, Value: tool}})
+	}
+	for name, prompt := range map[string]struct {
+		open, load func() tea.Cmd
+		choice     func() *spawn.Choice
+	}{
+		"form":         {m.openForm, m.applyCachedFormDefaults, func() *spawn.Choice { return m.form().Choice() }},
+		"quick prompt": {m.openQuickMode, m.applyCachedQuickDefaults, func() *spawn.Choice { return m.quick().Choice() }},
+	} {
+		setDefault("claude")
+		prompt.open()
+		prompt.choice().PickEntry(m.spawnHost(), "claude", 2)
+		if got := prompt.choice().Current(m.spawnHost(), "claude"); got.Model != "opus" {
+			t.Fatalf("%s: picked %+v", name, got)
+		}
+		setDefault("command-code")
+		prompt.load()
+		if got := prompt.choice().Current(m.spawnHost(), "command-code"); got != (spawn.Pick{}) {
+			t.Fatalf("%s: claude's pick went on to command-code as %+v", name, got)
+		}
+		m.closeForm()
+		m.closeQuick()
+	}
+}
+
 // A CLI with no model to pick leaves the target row to its name and the
 // worktree, with no note about what it lacks.
 func TestQuickStatusRowLeavesOutWhatACLICannotPick(t *testing.T) {
