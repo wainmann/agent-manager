@@ -24,6 +24,32 @@ func TestPadRightUsesDisplayWidthAndKeepsStyledRowsClosed(t *testing.T) {
 	}
 }
 
+// A general word wrap also breaks after a hyphen, which at some widths leaves
+// a flag's "-" and its "e" on different rows.
+func TestWrapStatusKeepsFlagsWholeAndPaintsEveryRow(t *testing.T) {
+	profile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
+	tone := lipgloss.NewStyle().Foreground(lipgloss.Color("#ff5555"))
+	open, _, _ := strings.Cut(tone.Render("x"), "x")
+	status := "✕ update failed: close agent-manager, then run winget upgrade --id YoanWai.AgentManager -e. For a machine-wide install, run it in an elevated PowerShell."
+	for width := 24; width <= 180; width++ {
+		var shown []string
+		for _, row := range WrapStatus(tone.Render(status), width) {
+			if ansi.StringWidth(row) > width || !strings.HasPrefix(row, open) {
+				t.Fatalf("width %d: row is too wide or lost its color: %q", width, row)
+			}
+			shown = append(shown, strings.TrimSpace(ansi.Strip(row)))
+		}
+		if got := strings.Join(shown, " "); got != status {
+			t.Fatalf("width %d: status reads %q", width, got)
+		}
+	}
+	if got := strings.Join(WrapStatus(strings.Repeat("x", 50), 20), ""); strings.TrimSpace(got) != strings.Repeat("x", 50) {
+		t.Fatalf("a word wider than the row was cut: %q", got)
+	}
+}
+
 func TestDividerUsesCallerStylesAndExactWidth(t *testing.T) {
 	section := lipgloss.NewStyle().Bold(true)
 	rule := lipgloss.NewStyle().Underline(true)

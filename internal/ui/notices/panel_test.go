@@ -83,6 +83,24 @@ func TestPanelRunsOnCopiedSources(t *testing.T) {
 	}
 }
 
+func TestLongStatusWrapsInsideThePanelsHeight(t *testing.T) {
+	notices := longNotice()
+	f := testFrame()
+	f.Width, f.Height = 80, 24
+	f.Status = strings.Repeat("a long status line ", 12) + "to the end"
+	p := NewPanel(nil, nil)
+	p.Key(key("end"), notices, f)
+	view := plainRows(p.View(notices, f))
+	if len(view) > f.Height {
+		t.Fatalf("panel paints %d rows on a %d-row terminal", len(view), f.Height)
+	}
+	for _, want := range []string{"line 30", "to the end"} {
+		if !strings.Contains(strings.Join(view, "\n"), want) {
+			t.Fatalf("panel lost %q:\n%s", want, strings.Join(view, "\n"))
+		}
+	}
+}
+
 func TestUpdateNoticeHighlightsPressU(t *testing.T) {
 	useTrueColor(t)
 	p := NewPanel(map[string]bool{}, map[string]bool{})

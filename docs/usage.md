@@ -582,7 +582,7 @@ A running manager shows the change the next time Settings (`s`) is opened and us
 
 ## Updates
 
-`agent-manager update` brings the installed binary to the newest release from a shell, without opening the manager. An install owned by a package manager (Homebrew, mise, Arch) hands the terminal to that manager's upgrade command; a direct install downloads the newest release, verifies its checksum, and swaps the binary in place. `--json` prints the outcome as a record instead of a sentence.
+`agent-manager update` brings the installed binary to the newest release from a shell, without opening the manager. An install owned by a package manager (Homebrew, mise, Arch) hands the terminal to that manager's upgrade command; a Scoop or winget install prints the commands to run once agent-manager is closed; a direct install downloads the newest release, verifies its checksum, and swaps the binary in place. `--json` prints the outcome as a record instead of a sentence.
 
 A stable build follows stable releases. A nightly build follows newer nightlies.
 For a direct install, `agent-manager update --channel nightly` opts in to the

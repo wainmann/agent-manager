@@ -31,12 +31,12 @@ func CardInnerWidth(width int) int { return width - CardChromeX - 2*CardPaddingX
 
 // ChromeRows is the rows a card spends around its body: the title edge and
 // the blank under it, the blank above the hint, the hint's rule and its
-// hintRows rows, and the bottom edge; status adds the status block above the
-// hint.
-func ChromeRows(hintRows int, status bool) int {
+// hintRows rows, and the bottom edge; a status adds its statusRows and the
+// blank above them.
+func ChromeRows(hintRows, statusRows int) int {
 	rows := 5 + hintRows
-	if status {
-		rows += 2
+	if statusRows > 0 {
+		rows += 1 + statusRows
 	}
 	return rows
 }
@@ -81,7 +81,10 @@ func Box(ctx Context, chrome Chrome, width int, title, body string, hint [][2]st
 		}
 	}
 	if ctx.Status != "" {
-		lines = append(lines, row(""), row(ctx.Status))
+		lines = append(lines, row(""))
+		for _, line := range presentation.WrapStatus(ctx.Status, inner) {
+			lines = append(lines, row(line))
+		}
 	}
 	if body != "" {
 		lines = append(lines, row(""))
