@@ -105,6 +105,7 @@ func TestApplyCodexAppendsOverrides(t *testing.T) {
 }
 
 func TestApplyOpencodeSetsEnvToConfigFile(t *testing.T) {
+	t.Setenv("OPENCODE_CONFIG", "")
 	dir := t.TempDir()
 	env := map[string]string{}
 	command, err := Apply("opencode", "/opt/bin/agent-manager", dir, "opencode", env)
@@ -122,6 +123,47 @@ func TestApplyOpencodeSetsEnvToConfigFile(t *testing.T) {
 	for _, want := range []string{`"/opt/bin/agent-manager"`, `"mcp"`, "{env:AGENT_MANAGER_SESSION_ID}"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("config %q missing %q", text, want)
+		}
+	}
+}
+
+// A user's OPENCODE_CONFIG keeps its place and the server joins their inline
+// config. OpenCode takes that with comments and trailing commas, expands
+// {file:} in its text, and lets the last permission rule that matches win.
+func TestApplyOpencodeJoinsTheUsersInlineConfig(t *testing.T) {
+	dir := t.TempDir()
+	env := map[string]string{
+		"OPENCODE_CONFIG": "/work/opencode.json",
+		"OPENCODE_CONFIG_CONTENT": `{
+  // theirs
+  "permission": {"bash": {"rm *": "deny", "git *": "allow"}},
+  "provider": {"p": {"options": {"apiKey": "{file:~/R&D/key}"}}},
+  "mcp": {"servers": {"docs": {"type": "remote"}}, "agent-manager": {"enabled": false},},
+}`,
+	}
+	_, err := Apply("opencode", "/opt/bin/agent-manager", dir, "opencode", env)
+	testenv.Must(t, err)
+	if env["OPENCODE_CONFIG"] != "/work/opencode.json" {
+		t.Fatalf("OPENCODE_CONFIG = %q, want the user's", env["OPENCODE_CONFIG"])
+	}
+	want := `{"$schema":"https://opencode.ai/config.json",` +
+		`"mcp":{"agent-manager":{"command":["/opt/bin/agent-manager","mcp"],"enabled":true,"environment":{"AGENT_MANAGER_SESSION_ID":"{env:AGENT_MANAGER_SESSION_ID}"},"type":"local"},"servers":{"docs":{"type":"remote"}}},` +
+		`"permission":{"bash":{"rm *":"deny","git *":"allow"}},` +
+		`"provider":{"p":{"options":{"apiKey":"{file:~/R&D/key}"}}}}`
+	if got := env["OPENCODE_CONFIG_CONTENT"]; got != want {
+		t.Fatalf("OPENCODE_CONFIG_CONTENT =\n%s\nwant\n%s", got, want)
+	}
+	if files, _ := os.ReadDir(dir); len(files) != 0 {
+		t.Fatalf("wrote %v for a config that travels inline", files)
+	}
+}
+
+func TestMergeConfigRefusesWhatIsNotAnObject(t *testing.T) {
+	for _, theirs := range []string{`{"model": `, `["a"]`, `model=big`, `{} /* never closed`} {
+		env := map[string]string{"OPENCODE_CONFIG_CONTENT": theirs}
+		err := MergeConfig(env, "OPENCODE_CONFIG_CONTENT", []byte(`{"model":"big"}`))
+		if err == nil || !strings.HasPrefix(err.Error(), "OPENCODE_CONFIG_CONTENT is not a JSON object: ") || env["OPENCODE_CONFIG_CONTENT"] != theirs {
+			t.Errorf("%s: err = %v, value %q; want a refusal that names the variable", theirs, err, env["OPENCODE_CONFIG_CONTENT"])
 		}
 	}
 }

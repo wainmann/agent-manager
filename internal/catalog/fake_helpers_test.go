@@ -331,6 +331,13 @@ func runFake(name string) error {
 	case "leaks":
 		fmt.Printf("refused %s as %s for this account, %s too\n", os.Getenv("CATALOG_TOKEN"), os.Getenv("CATALOG_FLAG"), os.Getenv("CATALOG_SHORT"))
 		os.Exit(1)
+	case "opencode-config":
+		for _, row := range [][2]string{{"file/", "OPENCODE_CONFIG"}, {"inline/", "OPENCODE_CONFIG_CONTENT"}} {
+			if value := os.Getenv(row[1]); value != "" {
+				fmt.Println(row[0] + value)
+			}
+		}
+		return nil
 	case "opencode-settling":
 		// Unavailable until the file CATALOG_SETTLED names exists, which the
 		// first ask leaves behind: the server settles between two asks.

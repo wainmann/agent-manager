@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -400,6 +401,65 @@ func TestEnvironmentExportsTheProfileUnderTheManagersOwn(t *testing.T) {
 	}
 	if profile[hooks.EnvSessionID] != "spoofed" {
 		t.Fatal("Environment wrote into the profile it was handed")
+	}
+}
+
+// OpenCode merges the file OPENCODE_CONFIG names with the config in
+// OPENCODE_CONFIG_CONTENT. A launch adds its model and MCP server to them and
+// keeps what the user has in either, or a model they define there is gone.
+func TestEnvironmentKeepsTheUsersOpencodeConfig(t *testing.T) {
+	cfg, err := config.Default()
+	testenv.Must(t, err)
+	const file, inline = "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"
+	const theirs = `{"share":"disabled"}`
+	for _, tc := range []struct {
+		name           string
+		shell, profile map[string]string
+		model          string
+		wantFile       string
+		wantInline     string
+	}{
+		{"nothing of theirs", nil, nil, "", "ours", ""},
+		{"a model", nil, nil, "p/big", "ours", `{"model":"p/big"}`},
+		{"a profile's file", nil, map[string]string{file: "/work.json"}, "", "/work.json", `{"mcp":"ours"}`},
+		{"a profile's file and a model", nil, map[string]string{file: "/work.json"}, "p/big", "/work.json", `{"mcp":"ours","model":"p/big"}`},
+		{"a profile's inline config", nil, map[string]string{inline: theirs}, "", "ours", theirs},
+		{"a profile's inline config and a model", nil, map[string]string{inline: theirs}, "p/big", "ours", `{"model":"p/big","share":"disabled"}`},
+		{"both of a profile's and a model", nil, map[string]string{file: "/work.json", inline: theirs}, "p/big", "/work.json", `{"mcp":"ours","model":"p/big","share":"disabled"}`},
+		{"the shell's", map[string]string{file: "/shell.json", inline: theirs}, nil, "p/big", "", `{"mcp":"ours","model":"p/big","share":"disabled"}`},
+		{"another session's", map[string]string{file: "/work.json", inline: theirs, "AGENT_MANAGER_ENV_KEYS": file + " " + inline}, nil, "p/big", "ours", `{"model":"p/big"}`},
+		{"a profile's over the shell's", map[string]string{file: "/shell.json", inline: `{"share":"auto"}`}, map[string]string{file: "/work.json", inline: theirs}, "", "/work.json", `{"mcp":"ours","share":"disabled"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, name := range []string{file, inline, "AGENT_MANAGER_ENV_KEYS", "OPENCODE_CLI_CONFIG_CONTENT"} {
+				t.Setenv(name, tc.shell[name])
+			}
+			t.Setenv("OPENCODE_CONFIG_DIR", t.TempDir())
+			manager := hooks.NewManager(t.TempDir())
+			tool := cfg.Tools["opencode"].WithChoice(config.Choice{Model: tc.model})
+			_, env, _, err := Environment(manager, "opencode", tool, "cat", "abcd1234", t.TempDir(), time.Time{}, tc.profile)
+			testenv.Must(t, err)
+			gotFile := env[file]
+			if gotFile == filepath.Join(manager.Dir(), "mcp-opencode.json") {
+				gotFile = "ours"
+			}
+			var content map[string]any
+			if env[inline] != "" {
+				testenv.Must(t, json.Unmarshal([]byte(env[inline]), &content))
+			}
+			delete(content, "$schema")
+			if servers, _ := content["mcp"].(map[string]any); servers["agent-manager"] != nil {
+				content["mcp"] = "ours"
+			}
+			gotInline := ""
+			if content != nil {
+				raw, _ := json.Marshal(content)
+				gotInline = string(raw)
+			}
+			if gotFile != tc.wantFile || gotInline != tc.wantInline {
+				t.Fatalf("%s = %q, %s = %q; want %q and %q", file, gotFile, inline, gotInline, tc.wantFile, tc.wantInline)
+			}
+		})
 	}
 }
 

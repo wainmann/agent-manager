@@ -247,6 +247,28 @@ func TestOpencodeIsAskedAgainWhileItsServerSettles(t *testing.T) {
 	}
 }
 
+// A launch exports a config into its session. A list asked for from inside
+// that session is for another one, which starts without it.
+func TestOpencodeIsAskedWithoutTheCallersOwnSessionConfig(t *testing.T) {
+	t.Setenv("OPENCODE_CONFIG", "mine")
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "mine")
+	for _, tc := range []struct {
+		name, exported string
+		profile        map[string]string
+		want           []Model
+	}{
+		{"from a shell", "", nil, []Model{{ID: "file/mine"}, {ID: "inline/mine"}}},
+		{"from a session", "OPENCODE_CONFIG OPENCODE_CONFIG_CONTENT", nil, nil},
+		{"from a session, under a profile", "OPENCODE_CONFIG OPENCODE_CONFIG_CONTENT", map[string]string{"OPENCODE_CONFIG": "work"}, []Model{{ID: "file/work"}}},
+	} {
+		t.Setenv("AGENT_MANAGER_ENV_KEYS", tc.exported)
+		cat, err := fetchUnder(t, "opencode", "opencode-config", tc.profile)
+		if err != nil || !reflect.DeepEqual(cat.Models, tc.want) {
+			t.Errorf("%s: %+v, %v; want %+v", tc.name, cat.Models, err, tc.want)
+		}
+	}
+}
+
 func TestAReaderThatFailsSaysWhy(t *testing.T) {
 	if _, err := fetchFake(t, "claude", "claude-refuses"); err == nil || !strings.Contains(err.Error(), "Not logged in") {
 		t.Fatalf("refusal err = %v", err)

@@ -139,6 +139,14 @@ func Apply(style, exe, hooksDir, command string, env map[string]string) (string,
 		}
 		return command, nil
 	case "opencode":
+		// OPENCODE_CONFIG names a single file. A user who has theirs there
+		// keeps it, and the server joins the config OpenCode merges over it.
+		if userValue(env, "OPENCODE_CONFIG") != "" {
+			if err := MergeConfig(env, "OPENCODE_CONFIG_CONTENT", opencodeConfig(exe)); err != nil {
+				return "", err
+			}
+			return command, nil
+		}
 		path := filepath.Join(hooksDir, "mcp-opencode.json")
 		if err := atomicfile.WriteIfChanged(path, opencodeConfig(exe), 0o644); err != nil {
 			return "", err
@@ -244,6 +252,62 @@ func opencodeConfig(exe string) []byte {
 	}
 	data, _ := json.MarshalIndent(config, "", "  ")
 	return data
+}
+
+// userValue is what the user set name to: in the profile the launch runs
+// under, else in the environment the manager was started with.
+func userValue(env map[string]string, name string) string {
+	if value, set := env[name]; set {
+		return value
+	}
+	return tmux.UserEnv(name)
+}
+
+// MergeConfig lays config over the JSON config the user keeps in the variable
+// name, so the rest of theirs still reaches the CLI.
+func MergeConfig(env map[string]string, name string, config []byte) error {
+	theirs := userValue(env, name)
+	if strings.TrimSpace(theirs) == "" {
+		theirs = "{}"
+	}
+	plain, err := plainJSON([]byte(theirs))
+	if err == nil {
+		config, err = overlay(plain, config)
+	}
+	if err != nil {
+		return fmt.Errorf("%s is not a JSON object: %w", name, err)
+	}
+	env[name] = string(config)
+	return nil
+}
+
+// overlay adds to config what only theirs holds, object by object. Their
+// values stay as written, since the last matching permission rule wins.
+func overlay(theirs, config []byte) ([]byte, error) {
+	var kept, merged map[string]json.RawMessage
+	if err := errors.Join(json.Unmarshal(theirs, &kept), json.Unmarshal(config, &merged)); err != nil {
+		return nil, err
+	}
+	for key, value := range kept {
+		ours, both := merged[key]
+		switch {
+		case !both:
+			merged[key] = value
+		case value[0] == '{' && ours[0] == '{':
+			nested, err := overlay(value, ours)
+			if err != nil {
+				return nil, err
+			}
+			merged[key] = nested
+		}
+	}
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	// OpenCode expands {file:path} in the text itself, where an escaped & is
+	// another path.
+	encoder.SetEscapeHTML(false)
+	err := encoder.Encode(merged)
+	return bytes.TrimSpace(out.Bytes()), err
 }
 
 type museServer struct {
@@ -365,7 +429,7 @@ func ensureCursorRegistered(ctx context.Context, exe string) error {
 	case err != nil:
 		return err
 	default:
-		plain, err := cursorJSON(data)
+		plain, err := plainJSON(data)
 		if err != nil {
 			return fmt.Errorf("cursor mcp %s: %w", path, err)
 		}
@@ -413,8 +477,9 @@ func ensureCursorRegistered(ctx context.Context, exe string) error {
 	return enableCursorServer(ctx)
 }
 
-// cursorJSON accepts the comments and trailing commas in Cursor's mcp.json.
-func cursorJSON(data []byte) ([]byte, error) {
+// plainJSON takes out the comments and trailing commas Cursor and OpenCode
+// accept in their configs.
+func plainJSON(data []byte) ([]byte, error) {
 	plain, err := stripJSONComments(data)
 	if err != nil {
 		return nil, err

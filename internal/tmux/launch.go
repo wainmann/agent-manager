@@ -2,7 +2,9 @@ package tmux
 
 import (
 	"os"
+	"slices"
 	"sort"
+	"strings"
 )
 
 // afterCreateThemeLoad runs between Create loading the pane theme and writing
@@ -61,6 +63,15 @@ const relaunchHint = "agent-manager: agent exited - revive it in Agent Manager t
 // envKeysVar lists the keys a launch exported into the pane's shell, so the
 // next launch in that pane can unset the ones its environment dropped.
 const envKeysVar = "AGENT_MANAGER_ENV_KEYS"
+
+// UserEnv is name as the user set it for this process. What a launch exported
+// is for the session this process runs in, so it reads as unset here.
+func UserEnv(name string) string {
+	if slices.Contains(strings.Fields(os.Getenv(envKeysVar)), name) {
+		return ""
+	}
+	return os.Getenv(name)
+}
 
 func sortedKeys(env map[string]string) []string {
 	keys := make([]string, 0, len(env))

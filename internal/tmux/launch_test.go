@@ -208,6 +208,15 @@ func TestCreateExportsSessionEnvIntoTheShell(t *testing.T) {
 	}
 }
 
+func TestUserEnvLeavesOutWhatALaunchExported(t *testing.T) {
+	t.Setenv("AM_THEIRS", "theirs")
+	t.Setenv("AM_SESSIONS", "the session's")
+	t.Setenv(envKeysVar, "AM_THEIRS_TOO AM_SESSIONS")
+	if theirs, session := UserEnv("AM_THEIRS"), UserEnv("AM_SESSIONS"); theirs != "theirs" || session != "" {
+		t.Fatalf("UserEnv = %q and %q, want only what the user set", theirs, session)
+	}
+}
+
 // The pane is where the user is looking when the agent exits, so the way
 // back to a wired agent is named there.
 func TestCreateNamesTheWayBackWhenTheAgentExits(t *testing.T) {
