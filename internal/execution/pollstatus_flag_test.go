@@ -10,11 +10,13 @@ import (
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/testenv"
+	"github.com/YoanWai/agent-manager/internal/testfixture"
 )
 
 func TestFlaggedSessionWaitsUntilTheNextTurn(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "claude-hooked")
+	waitForPaneChild(t, m, sess.ID, testfixture.HookedCatProcess())
 	banners := &notifyRecorder{}
 	step := func(want string, flagged bool) {
 		t.Helper()
@@ -61,6 +63,7 @@ func TestFlaggedSessionWaitsUntilTheNextTurn(t *testing.T) {
 func TestFlagTakenOffLeavesTheFirstTurnUnseen(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "claude-hooked")
+	waitForPaneChild(t, m, sess.ID, testfixture.HookedCatProcess())
 	testenv.Must(t, m.store.SetSetting(notifyFinishedSetting, "on"))
 	banners := &notifyRecorder{}
 	m.poller.notifyFn = banners.fn()
