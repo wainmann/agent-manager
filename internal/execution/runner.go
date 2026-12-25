@@ -48,10 +48,11 @@ type Snapshot struct {
 	GroupBases                 map[string]string
 	// GroupEnvs is each group's own environment profile, EnvProfiles every
 	// defined profile's name, and EnvKeys the variables each sets, without
-	// their values.
+	// their values. EnvStamps tells when those values change.
 	GroupEnvs              map[string]string
 	EnvProfiles            []string
 	EnvKeys                map[string][]string
+	EnvStamps              map[string]string
 	ArchivedGroups         map[string]bool
 	Snap                   sysstat.Snapshot
 	SnapOK                 bool

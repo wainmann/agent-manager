@@ -40,6 +40,7 @@ type workspace struct {
 	groupEnvs      map[string]string
 	envProfiles    []string
 	envKeys        map[string][]string
+	envStamps      map[string]string
 	archivedGroups map[string]bool
 	snap           sysstat.Snapshot
 	proc           sysstat.ProcStat
@@ -106,7 +107,7 @@ func pollMessage(result execution.Result) tea.Msg {
 	}
 	s := result.Snapshot
 	return refreshMsg{sessions: s.Sessions, listedAt: s.ListedAt, groups: s.Groups, groupPaths: s.GroupPaths,
-		groupWorktrees: s.GroupWorktrees, groupBases: s.GroupBases, groupEnvs: s.GroupEnvs, envProfiles: s.EnvProfiles, envKeys: s.EnvKeys, archivedGroups: s.ArchivedGroups, snap: s.Snap, snapOK: s.SnapOK,
+		groupWorktrees: s.GroupWorktrees, groupBases: s.GroupBases, groupEnvs: s.GroupEnvs, envProfiles: s.EnvProfiles, envKeys: s.EnvKeys, envStamps: s.EnvStamps, archivedGroups: s.ArchivedGroups, snap: s.Snap, snapOK: s.SnapOK,
 		proc: s.Proc, procFor: s.ProcFor, preview: s.Preview, agents: agentStats{count: s.Agents.Count, cpu: s.Agents.CPU, ram: s.Agents.RAM, rss: s.Agents.RSS},
 		queuedMessages: s.QueuedMessages, paneLines: s.PaneLines, panePrompts: s.PanePrompts, panes: s.Panes,
 		tmuxSocket: s.TmuxSocket, leadingManager: s.LeadingManager, focusID: s.FocusID, turnsEnded: s.TurnsEnded, followWarning: s.FollowWarning,
@@ -157,6 +158,7 @@ type refreshMsg struct {
 	groupEnvs      map[string]string
 	envProfiles    []string
 	envKeys        map[string][]string
+	envStamps      map[string]string
 	archivedGroups map[string]bool
 	snap           sysstat.Snapshot
 	snapOK         bool
@@ -360,6 +362,7 @@ func (m *Model) routeRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			m.workspace.groupEnvs = msg.groupEnvs
 			m.workspace.envProfiles = msg.envProfiles
 			m.workspace.envKeys = msg.envKeys
+			m.workspace.envStamps = msg.envStamps
 			if f := m.form(); f != nil && f.Remote.Host == "" {
 				f.Env().SetProfiles(msg.envProfiles)
 			}

@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,6 +44,13 @@ func TestAntigravityFoldsLevelsIntoEfforts(t *testing.T) {
 	clitest.WantModels(t, readModels, "antigravity", models(false))
 	testenv.WriteFile(t, filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"), `{"colorScheme":"dark","model":"Gemini 3.8 Flash (Medium)"}`, time.Now())
 	clitest.WantModels(t, readModels, "antigravity", models(true))
+	testenv.SetHome(t, t.TempDir())
+	underProfile := func(ctx context.Context, command, dir string, vars map[string]string) (catalog.Catalog, error) {
+		vars["HOME"], vars["USERPROFILE"] = home, home
+		return readModels(ctx, command, dir, vars)
+	}
+	clitest.WantModels(t, underProfile, "antigravity", models(true))
+	clitest.WantModels(t, readModels, "antigravity", models(false))
 }
 
 // Business accounts list Claude at four levels, max among them.

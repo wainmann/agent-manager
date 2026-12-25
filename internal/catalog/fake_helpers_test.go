@@ -27,8 +27,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func readRows(ctx context.Context, command, dir string) (Catalog, error) {
-	rows, err := PrintedRows(ctx, command, dir, regexp.MustCompile(`\S`))
+func readRows(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error) {
+	rows, err := PrintedRows(ctx, command, dir, vars, regexp.MustCompile(`^\S+$`))
 	if err != nil {
 		return Catalog{}, err
 	}
@@ -83,7 +83,7 @@ func runFake(name string) error {
 		return nil
 	case "catalog-host":
 		// Stands in for a manager that dies without stopping its servers.
-		proc, err := StartArgs(os.Args[0], nil, os.TempDir(), true, "CATALOG_FAKE=stubborn")
+		proc, err := StartArgs(os.Args[0], nil, os.TempDir(), true, nil, "CATALOG_FAKE=stubborn")
 		if err != nil {
 			return err
 		}
@@ -97,6 +97,9 @@ func runFake(name string) error {
 	case "rows":
 		fmt.Print("large\nmedium\nsmall\n")
 		return nil
+	case "leaks":
+		fmt.Printf("refused %s as %s for this account, %s too\n", os.Getenv("CATALOG_TOKEN"), os.Getenv("CATALOG_FLAG"), os.Getenv("CATALOG_SHORT"))
+		os.Exit(1)
 	}
 	return fmt.Errorf("no fake named %q", name)
 }

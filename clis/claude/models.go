@@ -9,8 +9,8 @@ import (
 )
 
 // readModels reads the models off the Agent SDK's initialize response.
-func readModels(ctx context.Context, command, dir string) (catalog.Catalog, error) {
-	proc, err := catalog.Start(command, dir, false)
+func readModels(ctx context.Context, command, dir string, vars map[string]string) (catalog.Catalog, error) {
+	proc, err := catalog.Start(command, dir, false, vars)
 	if err != nil {
 		return catalog.Catalog{}, err
 	}

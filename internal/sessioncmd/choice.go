@@ -11,21 +11,24 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/store"
 )
 
 // loadCatalog stops asking on ctrl+c, so the CLI never outlives the command.
-func loadCatalog(configDir, toolName string, tool config.CLI) (catalog.Catalog, error) {
+func loadCatalog(configDir, toolName string, tool config.CLI, env store.EnvProfile) (catalog.Catalog, error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	return catalog.Load(ctx, configDir, toolName, tool)
+	return catalog.Load(ctx, configDir, toolName, tool, env)
 }
 
-// choose refuses what the CLI does not list, as the form does.
-func (s *Sessions) choose(words Vocabulary, toolName string, tool config.CLI, opts CreateSessionOptions) (config.Choice, error) {
+// choose refuses what the CLI does not list under environment, as the form
+// does.
+func (s *Sessions) choose(runtime *runtime, toolName string, tool config.CLI, environment string, opts CreateSessionOptions) (config.Choice, error) {
 	model, effort, profile := strings.TrimSpace(opts.Model), strings.TrimSpace(opts.Effort), strings.TrimSpace(opts.Profile)
 	if model == "" && effort == "" && profile == "" {
 		return config.Choice{}, nil
 	}
+	words := runtime.words
 	if tool.Models == nil {
 		return config.Choice{}, fmt.Errorf("%s does not report its models, so it starts on its own; leave out %s, %s and %s", toolName, words.SpawnModel, words.SpawnEffort, words.SpawnProfile)
 	}
@@ -35,7 +38,11 @@ func (s *Sessions) choose(words Vocabulary, toolName string, tool config.CLI, op
 	if profile != "" && tool.ProfileArgs == "" {
 		return config.Choice{}, fmt.Errorf("%s has no profiles to launch under; leave out %s", toolName, words.SpawnProfile)
 	}
-	cat, err := s.loadCatalog(s.configDir, toolName, tool)
+	vars, err := runtime.store.LaunchEnv(environment)
+	if err != nil {
+		return config.Choice{}, err
+	}
+	cat, err := s.loadCatalog(s.configDir, toolName, tool, store.EnvProfile{Name: environment, Vars: vars})
 	if err != nil {
 		return config.Choice{}, fmt.Errorf("cannot read what %s offers to check the choice: %w", toolName, err)
 	}

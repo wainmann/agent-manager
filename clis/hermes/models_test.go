@@ -1,6 +1,7 @@
 package hermes
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -104,6 +105,13 @@ func addWorkProfile(parts map[string]json.RawMessage) {
 	parts["options:work"], _ = json.Marshal(options)
 }
 
+// readUnderProfile asks under a profile that sets a session token of its own,
+// which the one the reader makes up has to replace.
+func readUnderProfile(ctx context.Context, command, dir string, vars map[string]string) (catalog.Catalog, error) {
+	vars["HERMES_DASHBOARD_SESSION_TOKEN"] = "wrong"
+	return readModels(ctx, command, dir, vars)
+}
+
 // Hermes lists models per provider, says which reason without naming the
 // levels, and scopes the list to each profile.
 func TestHermesReadsProfilesAndTypedEfforts(t *testing.T) {
@@ -118,7 +126,7 @@ func TestHermesReadsProfilesAndTypedEfforts(t *testing.T) {
 		{ID: "grok-4.20-0309-non-reasoning", Provider: "xai-oauth", Label: "xAI Grok OAuth (SuperGrok / Premium+)"},
 	}
 	want := catalog.Catalog{Models: models, Profiles: []catalog.Profile{{Name: "default", Detail: "grok-4.6 · xai-oauth", Models: models}}}
-	clitest.WantModels(t, readModels, "hermes", want)
+	clitest.WantModels(t, readUnderProfile, "hermes", want)
 	if key := want.Models[3].Key(); key != "xai-oauth:grok-4.6" {
 		t.Fatalf("key = %q", key)
 	}
@@ -131,18 +139,18 @@ func TestHermesReadsProfilesAndTypedEfforts(t *testing.T) {
 		{ID: "claude-opus-5", Provider: "anthropic", Label: "Anthropic", EffortTyped: true, Default: true},
 	}
 	want.Profiles = append(want.Profiles, catalog.Profile{Name: "work", Detail: "claude-opus-5 · anthropic", Models: work})
-	clitest.WantModels(t, readModels, "hermes-full", want)
+	clitest.WantModels(t, readUnderProfile, "hermes-full", want)
 	if _, err := os.Stat(filepath.Join(probes, "default")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected second probe for a complete profile list: %v", err)
 	}
 	want.Models = work
-	clitest.WantModels(t, readModels, "hermes-work", want, "serve", "--skip-build", "--port", "0", "--isolated")
+	clitest.WantModels(t, readUnderProfile, "hermes-work", want, "serve", "--skip-build", "--port", "0", "--isolated")
 }
 
 func TestHermesDefaultProbeFailureReturnsNoCatalogAndStopsBothProbes(t *testing.T) {
 	probes := t.TempDir()
 	t.Setenv(probesVar, probes)
-	got, err := clitest.Models(t, readModels, "hermes-default-probe-fails", "serve", "--skip-build", "--port", "0", "--isolated")
+	got, err := clitest.Models(t, readUnderProfile, "hermes-default-probe-fails", "serve", "--skip-build", "--port", "0", "--isolated")
 	if err == nil || !strings.Contains(err.Error(), "list Hermes profiles from default probe: GET /api/profiles: 503") || !reflect.DeepEqual(got, catalog.Catalog{}) {
 		t.Fatalf("Fetch = %+v, %v", got, err)
 	}

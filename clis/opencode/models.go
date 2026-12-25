@@ -19,17 +19,17 @@ const settling = "did not finish activating"
 const asks = 3
 
 // `opencode models` names no default and no labels, so the picker shows ids.
-func readModels(ctx context.Context, command, dir string) (catalog.Catalog, error) {
+func readModels(ctx context.Context, command, dir string, vars map[string]string) (catalog.Catalog, error) {
 	for ask := 1; ; ask++ {
-		cat, err := askModels(ctx, command, dir)
+		cat, err := askModels(ctx, command, dir, vars)
 		if err == nil || ask == asks || !strings.Contains(err.Error(), settling) {
 			return cat, err
 		}
 	}
 }
 
-func askModels(ctx context.Context, command, dir string) (catalog.Catalog, error) {
-	ids, err := catalog.PrintedRows(ctx, command, dir, modelRow)
+func askModels(ctx context.Context, command, dir string, vars map[string]string) (catalog.Catalog, error) {
+	ids, err := catalog.PrintedRows(ctx, command, dir, vars, modelRow)
 	if err != nil {
 		return catalog.Catalog{}, err
 	}

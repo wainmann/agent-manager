@@ -85,5 +85,6 @@ func Default(models []Model) (Model, bool) {
 	return Model{}, false
 }
 
-// Reader asks a CLI, started with command in dir, what it offers.
-type Reader func(ctx context.Context, command, dir string) (Catalog, error)
+// Reader asks a CLI what it offers. It starts command in dir, with an
+// environment profile's vars over the manager's own.
+type Reader func(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error)

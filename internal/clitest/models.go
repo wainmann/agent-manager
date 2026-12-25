@@ -30,13 +30,15 @@ func runFake(name string, fakes map[string]func() error) error {
 
 // Models reads what the stand-in CLI named fake offers, over a real process
 // replaying what the CLI answered when it was recorded into testdata/models.
+// The environment profile alone names the fake, so a reader that drops the
+// profile starts a process that fails.
 func Models(t *testing.T, read catalog.Reader, fake string, args ...string) (catalog.Catalog, error) {
 	t.Helper()
 	testdata, err := filepath.Abs(filepath.Join("testdata", "models"))
 	testenv.Must(t, err)
-	t.Setenv(testdataVar, testdata)
-	t.Setenv(fakeVar, fake)
-	return catalog.Fetch(context.Background(), read, strings.Join(append([]string{os.Args[0]}, args...), " "), t.TempDir())
+	t.Setenv(fakeVar, "no profile")
+	profile := map[string]string{fakeVar: fake, testdataVar: testdata}
+	return catalog.Fetch(context.Background(), read, strings.Join(append([]string{os.Args[0]}, args...), " "), t.TempDir(), profile)
 }
 
 // WantModels fails the test unless the stand-in CLI named fake, started with

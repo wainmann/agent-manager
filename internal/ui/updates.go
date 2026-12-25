@@ -18,13 +18,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	model, cmd := m.handleMsg(msg)
 	if mm, ok := model.(*Model); ok {
 		mm.flushPendingNotice()
+		// Before the paint: the choice still points into the old list.
+		catalog := mm.followChoiceEnv()
 		if !mm.layout.keepFrame {
 			mm.prepareFrame()
 		}
 		mm.layout.keepFrame = false
 		mm.focus.runtime.Pace(mm.focused())
 		mm.syncPointerShape()
-		return mm, tea.Batch(cmd, mm.syncMouseCapture(), mm.refreshSpawnBase(), mm.nextEffectCmd())
+		return mm, tea.Batch(cmd, catalog, mm.syncMouseCapture(), mm.refreshSpawnBase(), mm.nextEffectCmd())
 	}
 	m.prepareFrame()
 	m.syncPointerShape()

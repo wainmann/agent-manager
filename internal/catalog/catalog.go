@@ -10,12 +10,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/YoanWai/agent-manager/internal/catalog/value"
 )
@@ -38,24 +42,26 @@ func Default(models []Model) (Model, bool) { return value.Default(models) }
 // The slowest CLI, reading its providers' own catalogs, took about 20s.
 const fetchTimeout = 45 * time.Second
 
-// Reader asks a CLI, started with command in dir, what it offers.
+// Reader asks a CLI what it offers. It starts command in dir, with an
+// environment profile's vars over the manager's own.
 type Reader = value.Reader
 
-// Fetch starts command in dir and asks it with read.
-func Fetch(ctx context.Context, read Reader, command, dir string) (Catalog, error) {
+// Fetch starts command in dir, with an environment profile's vars over the
+// process's own, and asks it with read.
+func Fetch(ctx context.Context, read Reader, command, dir string, vars map[string]string) (Catalog, error) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
-	cat, err := read(ctx, command, dir)
+	cat, err := read(ctx, command, dir, vars)
 	if errors.Is(err, context.DeadlineExceeded) {
 		return Catalog{}, fmt.Errorf("no answer within %s", fetchTimeout)
 	}
-	return cat, err
+	return cat, hideValues(err, vars)
 }
 
 // PrintedRows runs command to its end and returns the lines row matches. The
 // other lines are what it said, which name the failure when it exits nonzero.
-func PrintedRows(ctx context.Context, command, dir string, row *regexp.Regexp) ([]string, error) {
-	proc, err := Start(command, dir, true)
+func PrintedRows(ctx context.Context, command, dir string, vars map[string]string, row *regexp.Regexp) ([]string, error) {
+	proc, err := Start(command, dir, true, vars)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +86,48 @@ func PrintedRows(ctx context.Context, command, dir string, row *regexp.Regexp) (
 			}
 		}
 	}
+}
+
+// hiddenLength is the shortest value hideValues takes for a secret; a shorter
+// one, such as "1" or "true", would garble the reason.
+const hiddenLength = 8
+
+// hideValues puts a profile variable's name where err holds its value, as a
+// CLI may print a token it was refused with. It also looks for the value
+// quoted, line by line, and with its lines joined the way PrintedRows joins
+// what was said.
+func hideValues(err error, vars map[string]string) error {
+	if err == nil {
+		return nil
+	}
+	names := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		value := vars[name]
+		quoted := strconv.Quote(value)
+		lines := strings.Split(value, "\n")
+		var said []string
+		for _, line := range lines {
+			if line = strings.TrimSpace(line); line != "" {
+				said = append(said, line)
+			}
+		}
+		for _, form := range append(lines, value, quoted[1:len(quoted)-1], strings.Join(said, " ")) {
+			if form = strings.TrimSpace(form); utf8.RuneCountInString(form) >= hiddenLength {
+				names[form] = "$" + name
+			}
+		}
+	}
+	// The longest goes first, so a value that starts with another is hidden whole.
+	forms := slices.SortedFunc(maps.Keys(names), func(a, b string) int { return len(b) - len(a) })
+	var pairs []string
+	for _, form := range forms {
+		pairs = append(pairs, form, names[form])
+	}
+	text := err.Error()
+	if hidden := strings.NewReplacer(pairs...).Replace(text); hidden != text {
+		return errors.New(hidden)
+	}
+	return err
 }
 
 // Process is a CLI asked for its catalog. It runs in a group of its own, so
@@ -115,19 +163,24 @@ func StopAll() {
 }
 
 // Start reads a server's stderr too, since it may announce its address there.
-func Start(command, dir string, server bool, env ...string) (*Process, error) {
+func Start(command, dir string, server bool, vars map[string]string, probe ...string) (*Process, error) {
 	fields := strings.Fields(command)
 	if len(fields) == 0 {
 		return nil, errors.New("empty catalog command")
 	}
-	return StartArgs(fields[0], fields[1:], dir, server, env...)
+	return StartArgs(fields[0], fields[1:], dir, server, vars, probe...)
 }
 
-// StartArgs is Start for a program path that may itself hold a space.
-func StartArgs(name string, args []string, dir string, server bool, env ...string) (*Process, error) {
+// StartArgs is Start for a program path that may itself hold a space. probe
+// goes last, so a profile cannot replace what the reader itself sets.
+func StartArgs(name string, args []string, dir string, server bool, vars map[string]string, probe ...string) (*Process, error) {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = os.Environ()
+	for _, key := range slices.Sorted(maps.Keys(vars)) {
+		cmd.Env = append(cmd.Env, key+"="+vars[key])
+	}
+	cmd.Env = append(cmd.Env, probe...)
 	prepareTree(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

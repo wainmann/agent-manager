@@ -53,7 +53,7 @@ type Sessions struct {
 	newGit       func() (*git.Driver, error)
 	archiveOwner ArchiveOwner
 	// loadCatalog is swapped in tests.
-	loadCatalog func(configDir, toolName string, tool config.CLI) (catalog.Catalog, error)
+	loadCatalog func(configDir, toolName string, tool config.CLI, env store.EnvProfile) (catalog.Catalog, error)
 }
 
 func NewSessions(configDir string, words Vocabulary) *Sessions {

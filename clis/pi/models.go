@@ -54,8 +54,8 @@ func (c *rpcClient) call(ctx context.Context, command map[string]any, out any) e
 }
 
 // ReadModels sets each model in turn to read its thinking levels.
-func ReadModels(ctx context.Context, command, dir string) (catalog.Catalog, error) {
-	proc, err := catalog.Start(command, dir, false)
+func ReadModels(ctx context.Context, command, dir string, vars map[string]string) (catalog.Catalog, error) {
+	proc, err := catalog.Start(command, dir, false, vars)
 	if err != nil {
 		return catalog.Catalog{}, err
 	}
