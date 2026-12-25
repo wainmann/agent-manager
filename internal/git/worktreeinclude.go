@@ -58,10 +58,14 @@ func (d *Driver) copyIncluded(root, dest string) error {
 		return err
 	}
 	defer checkout.Close()
+	included := map[string]bool{}
+	for _, file := range files {
+		included[file] = true
+	}
 	links := map[string]string{}
 	var others []string
 	for _, file := range files {
-		if target := innerLink(checkout, file); target != "" {
+		if target := innerLink(checkout, included, file); target != "" {
 			links[file] = target
 		} else {
 			others = append(others, file)
@@ -213,15 +217,19 @@ func (d *Driver) dropBlocked(dest string, files []string) ([]string, error) {
 	}), nil
 }
 
-// innerLink returns the target of a symlink to something in the checkout, and
-// "" for any other file.
-func innerLink(checkout *os.Root, file string) string {
+// innerLink returns the target of a symlink that leads to something in the
+// checkout, and "" for any other file.
+func innerLink(checkout *os.Root, included map[string]bool, file string) string {
 	target, err := os.Readlink(filepath.Join(checkout.Name(), filepath.FromSlash(file)))
 	if err != nil {
 		return ""
 	}
-	// Unlike os.Lstat, a Root follows no symlink out of the checkout.
-	if _, err := checkout.Lstat(filepath.Join(filepath.Dir(file), target)); err != nil {
+	// Another included file comes along by itself, wherever it leads.
+	if included[path.Join(path.Dir(file), filepath.ToSlash(target))] {
+		return target
+	}
+	// Unlike os.Stat, a Root follows no symlink out of the checkout.
+	if _, err := checkout.Stat(file); err != nil {
 		return ""
 	}
 	return target

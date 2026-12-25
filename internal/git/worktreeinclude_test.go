@@ -289,21 +289,41 @@ func TestAddWorktreeCopiesWhatOtherLinksLeadTo(t *testing.T) {
 // Where a link leads is read in the main checkout, whose branch can differ from the base.
 func TestAddWorktreeDoesNotLinkToWhatOnlyTheBaseHas(t *testing.T) {
 	driver, dir := includeRepo(t, ".env*\n", ".env*\n")
-	writeIn(t, dir, "config/dev.env", "base")
-	writeIn(t, dir, "config/old.env", "base")
-	commit(t, dir, "config is a directory")
+	outside := filepath.Dir(dir)
+	writeIn(t, outside, "shared/dev.env", "outside")
+	write(t, outside, "secret", "outside")
+	for _, name := range []string{"config/dev.env", "config/old.env", "settings", "secret"} {
+		writeIn(t, dir, name, "base")
+	}
+	linkIn(t, dir, "alias", filepath.Join(outside, "shared"))
+	commit(t, dir, "base")
 	gitIn(t, dir, "checkout", "-q", "-b", "topic")
-	gitIn(t, dir, "rm", "-q", "-r", "config")
-	commit(t, dir, "no config")
-	writeIn(t, filepath.Join(filepath.Dir(dir), "shared"), "dev.env", "shared")
+	gitIn(t, dir, "rm", "-q", "-r", "config", "settings", "alias")
 	linkIn(t, dir, "config", "../shared")
-	linkIn(t, dir, ".env", "config/dev.env")
+	linkIn(t, dir, "settings", "../shared/dev.env")
+	writeIn(t, dir, "topic/secret", "topic")
+	writeIn(t, dir, "topic/dir/a.txt", "x")
+	linkIn(t, dir, "alias", "topic/dir")
+	commit(t, dir, "topic")
+
+	type link struct{ target, content string }
+	links := map[string]link{".env": {"config/dev.env", "outside"}, ".env.settings": {"settings", "outside"}}
+	if runtime.GOOS != "windows" {
+		// Windows drops the symlink before a ".." by name, which leaves the tracked file.
+		links[".env.secret"] = link{"config/../secret", "outside"}
+		links[".env.topic"] = link{"alias/../secret", "topic"}
+	}
+	for name, link := range links {
+		linkIn(t, dir, name, link.target)
+	}
 	linkIn(t, dir, ".env.old", "config/old.env")
 
 	path, _, err := driver.AddWorktree(dir, "feat", "main")
 	testenv.Must(t, err)
-	if got, err := os.ReadFile(filepath.Join(path, ".env")); err != nil || string(got) != "shared" {
-		t.Errorf(".env = %q, %v; want the file it leads to in the main checkout", got, err)
+	for name, want := range links {
+		if got, err := os.ReadFile(filepath.Join(path, name)); err != nil || string(got) != want.content {
+			t.Errorf("%s = %q, %v; want %q, which it leads to in the main checkout", name, got, err, want.content)
+		}
 	}
 	if exists(t, path, ".env.old") {
 		t.Error("a link that dangles in the main checkout should be left out")
