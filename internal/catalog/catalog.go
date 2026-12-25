@@ -7,7 +7,6 @@ package catalog
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -219,9 +218,4 @@ func (p *Process) awaitExit() {
 	case <-p.exited:
 	case <-time.After(2 * time.Second):
 	}
-}
-
-// Secret keeps other local processes off a server this package starts.
-func Secret() string {
-	return rand.Text()
 }

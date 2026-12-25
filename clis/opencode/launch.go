@@ -81,8 +81,9 @@ func cliConfig() (map[string]json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	plain, _ := jsonc.StripComments(data)
 	var file map[string]json.RawMessage
-	if err := json.Unmarshal(jsonc.StripTrailingCommas(jsonc.StripComments(data)), &file); err != nil {
+	if err := json.Unmarshal(jsonc.StripTrailingCommas(plain), &file); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if raw, listed := file["plugins"]; listed {

@@ -2,7 +2,10 @@ package hermes
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -53,20 +56,21 @@ func (o modelOptions) models() []catalog.Model {
 
 // readModels reads the model options for the active profile, then per profile.
 func readModels(ctx context.Context, command, dir string) (catalog.Catalog, error) {
-	token := catalog.Secret()
+	// The token keeps other local processes off the server.
+	token := rand.Text()
 	proc, err := catalog.Start(command, dir, true, "HERMES_DASHBOARD_SESSION_TOKEN="+token)
 	if err != nil {
 		return catalog.Catalog{}, err
 	}
 	defer proc.Stop()
-	port, err := catalog.ServerAddress(ctx, proc, serverReady)
+	port, err := serverPort(ctx, proc)
 	if err != nil {
 		return catalog.Catalog{}, err
 	}
 	base := "http://127.0.0.1:" + port
 	auth := func(request *http.Request) { request.Header.Set("X-Hermes-Session-Token", token) }
 	var listed profileList
-	if err := catalog.GetJSON(ctx, base+"/api/profiles", auth, &listed); err != nil {
+	if err := getJSON(ctx, base+"/api/profiles", auth, &listed); err != nil {
 		return catalog.Catalog{}, err
 	}
 	// Hermes narrows the profile list when an isolated backend starts in a named
@@ -79,13 +83,13 @@ func readModels(ctx context.Context, command, dir string) (catalog.Catalog, erro
 		}
 	}
 	var active modelOptions
-	if err := catalog.GetJSON(ctx, base+"/api/model/options", auth, &active); err != nil {
+	if err := getJSON(ctx, base+"/api/model/options", auth, &active); err != nil {
 		return catalog.Catalog{}, err
 	}
 	cat := catalog.Catalog{Models: active.models()}
 	for _, profile := range listed.Profiles {
 		var scoped modelOptions
-		if err := catalog.GetJSON(ctx, base+"/api/model/options?profile="+url.QueryEscape(profile.Name), auth, &scoped); err != nil {
+		if err := getJSON(ctx, base+"/api/model/options?profile="+url.QueryEscape(profile.Name), auth, &scoped); err != nil {
 			return catalog.Catalog{}, err
 		}
 		detail := strings.Join(nonEmpty(profile.Model, profile.Provider), " · ")
@@ -103,12 +107,43 @@ func readDefaultProfiles(ctx context.Context, command, dir, token string, auth f
 		return listed, err
 	}
 	defer proc.Stop()
-	port, err := catalog.ServerAddress(ctx, proc, serverReady)
+	port, err := serverPort(ctx, proc)
 	if err != nil {
 		return listed, err
 	}
-	err = catalog.GetJSON(ctx, "http://127.0.0.1:"+port+"/api/profiles", auth, &listed)
+	err = getJSON(ctx, "http://127.0.0.1:"+port+"/api/profiles", auth, &listed)
 	return listed, err
+}
+
+// serverPort reads the server's output up to the line that names its port.
+func serverPort(ctx context.Context, proc *catalog.Process) (string, error) {
+	for {
+		line, err := proc.Next(ctx)
+		if err != nil {
+			return "", err
+		}
+		if match := serverReady.FindSubmatch(line); match != nil {
+			return string(match[1]), nil
+		}
+	}
+}
+
+func getJSON(ctx context.Context, url string, auth func(*http.Request), out any) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	auth(request)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 512))
+		return fmt.Errorf("GET %s: %s %s", request.URL.Path, response.Status, body)
+	}
+	return json.NewDecoder(response.Body).Decode(out)
 }
 
 func nonEmpty(values ...string) []string {

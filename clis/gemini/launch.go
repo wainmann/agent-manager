@@ -74,7 +74,8 @@ func telemetryInUse(cwd string) (bool, error) {
 				Enabled bool `json:"enabled"`
 			} `json:"telemetry"`
 		}
-		if err := json.Unmarshal(jsonc.StripComments(data), &settings); err != nil {
+		plain, _ := jsonc.StripComments(data)
+		if err := json.Unmarshal(plain, &settings); err != nil {
 			return false, fmt.Errorf("%s: %w", path, err)
 		}
 		if settings.Telemetry.Enabled {

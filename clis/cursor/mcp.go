@@ -100,51 +100,11 @@ func register(ctx context.Context, exe string) error {
 // plainJSON accepts the comments and trailing commas in Cursor's mcp.json. An
 // unclosed comment is refused, since register writes the file back without it.
 func plainJSON(data []byte) ([]byte, error) {
-	plain, err := stripJSONComments(data)
-	if err != nil {
-		return nil, err
+	plain, closed := jsonc.StripComments(data)
+	if !closed {
+		return nil, errors.New("a /* comment never closes")
 	}
 	return jsonc.StripTrailingCommas(plain), nil
-}
-
-func stripJSONComments(data []byte) ([]byte, error) {
-	out := make([]byte, len(data))
-	copy(out, data)
-	inString, escaped := false, false
-	for i := 0; i < len(out); i++ {
-		switch {
-		case inString:
-			switch {
-			case escaped:
-				escaped = false
-			case out[i] == '\\':
-				escaped = true
-			case out[i] == '"':
-				inString = false
-			}
-		case out[i] == '"':
-			inString = true
-		case out[i] == '/' && i+1 < len(out) && out[i+1] == '/':
-			for ; i < len(out) && out[i] != '\n'; i++ {
-				out[i] = ' '
-			}
-		case out[i] == '/' && i+1 < len(out) && out[i+1] == '*':
-			end := i + 2
-			for end+1 < len(out) && (out[end] != '*' || out[end+1] != '/') {
-				end++
-			}
-			if end+1 >= len(out) {
-				return nil, errors.New("a /* comment never closes")
-			}
-			for stop := end + 2; i < stop; i++ {
-				if out[i] != '\n' {
-					out[i] = ' '
-				}
-			}
-			i--
-		}
-	}
-	return out, nil
 }
 
 func enableServer(ctx context.Context) error {

@@ -3,9 +3,10 @@
 package jsonc
 
 // StripComments blanks the // and /* */ comments, leaving strings and line
-// numbers as they were.
-func StripComments(data []byte) []byte {
-	out := make([]byte, len(data))
+// numbers as they were. A /* that never closes runs to the end, and closed is
+// false.
+func StripComments(data []byte) (out []byte, closed bool) {
+	out, closed = make([]byte, len(data)), true
 	copy(out, data)
 	inString, escaped := false, false
 	for i := 0; i < len(out); i++ {
@@ -30,6 +31,7 @@ func StripComments(data []byte) []byte {
 			for end+1 < len(out) && (out[end] != '*' || out[end+1] != '/') {
 				end++
 			}
+			closed = end+1 < len(out)
 			for stop := min(end+2, len(out)); i < stop; i++ {
 				if out[i] != '\n' {
 					out[i] = ' '
@@ -38,7 +40,7 @@ func StripComments(data []byte) []byte {
 			i--
 		}
 	}
-	return out
+	return out, closed
 }
 
 // StripTrailingCommas blanks a comma that closes a list or object.
