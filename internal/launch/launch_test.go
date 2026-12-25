@@ -465,6 +465,7 @@ func TestEnvironmentKeepsTheUsersOpencodeConfig(t *testing.T) {
 		{"the shell's file", map[string]string{file: "/shell.json"}, nil, "", "/shell.json", `{"mcp":"ours"}`},
 		{"the shell's inline config", map[string]string{inline: theirs}, nil, "", "ours", theirs},
 		{"both of the shell's and a model", map[string]string{file: "/shell.json", inline: theirs}, nil, "p/big", "/shell.json", `{"mcp":"ours","model":"p/big","share":"disabled"}`},
+		{"the shell's file switched off by a profile", map[string]string{file: "/shell.json"}, map[string]string{file: ""}, "", "ours", ""},
 		{"another session's", map[string]string{file: "/work.json", inline: theirs, "AGENT_MANAGER_ENV_KEYS": file + " " + inline}, nil, "p/big", "ours", `{"model":"p/big"}`},
 		{"a profile's over the shell's", map[string]string{file: "/shell.json", inline: `{"share":"auto"}`}, map[string]string{file: "/work.json", inline: theirs}, "", "/work.json", `{"mcp":"ours","share":"disabled"}`},
 	} {

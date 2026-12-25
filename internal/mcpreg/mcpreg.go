@@ -142,9 +142,13 @@ func Apply(style, exe, hooksDir, command string, env map[string]string) (string,
 		tmux.CarryUserEnv(env, "OPENCODE_CONFIG")
 		tmux.CarryUserEnv(env, "OPENCODE_CONFIG_CONTENT")
 		// OPENCODE_CONFIG names a single file. A user who has theirs there
-		// keeps it, and the server joins the config OpenCode merges over it.
+		// keeps it, and the server joins the config OpenCode merges over it,
+		// where an entry of theirs with its name can still switch it off.
 		if env["OPENCODE_CONFIG"] != "" {
-			if err := MergeConfig(env, "OPENCODE_CONFIG_CONTENT", opencodeConfig(exe)); err != nil {
+			err := mergeConfig(env, "OPENCODE_CONFIG_CONTENT", func(theirs []byte) ([]byte, error) {
+				return overlay(opencodeConfig(exe), theirs)
+			})
+			if err != nil {
 				return "", err
 			}
 			return command, nil
@@ -259,39 +263,43 @@ func opencodeConfig(exe string) []byte {
 // MergeConfig lays config over the JSON config the user keeps in the variable
 // name, so the rest of theirs still reaches the CLI.
 func MergeConfig(env map[string]string, name string, config []byte) error {
+	return mergeConfig(env, name, func(theirs []byte) ([]byte, error) { return overlay(theirs, config) })
+}
+
+func mergeConfig(env map[string]string, name string, merge func(theirs []byte) ([]byte, error)) error {
 	tmux.CarryUserEnv(env, name)
 	theirs := env[name]
 	if strings.TrimSpace(theirs) == "" {
 		theirs = "{}"
 	}
-	plain, err := plainJSON([]byte(theirs))
+	merged, err := plainJSON([]byte(theirs))
 	if err == nil {
-		config, err = overlay(plain, config)
+		merged, err = merge(merged)
 	}
 	if err != nil {
 		return fmt.Errorf("%s is not a JSON object: %w", name, err)
 	}
-	env[name] = string(config)
+	env[name] = string(merged)
 	return nil
 }
 
-// overlay adds to config what only theirs holds, object by object. Their
-// values stay as written, since the last matching permission rule wins.
-func overlay(theirs, config []byte) ([]byte, error) {
-	var kept, merged map[string]json.RawMessage
-	if err := errors.Join(json.Unmarshal(theirs, &kept), json.Unmarshal(config, &merged)); err != nil {
+// overlay lays one config over another, object by object. Values stay as
+// written, since the last matching permission rule wins.
+func overlay(under, over []byte) ([]byte, error) {
+	var below, merged map[string]json.RawMessage
+	if err := errors.Join(json.Unmarshal(under, &below), json.Unmarshal(over, &merged)); err != nil {
 		return nil, err
 	}
-	if kept == nil {
+	if below == nil || merged == nil {
 		return nil, errors.New("it is null")
 	}
-	for key, value := range kept {
-		ours, both := merged[key]
+	for key, value := range below {
+		above, both := merged[key]
 		switch {
 		case !both:
 			merged[key] = value
-		case value[0] == '{' && ours[0] == '{':
-			nested, err := overlay(value, ours)
+		case value[0] == '{' && above[0] == '{':
+			nested, err := overlay(value, above)
 			if err != nil {
 				return nil, err
 			}

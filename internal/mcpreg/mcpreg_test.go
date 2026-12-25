@@ -129,8 +129,9 @@ func TestApplyOpencodeSetsEnvToConfigFile(t *testing.T) {
 }
 
 // A user's OPENCODE_CONFIG keeps its place and the server joins their inline
-// config. OpenCode takes that with comments and trailing commas, expands
-// {file:} in its text, and lets the last permission rule that matches win.
+// config, which can switch it off. OpenCode takes that with comments and
+// trailing commas, expands {file:} in its text, and lets the last permission
+// rule that matches win.
 func TestApplyOpencodeJoinsTheUsersInlineConfig(t *testing.T) {
 	dir := t.TempDir()
 	env := map[string]string{
@@ -148,7 +149,7 @@ func TestApplyOpencodeJoinsTheUsersInlineConfig(t *testing.T) {
 		t.Fatalf("OPENCODE_CONFIG = %q, want the user's", env["OPENCODE_CONFIG"])
 	}
 	want := `{"$schema":"https://opencode.ai/config.json",` +
-		`"mcp":{"agent-manager":{"command":["/opt/bin/agent-manager","mcp"],"enabled":true,"environment":{"AGENT_MANAGER_SESSION_ID":"{env:AGENT_MANAGER_SESSION_ID}"},"type":"local"},"servers":{"docs":{"type":"remote"}}},` +
+		`"mcp":{"agent-manager":{"command":["/opt/bin/agent-manager","mcp"],"enabled":false,"environment":{"AGENT_MANAGER_SESSION_ID":"{env:AGENT_MANAGER_SESSION_ID}"},"type":"local"},"servers":{"docs":{"type":"remote"}}},` +
 		`"permission":{"bash":{"rm *":"deny","git *":"allow"}},` +
 		`"provider":{"p":{"options":{"apiKey":"{file:~/R&D/key}"}}}}`
 	if got := env["OPENCODE_CONFIG_CONTENT"]; got != want {
