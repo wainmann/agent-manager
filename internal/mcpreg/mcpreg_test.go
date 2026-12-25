@@ -106,6 +106,7 @@ func TestApplyCodexAppendsOverrides(t *testing.T) {
 
 func TestApplyOpencodeSetsEnvToConfigFile(t *testing.T) {
 	t.Setenv("OPENCODE_CONFIG", "")
+	t.Setenv("AGENT_MANAGER_ENV_KEYS", "")
 	dir := t.TempDir()
 	env := map[string]string{}
 	command, err := Apply("opencode", "/opt/bin/agent-manager", dir, "opencode", env)

@@ -408,7 +408,8 @@ func TestEnvironmentExportsTheProfileUnderTheManagersOwn(t *testing.T) {
 // opencodeShell is the environment the manager runs in.
 func opencodeShell(t *testing.T, shell map[string]string) {
 	t.Helper()
-	for _, name := range []string{"OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "AGENT_MANAGER_ENV_KEYS", "OPENCODE_CLI_CONFIG_CONTENT"} {
+	for _, name := range []string{"OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CLI_CONFIG_CONTENT",
+		"AGENT_MANAGER_ENV_KEYS", "AGENT_MANAGER_USER_OPENCODE_CONFIG", "AGENT_MANAGER_USER_OPENCODE_CONFIG_CONTENT"} {
 		t.Setenv(name, shell[name])
 	}
 	t.Setenv("OPENCODE_CONFIG_DIR", t.TempDir())
