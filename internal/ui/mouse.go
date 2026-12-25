@@ -62,7 +62,7 @@ func (m *Model) routeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if m.repeatsOpeningClick(msg) {
 			target = clickTarget{}
 		}
-		m.mouse.openedAt = time.Time{}
+		m.mouse.opened = openingClick{}
 		m.mouse.pressed = target
 		if onTarget {
 			return m, nil
@@ -74,7 +74,7 @@ func (m *Model) routeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			depth := m.settingsDepth()
 			model, cmd := m.click(msg, target)
 			if m.settingsDepth() > depth {
-				m.mouse.openedAt, m.mouse.openedRow = m.services.now(), msg.Y
+				m.mouse.opened = openingClick{at: m.services.now(), row: msg.Y}
 			}
 			return model, cmd
 		}
@@ -91,10 +91,15 @@ func (m *Model) routeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	return m.listMouse(msg)
 }
 
+type openingClick struct {
+	at  time.Time
+	row int
+}
+
 // repeatsOpeningClick is a double click's second press, aimed before the page it lands on was up.
 func (m *Model) repeatsOpeningClick(msg tea.MouseMsg) bool {
-	return m.settingsDepth() > 0 && msg.Y == m.mouse.openedRow &&
-		m.services.now().Sub(m.mouse.openedAt) < uirail.MultiClickWindow
+	first := m.mouse.opened
+	return !first.at.IsZero() && msg.Y == first.row && m.services.now().Sub(first.at) < uirail.MultiClickWindow
 }
 
 func (m *Model) settingsDepth() int {

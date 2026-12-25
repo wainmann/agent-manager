@@ -2141,14 +2141,24 @@ func TestDoubleClickOnlyOpensASettingsPage(t *testing.T) {
 	}
 }
 
-// Only the spot that was clicked is held, so a quick click on another row of
-// the page acts.
-func TestClickElsewhereRightAfterOpeningASettingsPageActs(t *testing.T) {
+// A quick click on another row, or on the same spot once a key was pressed,
+// is no second half of a double click, so it acts.
+func TestQuickClickOnAnOpenedSettingsPageActs(t *testing.T) {
 	m := settingsModel(t)
 	m, _ = clickBody(t, m, "Sessions")
 	m, _ = clickBody(t, m, "spawn in worktree")
 	if d := m.settingsCard().State(); d.Field != uisettings.FieldWorktree {
-		t.Fatalf("the click moved to field %d, want %d", d.Field, uisettings.FieldWorktree)
+		t.Fatalf("a click on another row moved to field %d, want %d", d.Field, uisettings.FieldWorktree)
+	}
+
+	m = settingsModel(t)
+	x, y := bodyCell(t, m, "Sessions")
+	m = leftClick(m, x, y)
+	pressSettings(m, key("esc"))
+	pressSettings(m, key("enter"))
+	first := m.settingsCard().State().Field
+	if m = leftClick(m, x, y); m.settingsCard().State().Field == first {
+		t.Fatal("a click after the page was closed and opened by the keys did nothing")
 	}
 }
 
