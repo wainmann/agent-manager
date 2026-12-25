@@ -1,4 +1,4 @@
-package agentsession
+package sqliteuri
 
 import (
 	"database/sql"

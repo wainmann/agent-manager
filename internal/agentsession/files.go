@@ -2,14 +2,9 @@ package agentsession
 
 import (
 	"bufio"
-	"database/sql"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-
-	"github.com/YoanWai/agent-manager/internal/sqliteuri"
-	_ "modernc.org/sqlite"
 )
 
 // ResolvePath canonicalizes a directory so a session launched via a
@@ -51,21 +46,4 @@ func ScanErr(scanner *bufio.Scanner) error {
 		return nil
 	}
 	return scanner.Err()
-}
-
-// OpenReadOnly opens a tool's SQLite store read-only, so the manager's
-// reads never contend with the tool's own writers.
-func OpenReadOnly(path string) (*sql.DB, error) {
-	if path == "" {
-		return nil, fmt.Errorf("no database path")
-	}
-	if _, err := os.Stat(path); err != nil {
-		return nil, err
-	}
-	db, err := sql.Open("sqlite", sqliteuri.ReadOnly(path))
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	return db, nil
 }

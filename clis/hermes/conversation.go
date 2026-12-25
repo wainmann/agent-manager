@@ -14,6 +14,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/conversation"
+	"github.com/YoanWai/agent-manager/internal/sqliteuri"
 )
 
 var profilePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -48,7 +49,7 @@ func stateDB(env agentsession.Env, profile string) string {
 // Hermes records exact cwd and Unix creation time in state.db, which
 // distinguishes parallel sessions in the same project.
 func capture(path, cwd string, launchedAt time.Time, claimed map[string]bool) (string, bool) {
-	db, err := agentsession.OpenReadOnly(path)
+	db, err := sqliteuri.OpenReadOnly(path)
 	if err != nil {
 		return "", false
 	}
@@ -117,7 +118,7 @@ func queryActivity(ctx context.Context, db *sql.DB, add func(id string, sessionC
 }
 
 func snapshot(path, cwd string) (map[string]int64, error) {
-	db, err := agentsession.OpenReadOnly(path)
+	db, err := sqliteuri.OpenReadOnly(path)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +142,7 @@ func snapshot(path, cwd string) (map[string]int64, error) {
 // recapture admits the cwd's conversations whose activity columns outran the
 // snapshot: the resumed session is the one that turned again.
 func recapture(path, cwd string, snapshot map[string]int64, claimed map[string]bool) (string, bool) {
-	db, err := agentsession.OpenReadOnly(path)
+	db, err := sqliteuri.OpenReadOnly(path)
 	if err != nil {
 		return "", false
 	}

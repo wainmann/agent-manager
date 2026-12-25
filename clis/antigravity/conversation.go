@@ -13,6 +13,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/conversation"
+	"github.com/YoanWai/agent-manager/internal/sqliteuri"
 )
 
 func stateDir(env agentsession.Env) string {
@@ -36,7 +37,7 @@ func candidates(root, cwd string, cutoff time.Time, claimed map[string]bool) ([]
 	if err != nil {
 		return nil, err
 	}
-	db, err := agentsession.OpenReadOnly(filepath.Join(root, "conversation_summaries.db"))
+	db, err := sqliteuri.OpenReadOnly(filepath.Join(root, "conversation_summaries.db"))
 	if err != nil {
 		return nil, err
 	}
