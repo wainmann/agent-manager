@@ -49,6 +49,15 @@ func TestNoCLIIsNamedOutsideItsFolder(t *testing.T) {
 		}
 	}
 	named := regexp.MustCompile(`(?i)` + strings.Join(names, "|"))
+	nameByText := map[string]string{}
+	namedIn := func(text string) string {
+		name, known := nameByText[text]
+		if !known {
+			name = named.FindString(splitWords(text))
+			nameByText[text] = name
+		}
+		return name
+	}
 	root, err := filepath.Abs("..")
 	testenv.Must(t, err)
 	found := map[string]bool{}
@@ -83,7 +92,7 @@ func TestNoCLIIsNamedOutsideItsFolder(t *testing.T) {
 			case *ast.Ident:
 				text = node.Name
 			}
-			name := named.FindString(splitWords(text))
+			name := namedIn(text)
 			if name == "" {
 				return true
 			}
