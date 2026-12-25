@@ -219,7 +219,7 @@ func (d *Form) SetTools(names []string, index int) {
 	d.toolNames, d.toolIndex = names, index
 }
 
-func (d *Form) RestartChoice(h ChoiceHost) { d.choice = NewChoice(h, d.Tool()) }
+func (d *Form) RestartChoice(h ChoiceHost) { d.choice.Restart(h, d.Tool()) }
 
 func (d *Form) Choice() *Choice { return &d.choice }
 

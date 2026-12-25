@@ -393,6 +393,7 @@ func (m *Model) applyCachedFormDefaults() tea.Cmd {
 	if toolName == before || toolName == "" {
 		return nil
 	}
+	*f.Choice() = spawn.NewChoice(m.spawnHost(), toolName)
 	return m.ensureCatalog(toolName)
 }
 

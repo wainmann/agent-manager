@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -104,6 +105,28 @@ func formLaunch(t *testing.T, m *Model) spawn.Pick {
 	picked, err := choice.Launch(m.spawnHost(), "claude", choice.FilterValue())
 	testenv.Must(t, err)
 	return picked
+}
+
+func quickLaunch(t *testing.T, m *Model) spawn.Pick {
+	t.Helper()
+	picked, err := m.quick().Choice().Launch(m.quickBarHost(), "claude", "")
+	testenv.Must(t, err)
+	return picked
+}
+
+func wantPick(t *testing.T, when string, got, want spawn.Pick) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("%s the pick is %+v, want %+v", when, got, want)
+	}
+}
+
+// listedAgain is a refresh that carries what another manager or a shell
+// changed since the last one.
+func listedAgain(m *Model) refreshMsg {
+	listing := m.refreshCmd()().(refreshMsg)
+	listing.listedAt = m.freshListingAt()
+	return listing
 }
 
 func TestFormListsTheModelsOfItsEnvironment(t *testing.T) {
@@ -223,18 +246,14 @@ func TestQuickBarFollowsAGroupDefaultChangedElsewhere(t *testing.T) {
 	m.selectGroupRow(t, "home")
 	settle(t, m, m.openQuickMode())
 	testenv.Must(t, m.services.store.SetGroupEnvironment("home", "work"))
-	listing := m.refreshCmd()().(refreshMsg)
-	listing.listedAt = m.freshListingAt()
-	press(t, m, listing)
+	press(t, m, listedAgain(m))
 	wantQuickModels(t, m, "after the default changed", "", "beta", "shared")
 }
 
 func TestAnOpenFormNoticesItsProfileWasEditedOrRemoved(t *testing.T) {
 	m := environments(t, buildModel(t))
 	refresh := func() {
-		listing := m.refreshCmd()().(refreshMsg)
-		listing.listedAt = m.freshListingAt()
-		press(t, m, listing)
+		press(t, m, listedAgain(m))
 		if m.followChoiceEnv() != nil {
 			t.Fatal("the profile is looked up again on every message")
 		}
@@ -273,19 +292,168 @@ func TestABarBackFromAConnectionHasItsRememberedPick(t *testing.T) {
 	settle(t, m, m.openQuickMode())
 	m.rail.Focus(boxGroup)
 	press(t, m, nil)
-	quickPick := func() spawn.Pick {
-		picked, err := m.quick().Choice().Launch(m.quickBarHost(), "claude", "")
-		testenv.Must(t, err)
-		return picked
-	}
-	if picked := quickPick(); picked != (spawn.Pick{}) {
-		t.Fatalf("this machine's pick reached the connection as %+v", picked)
-	}
+	wantPick(t, "on the connection", quickLaunch(t, m), spawn.Pick{})
 	m.selectGroupRow(t, "home")
 	press(t, m, nil)
-	if picked, want := quickPick(), (spawn.Pick{Model: "alpha"}); picked != want {
-		t.Fatalf("back on home the pick is %+v, want %+v", picked, want)
+	wantPick(t, "back on home", quickLaunch(t, m), spawn.Pick{Model: "alpha"})
+}
+
+// The remembered pick is this machine's, so a connection is sent only a pick
+// made in the bar, whichever row the bar was opened on.
+func TestABarSendsAConnectionOnlyAPickMadeInIt(t *testing.T) {
+	m := environments(t, connectedModel(t, &fakeSSH{}))
+	m.settings.Cache.ApplyValues([]uisettings.Value{{Key: "choice.claude", Value: `{"Model":"alpha"}`}})
+	onHome := func() {
+		m.selectGroupRow(t, "home")
+		press(t, m, nil)
 	}
+	onConnection := func() {
+		m.rail.Focus(boxGroup)
+		press(t, m, nil)
+	}
+	for opened, order := range map[string][]func(){"on the connection": {onConnection, onHome}, "here": {onHome, onConnection, onHome}} {
+		order[0]()
+		settle(t, m, m.openQuickMode())
+		for _, move := range order[1:] {
+			move()
+		}
+		wantPick(t, "opened "+opened+", on home", quickLaunch(t, m), spawn.Pick{Model: "alpha"})
+		onConnection()
+		wantPick(t, "opened "+opened+", on the connection", quickLaunch(t, m), spawn.Pick{})
+		m.closeQuick()
+	}
+	onConnection()
+	settle(t, m, m.openQuickMode())
+	m.quick().Choice().PickEntry(m.quickBarHost(), "claude", 2)
+	onHome()
+	wantPick(t, "picked for the connection, on home", quickLaunch(t, m), spawn.Pick{Model: "shared"})
+	onConnection()
+	wantPick(t, "back on the connection", quickLaunch(t, m), spawn.Pick{Model: "shared"})
+}
+
+// A pick made in the bar or the form shows and launches while the next
+// environment's list is read, and starts over if that list lacks it. One
+// remembered from before waits for the list.
+func TestAPickMadeHereStandsWhileTheNextListIsRead(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		open    tea.Msg
+		choice  func(*Model) *spawn.Choice
+		stepEnv tea.Msg
+		launch  func(*testing.T, *Model) spawn.Pick
+	}{
+		{"bar", key(" "), func(m *Model) *spawn.Choice { return m.quick().Choice() }, tea.KeyMsg{Type: tea.KeyCtrlG}, quickLaunch},
+		{"form", key("n"), func(m *Model) *spawn.Choice { return m.form().Choice() }, key("right"), formLaunch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := environments(t, buildModel(t))
+			m.settings.Cache.ApplyValues([]uisettings.Value{{Key: "choice.claude", Value: `{"Model":"shared"}`}})
+			m.selectGroupRow(t, "home")
+			press(t, m, tc.open)
+			if m.form() != nil {
+				m.form().FocusField(m.spawnHost(), spawn.FieldEnv)
+			}
+			toWork := func(when, shown string, during, after spawn.Pick) {
+				t.Helper()
+				_, reading := m.Update(tc.stepEnv)
+				if screen := ansi.Strip(m.View()); !strings.Contains(screen, shown+"reading models from") || shown == "" && strings.Contains(screen, "shared") {
+					t.Fatalf("%s, during the read the screen shows no %q:\n%s", when, shown, screen)
+				}
+				wantPick(t, when+", during the read", tc.launch(t, m), during)
+				settle(t, m, reading)
+				wantPick(t, when+", after the read", tc.launch(t, m), after)
+			}
+			none, remembered := spawn.Pick{}, spawn.Pick{Model: "shared"}
+			toWork("remembered", "", none, remembered)
+			press(t, m, tc.stepEnv)
+			tc.choice(m).CycleEffort(m.spawnHost(), "claude", 1)
+			picked := spawn.Pick{Model: "shared", Effort: "low"}
+			toWork("picked", "shared · low · ", picked, picked)
+			press(t, m, tc.stepEnv)
+			tc.choice(m).PickEntry(m.spawnHost(), "claude", 1)
+			picked = spawn.Pick{Model: "alpha"}
+			toWork("picked one work lacks", "alpha · ", picked, none)
+			press(t, m, tc.stepEnv)
+			wantPick(t, "back where it was picked", tc.launch(t, m), picked)
+		})
+	}
+}
+
+// A shell can edit the profile while its models are typed at.
+func TestTheModelRowKeepsItsTextWhenItsProfileIsEdited(t *testing.T) {
+	m := environments(t, buildModel(t))
+	const kept = `{"Model":"shared","Effort":"max"}`
+	m.settings.Cache.ApplyValues([]uisettings.Value{{Key: "choice.claude", Value: kept}})
+	m.selectGroupRow(t, "office")
+	press(t, m, key("n"))
+	m.form().FocusField(m.spawnHost(), spawn.FieldModel)
+	edit := func(value string) tea.Cmd {
+		_, err := m.services.store.SetEnvVars("work", map[string]string{"AM_TEST_ENV": value})
+		testenv.Must(t, err)
+		testenv.Must(t, catalog.Keep(m.services.configDir, "claude", m.services.cfg.Tools["claude"], workProfile(t, m), workAnswer))
+		_, reading := m.Update(listedAgain(m))
+		return reading
+	}
+	typed := func(when, want string, keys ...tea.Msg) {
+		t.Helper()
+		for _, pressed := range keys {
+			m.Update(pressed)
+		}
+		if got := m.form().Choice().FilterValue(); got != want {
+			t.Fatalf("%s the row holds %q, want %q", when, got, want)
+		}
+	}
+	reading := edit("once")
+	typed("a letter taken back during the read,", "", key("x"), tea.KeyMsg{Type: tea.KeyBackspace})
+	if got := m.settings.Cache.Value("choice.claude"); got != kept {
+		t.Fatalf("typing during the read changed the remembered pick to %s", got)
+	}
+	typed("typed at during the read,", "b", key("b"))
+	settle(t, m, reading)
+	typed("with the remembered pick back on the list,", "b")
+
+	reading = edit("twice")
+	typed("typed at across an edit,", "be", key("e"))
+	if body := formBody(m); !strings.Contains(body, "> be") || !strings.Contains(body, "reading models from claude") {
+		t.Fatalf("the form during the read:\n%s", body)
+	}
+	if _, err := m.form().Choice().Launch(m.spawnHost(), "claude", "be"); err == nil || !strings.Contains(err.Error(), "still reading models from claude") {
+		t.Fatalf("submitted during the read: %v", err)
+	}
+	settle(t, m, reading)
+	typed("typed at after it,", "bet", key("t"))
+	wantFormModels(t, m, "typed at after it,", "beta")
+	typed("completed,", "beta", tea.KeyMsg{Type: tea.KeyTab})
+	wantPick(t, "completed,", formLaunch(t, m), spawn.Pick{Model: "beta"})
+}
+
+// The reason a CLI gives no list takes the model row over, so text left in it
+// must not hold up a spawn on the CLI's default.
+func TestTextInTheModelRowGoesWhenNoListComes(t *testing.T) {
+	m := environments(t, buildModel(t))
+	typeThen := func(when string, lose func()) {
+		t.Helper()
+		m.selectGroupRow(t, "office")
+		press(t, m, key("n"))
+		m.form().FocusField(m.spawnHost(), spawn.FieldModel)
+		m.Update(key("x"))
+		lose()
+		if body := formBody(m); !strings.Contains(body, "couldn't read models from claude") || strings.Contains(body, "> x") {
+			t.Fatalf("%s the form shows:\n%s", when, body)
+		}
+		wantPick(t, when, formLaunch(t, m), spawn.Pick{})
+		m.closeForm()
+	}
+	typeThen("stepped to an environment known to have none,", func() {
+		m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "claude"}] = &uilaunch.CatalogState{Err: errors.New("signed out"), Loaded: true, CheckedAt: m.services.now()}
+		m.form().FocusField(m.spawnHost(), spawn.FieldEnv)
+		press(t, m, key("right"))
+	})
+	typeThen("with its profile removed,", func() {
+		_, err := m.services.store.DeleteEnvProfile("work")
+		testenv.Must(t, err)
+		press(t, m, listedAgain(m))
+	})
 }
 
 func TestAnEditedOrRemovedProfileIsNotOfferedItsOldModels(t *testing.T) {
