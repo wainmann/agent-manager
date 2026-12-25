@@ -236,6 +236,7 @@ func TestAddWorktreeCopiesWhatOtherLinksLeadTo(t *testing.T) {
 		".env.absolute":       {filepath.Join(shared, ".env"), "shared"},
 		".env.through-a-link": {"tracked/.env", "shared"},
 		".env.unlisted":       {"unlisted/secret", "unlisted"},
+		".env.d/unlisted":     {"../unlisted/secret", "unlisted"},
 	}
 	if runtime.GOOS != "windows" {
 		// Windows drops "tracked/.." by name, which leaves the tracked file.
@@ -247,7 +248,9 @@ func TestAddWorktreeCopiesWhatOtherLinksLeadTo(t *testing.T) {
 		"alone/.env":             "../unlisted",
 		".env.outside-directory": "../shared",
 	}
-	linkedToCopies := map[string]string{".env.a": ".env.absolute", ".env.b": ".env.unlisted", ".env.local": ".env"}
+	linkedToCopies := map[string]string{
+		".env.a": ".env.absolute", ".env.b": ".env.unlisted", ".env.c": ".env.d", ".env.local": ".env",
+	}
 	for name, link := range copied {
 		linkIn(t, dir, name, link.target)
 	}

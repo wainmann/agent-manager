@@ -258,15 +258,18 @@ func copyLinks(main, dest string, links map[string]string) error {
 		if len(links) < before {
 			continue
 		}
-		if len(ends) == 0 {
-			// They lead to each other, which copyNew reports.
-			ends = slices.Sorted(maps.Keys(links))
-		}
 		if err := copyAll(main, dest, ends); err != nil {
 			return err
 		}
 		for _, file := range ends {
-			delete(links, file)
+			if _, err := worktree.Lstat(file); err == nil {
+				delete(links, file)
+			}
+		}
+		// A copy can complete a path too. Without one, what is left leads to
+		// a missing directory or to each other, which copyNew reports.
+		if len(links) == before {
+			return copyAll(main, dest, slices.Sorted(maps.Keys(links)))
 		}
 	}
 	return nil
