@@ -7,7 +7,9 @@ import (
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if key, ok := msg.(tea.KeyMsg); ok && m.routeQuit(key) == quitNow {
-		return m.requestQuit()
+		model, cmd := m.requestQuit()
+		m.prepareFrame()
+		return model, cmd
 	}
 	if m.effects.Quitting {
 		switch msg.(type) {

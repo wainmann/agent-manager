@@ -77,7 +77,7 @@ agent-manager wait <session-id> --timeout 5m
 - **Share a task list.** Agents create, claim and finish tasks with `agent-manager task`. A task can depend on others, and only one agent can claim it.
 - **Share a checkout.** `agent-manager reserve` lists the files an agent is about to edit and reports conflicts with other agents' reservations. It is advisory and blocks nothing. See [File reservations](docs/usage.md#file-reservations).
 
-Agents coordinate only when you ask. The **coordination** row in Settings lets them do it on their own. See [Spawning and steering other agents](docs/usage.md#spawning-and-steering-other-agents).
+Agents coordinate only when you ask. The **coordination** row in Settings > Sessions lets them do it on their own. See [Spawning and steering other agents](docs/usage.md#spawning-and-steering-other-agents).
 
 ## Multiple accounts and subscriptions
 

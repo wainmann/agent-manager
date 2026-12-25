@@ -114,6 +114,8 @@ type mouseCapture struct {
 	// pressed is what the last left press landed on, which its release
 	// clicks when it comes back up over the same one.
 	pressed clickTarget
+	// opened is the click that opened a Settings page, until the next key or press.
+	opened openingClick
 	// flickAt is the last wheel notch of a trackpad flick that was still
 	// arriving when focus left, or zero once it has settled. The notches
 	// belong to the session just left, so the list swallows them until the

@@ -319,6 +319,59 @@ func TestCtrlCOverTheListSavesSettingsBeforeQuitting(t *testing.T) {
 	}
 }
 
+// A command, a prompt or a key that is still being entered when ctrl+c quits
+// leaves the stored one alone. Not parallel: editorSettings pins $EDITOR.
+func TestCtrlCDropsWhatIsStillBeingEntered(t *testing.T) {
+	quit := func(m *Model) {
+		m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+		m.drainEffects(t)
+		if !m.effects.Quitting {
+			t.Fatal("ctrl+c did not quit")
+		}
+	}
+
+	editor := buildModel(t)
+	testenv.Must(t, editor.services.store.SetEditor("code"))
+	editorSettings(t, editor, "code")
+	for _, k := range []string{"right", "enter", "v"} {
+		pressSettings(editor, key(k))
+	}
+	if !editor.settingsCard().State().Editor.Typing() {
+		t.Fatal("test setup: the editor field is not open")
+	}
+	quit(editor)
+	if stored, err := editor.services.store.Editor(); err != nil || stored != "code" {
+		t.Errorf("half a command left the stored editor at %q, %v", stored, err)
+	}
+
+	for _, open := range []string{"enter", "n"} {
+		prompts := buildModel(t)
+		savePrompt(t, prompts, "Role", "text")
+		openSavedPromptsPanel(t, prompts)
+		pressSettings(prompts, key(open))
+		pasteSettings(prompts, "half")
+		if !prompts.settingsCard().State().Prompts.Editing() {
+			t.Fatalf("test setup: %s opened no prompt editor", open)
+		}
+		quit(prompts)
+		if rows := storedPrompts(t, prompts); len(rows) != 1 || rows[0].Name != "Role" || rows[0].Instructions != "text" {
+			t.Errorf("a prompt half typed after %s left %+v", open, rows)
+		}
+	}
+
+	picker := keyPickerModel(t)
+	picker.pressInPicker(t, tea.KeyMsg{Type: tea.KeyEnter})
+	if !picker.settingsCard().State().KeyCapture {
+		t.Fatal("test setup: the picker is not waiting for a key")
+	}
+	quit(picker)
+	for _, scope := range []string{keybind.ScopeSession, keybind.ScopeList} {
+		if row := storedKeyRow(t, picker, scope); row != "" {
+			t.Errorf("a key never pressed stored the %s table: %s", scope, row)
+		}
+	}
+}
+
 // The footer's ? shows the explanation by mouse, and the rows stay where
 // they are as the cursor moves over shorter and longer texts.
 func TestClickOnExplainShowsTheSelectedRow(t *testing.T) {
