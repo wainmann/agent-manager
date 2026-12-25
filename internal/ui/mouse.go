@@ -59,6 +59,10 @@ func (m *Model) routeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	target, onTarget := m.clickTargetAt(msg)
 	switch {
 	case msg.Action == tea.MouseActionPress:
+		if m.repeatsOpeningClick(msg) {
+			target = clickTarget{}
+		}
+		m.mouse.opened = openingClick{}
 		m.mouse.pressed = target
 		if onTarget {
 			return m, nil
@@ -67,7 +71,12 @@ func (m *Model) routeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		pressed := m.mouse.pressed
 		m.mouse.pressed = clickTarget{}
 		if onTarget && target == pressed {
-			return m.click(msg, target)
+			depth := m.settingsDepth()
+			model, cmd := m.click(msg, target)
+			if m.settingsDepth() > depth {
+				m.mouse.opened = openingClick{at: m.services.now(), row: msg.Y}
+			}
+			return model, cmd
 		}
 	}
 	top, _ := m.top()
@@ -80,6 +89,24 @@ func (m *Model) routeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m.reviewMouse(msg)
 	}
 	return m.listMouse(msg)
+}
+
+type openingClick struct {
+	at  time.Time
+	row int
+}
+
+// repeatsOpeningClick is a double click's second press, aimed before the page it lands on was up.
+func (m *Model) repeatsOpeningClick(msg tea.MouseMsg) bool {
+	first := m.mouse.opened
+	return !first.at.IsZero() && msg.Y == first.row && m.services.now().Sub(first.at) < uirail.MultiClickWindow
+}
+
+func (m *Model) settingsDepth() int {
+	if card, ok := surfaceOf[*uisettings.Surface](m); ok {
+		return card.State().Depth()
+	}
+	return 0
 }
 
 // clickTarget is what a left press or release landed on: a painted key,

@@ -203,7 +203,7 @@ const setupMargin = 4
 func (m *Model) viewSetup(setup *uionboarding.Surface) string {
 	if setup.Leaving() {
 		return m.confirmCard("Leave setup", "Leave the setup?",
-			"What you set so far stays. The first-run setup row in Settings brings it back.", false, "leave")
+			"What you set so far stays. The first-run setup row in Settings > About / help brings it back.", false, "leave")
 	}
 	width, height := m.layout.width, m.layout.height
 	foot := uiframe.PaintInline(setup.Hints(m.prefs.glyphMode), max(width-2*setupMargin, 1), uiframe.LiveCap(m.prefs.glyphMode))

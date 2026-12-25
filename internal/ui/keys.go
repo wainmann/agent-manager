@@ -45,6 +45,7 @@ func (m *Model) routeQuit(msg tea.KeyMsg) quitRoute {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m.mouse.opened = openingClick{}
 	switch m.routeQuit(msg) {
 	case quitNow:
 		return m.requestQuit()
