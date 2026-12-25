@@ -504,6 +504,18 @@ func TestEnvironmentKeepsGrokOffTheSharedLeader(t *testing.T) {
 	}
 }
 
+func TestCodexLaunchesSkipTheSharedServer(t *testing.T) {
+	codex := config.CLI{Command: "cat", MCP: mcpreg.StyleNone}
+	manager := hooks.NewManager(t.TempDir())
+	command, _, _, err := Environment(manager, "codex", codex, "cat resume abc", "abcd1234", t.TempDir(), time.Time{}, nil)
+	if err != nil {
+		t.Fatalf("Environment codex: %v", err)
+	}
+	if command != agentLaunch(manager, "cat resume abc --no-daemon") {
+		t.Fatalf("codex command = %q, want every launch line to run its own server", command)
+	}
+}
+
 func TestAssembleCarriesTheDirectiveOverAPastedImagePath(t *testing.T) {
 	flagged := config.CLI{Command: "claude", PromptFlag: "-p"}
 	prompt := "/var/folders/_b/T/agent-manager-pastes/paste-268.png why is this session working?"

@@ -246,6 +246,10 @@ func Environment(manager *hooks.Manager, toolName string, tool config.CLI, baseC
 		// A shared leader runs every session's shell under the environment of the session that started it.
 		baseCommand += " --no-leader"
 	}
+	if toolName == "codex" {
+		// The shared server runs every session's MCP server and hooks under the environment of the session that started it.
+		baseCommand += " --no-daemon"
+	}
 	if baseCommand == "" {
 		// Exporting into a shell launch replaces tmux's login shell with a
 		// non-login one, worth it only to carry a profile.

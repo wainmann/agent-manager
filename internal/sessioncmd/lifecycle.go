@@ -440,6 +440,10 @@ func (l *Lifecycle) Restart(listed store.Session, pane PaneSize) (RelaunchResult
 	if _, err := resolveTerminalDirectory(sess.Cwd); err != nil {
 		return RelaunchResult{}, fmt.Errorf("working directory no longer exists: %s", sess.Cwd)
 	}
+	// The launch checks this too, but only once the running pane is gone.
+	if err := config.CheckVersion(tool); err != nil {
+		return RelaunchResult{}, err
+	}
 	if l.runtime.Driver.Exists(sess.ID) {
 		if _, err := l.kill(sess, lifecyclehook.ReasonRestart); err != nil {
 			return RelaunchResult{}, err
