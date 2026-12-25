@@ -517,6 +517,7 @@ func (l *Lifecycle) launchExisting(sess store.Session, tool config.Tool, baseCom
 	if err := l.runtime.Store.SetAcked(sess.ID, false); err != nil {
 		return RelaunchResult{}, err
 	}
+	sess.Acked, sess.Flagged = false, false
 	if injectPicker && sess.AgentSessionID == "" && tool.ResumePickerKeys != "" {
 		InjectPickerKeys(l.runtime.Driver, sess.ID, tool)
 	}

@@ -19,6 +19,9 @@ const (
 	// agent first draws to the pane, so a new row appears immediately instead
 	// of after the next poll.
 	Starting = "starting"
+	// Flagged is the status an idle session shows once the user marks it by
+	// hand as one to come back to.
+	Flagged = Waiting
 )
 
 // Resting is what "the session stopped working" means. Finished is
