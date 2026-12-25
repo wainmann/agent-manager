@@ -2096,6 +2096,62 @@ func TestBackdropClickKeepsASavedPromptDraft(t *testing.T) {
 	}
 }
 
+// The second click of a double click lands on the page the first one opened,
+// so it leaves every row there alone. A click after the double click acts.
+func TestDoubleClickOnlyOpensASettingsPage(t *testing.T) {
+	for _, tc := range []struct {
+		click string
+		setup func(*uisettings.State)
+	}{
+		{"Theme / appearance", func(*uisettings.State) {}},
+		{"Review", func(*uisettings.State) {}},
+		{"Input", func(*uisettings.State) {}},
+		{"Sessions", func(*uisettings.State) {}},
+		// The footer's hint, with About / help under the cursor.
+		{"↵ open", func(d *uisettings.State) { d.Section = 5 }},
+		{"keybindings", func(d *uisettings.State) { d.Show(uisettings.FieldKeybindings) }},
+		{"CLIs", func(d *uisettings.State) { d.Show(uisettings.FieldCLIs) }},
+		{"saved prompts", func(d *uisettings.State) { d.Show(uisettings.FieldPrompts) }},
+	} {
+		for gap, acts := range map[time.Duration]bool{uirail.MultiClickWindow - time.Millisecond: false, uirail.MultiClickWindow: true} {
+			m := settingsModel(t)
+			clock := time.Now()
+			m.services.now = func() time.Time { return clock }
+			for i := range 9 {
+				savePrompt(t, m, fmt.Sprintf("Role %d", i), "text")
+			}
+			m.settingsCard().State().Explain = true
+			tc.setup(m.settingsCard().State())
+			x, y := bodyCell(t, m, tc.click)
+			click := func() string {
+				_, cmd := leftClickCmd(m, x, y)
+				m.runBatch(t, cmd)
+				return ansi.Strip(preparedView(m))
+			}
+			before := ansi.Strip(m.View())
+			opened := click()
+			if opened == before {
+				t.Fatalf("test setup: a click on %q opened nothing", tc.click)
+			}
+			clock = clock.Add(gap)
+			if got := click(); (got != opened) != acts {
+				t.Errorf("a click %v after the one on %q acted %v, want %v:\n%s", gap, tc.click, !acts, acts, got)
+			}
+		}
+	}
+}
+
+// Only the spot that was clicked is held, so a quick click on another row of
+// the page acts.
+func TestClickElsewhereRightAfterOpeningASettingsPageActs(t *testing.T) {
+	m := settingsModel(t)
+	m, _ = clickBody(t, m, "Sessions")
+	m, _ = clickBody(t, m, "spawn in worktree")
+	if d := m.settingsCard().State(); d.Field != uisettings.FieldWorktree {
+		t.Fatalf("the click moved to field %d, want %d", d.Field, uisettings.FieldWorktree)
+	}
+}
+
 // The saved prompts card over a focused session covers the focus footer,
 // so only the card's own keys answer a click.
 func TestSavedPromptsOverFocusHideTheFooterKeys(t *testing.T) {

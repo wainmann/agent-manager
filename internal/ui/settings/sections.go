@@ -31,6 +31,17 @@ func (s *State) Show(field int) {
 	s.Field = field
 }
 
+// Depth is how many pages are open over the section list.
+func (s *State) Depth() int {
+	switch {
+	case s.CLIPicker || s.KeyPicker || s.Prompts.open:
+		return 2
+	case s.SectionOpen:
+		return 1
+	}
+	return 0
+}
+
 // LeaveSection goes from a page's rows to the section list, so a click off
 // the card closes it whole. A page opened from a row still takes its own esc.
 func (s *State) LeaveSection() {
