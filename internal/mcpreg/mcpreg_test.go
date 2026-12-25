@@ -159,7 +159,7 @@ func TestApplyOpencodeJoinsTheUsersInlineConfig(t *testing.T) {
 }
 
 func TestMergeConfigRefusesWhatIsNotAnObject(t *testing.T) {
-	for _, theirs := range []string{`{"model": `, `["a"]`, `model=big`, `{} /* never closed`} {
+	for _, theirs := range []string{`{"model": `, `["a"]`, `null`, `model=big`, `{} /* never closed`} {
 		env := map[string]string{"OPENCODE_CONFIG_CONTENT": theirs}
 		err := MergeConfig(env, "OPENCODE_CONFIG_CONTENT", []byte(`{"model":"big"}`))
 		if err == nil || !strings.HasPrefix(err.Error(), "OPENCODE_CONFIG_CONTENT is not a JSON object: ") || env["OPENCODE_CONFIG_CONTENT"] != theirs {

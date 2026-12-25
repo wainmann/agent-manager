@@ -208,12 +208,28 @@ func TestCreateExportsSessionEnvIntoTheShell(t *testing.T) {
 	}
 }
 
-func TestUserEnvLeavesOutWhatALaunchExported(t *testing.T) {
+// Inside a session the user's own value is the one its launch carried, even
+// where the launch added to it. A profile's value belongs to the session.
+func TestUserEnvInsideASessionIsWhatItsLaunchCarried(t *testing.T) {
 	t.Setenv("AM_THEIRS", "theirs")
-	t.Setenv("AM_SESSIONS", "the session's")
-	t.Setenv(envKeysVar, "AM_THEIRS_TOO AM_SESSIONS")
-	if theirs, session := UserEnv("AM_THEIRS"), UserEnv("AM_SESSIONS"); theirs != "theirs" || session != "" {
-		t.Fatalf("UserEnv = %q and %q, want only what the user set", theirs, session)
+	t.Setenv("AM_PROFILES", "also theirs")
+	env := map[string]string{"AM_PROFILES": "the profile's"}
+	for _, name := range []string{"AM_THEIRS", "AM_PROFILES", "AM_NOBODYS"} {
+		CarryUserEnv(env, name)
+	}
+	if env["AM_THEIRS"] != "theirs" || env["AM_PROFILES"] != "the profile's" || len(env) != 3 {
+		t.Fatalf("the launch exports %v, want the user's value where the profile has none", env)
+	}
+	env["AM_THEIRS"] += " and more"
+	for name, value := range env {
+		t.Setenv(name, value)
+	}
+	t.Setenv(envKeysVar, strings.Join(sortedKeys(env), " "))
+	t.Setenv("AM_UNTOUCHED", "from the server")
+	for name, want := range map[string]string{"AM_THEIRS": "theirs", "AM_PROFILES": "", "AM_UNTOUCHED": "from the server"} {
+		if got := UserEnv(name); got != want {
+			t.Errorf("UserEnv(%s) = %q, want %q", name, got, want)
+		}
 	}
 }
 

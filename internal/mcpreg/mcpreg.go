@@ -139,9 +139,11 @@ func Apply(style, exe, hooksDir, command string, env map[string]string) (string,
 		}
 		return command, nil
 	case "opencode":
+		tmux.CarryUserEnv(env, "OPENCODE_CONFIG")
+		tmux.CarryUserEnv(env, "OPENCODE_CONFIG_CONTENT")
 		// OPENCODE_CONFIG names a single file. A user who has theirs there
 		// keeps it, and the server joins the config OpenCode merges over it.
-		if userValue(env, "OPENCODE_CONFIG") != "" {
+		if env["OPENCODE_CONFIG"] != "" {
 			if err := MergeConfig(env, "OPENCODE_CONFIG_CONTENT", opencodeConfig(exe)); err != nil {
 				return "", err
 			}
@@ -254,19 +256,11 @@ func opencodeConfig(exe string) []byte {
 	return data
 }
 
-// userValue is what the user set name to: in the profile the launch runs
-// under, else in the environment the manager was started with.
-func userValue(env map[string]string, name string) string {
-	if value, set := env[name]; set {
-		return value
-	}
-	return tmux.UserEnv(name)
-}
-
 // MergeConfig lays config over the JSON config the user keeps in the variable
 // name, so the rest of theirs still reaches the CLI.
 func MergeConfig(env map[string]string, name string, config []byte) error {
-	theirs := userValue(env, name)
+	tmux.CarryUserEnv(env, name)
+	theirs := env[name]
 	if strings.TrimSpace(theirs) == "" {
 		theirs = "{}"
 	}
@@ -287,6 +281,9 @@ func overlay(theirs, config []byte) ([]byte, error) {
 	var kept, merged map[string]json.RawMessage
 	if err := errors.Join(json.Unmarshal(theirs, &kept), json.Unmarshal(config, &merged)); err != nil {
 		return nil, err
+	}
+	if kept == nil {
+		return nil, errors.New("it is null")
 	}
 	for key, value := range kept {
 		ours, both := merged[key]
