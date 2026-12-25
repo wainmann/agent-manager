@@ -59,7 +59,9 @@ A new CLI is a folder under `clis/` and a line in `clis/clis.go`. `cli.toml`
 holds its commands and status rules, and `cli.go` fills in the steps the CLI
 needs code for, such as finding its conversations or listing its models. Leave
 out the steps it does not have. Every comment in `internal/config/adapter.go`
-says what one step is for. `clis/kiro` is a small one to start from.
+says what one step is for. `clis/kiro` is a small one to start from. The tests
+name what is left, such as its label in the bug form and its place in the
+picker order.
 
 A change is done when it holds on the whole matrix: every supported CLI, every
 platform we build plus WSL2, every terminal including over SSH, keyboard and

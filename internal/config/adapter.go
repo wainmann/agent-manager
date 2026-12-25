@@ -31,7 +31,8 @@ type Adapter struct {
 	// switches to.
 	Report func(target sessionreport.Target, command string, env map[string]string) (string, error)
 	// StatusHooks wires the CLI's own lifecycle hooks to write its state to
-	// the session's status file, which outranks what the rules read.
+	// the session's status file, which outranks what the rules read. Hooks that
+	// name the conversation report it as well, and such a CLI has no Report.
 	StatusHooks func(target sessionreport.Target, command string) (string, error)
 
 	// Conversations finds the conversation a launch started, for a CLI that

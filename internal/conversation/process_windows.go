@@ -30,7 +30,7 @@ func Alive(pid int) bool {
 // LockFile takes an exclusive lock on file, held until it is closed. A
 // Windows byte-range lock blocks other handles' reads and writes inside its
 // range, so the lock sits on a byte near the largest offset Windows takes,
-// which no writer reaches, and only another lockFile waits on it.
+// which no writer reaches, and only another LockFile waits on it.
 func LockFile(file *os.File) error {
 	return windows.LockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &windows.Overlapped{Offset: math.MaxUint32 - 1, OffsetHigh: math.MaxInt32})
 }
