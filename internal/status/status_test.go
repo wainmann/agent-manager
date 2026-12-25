@@ -704,6 +704,11 @@ func TestNewEngineBadPattern(t *testing.T) {
 	if _, err := NewEngine(cfg); err == nil {
 		t.Fatal("expected error for invalid limit_line regex")
 	}
+
+	cfg.Tools["bad"] = config.Tool{ReplyQuestion: "("}
+	if _, err := NewEngine(cfg); err == nil {
+		t.Fatal("expected error for invalid reply_question regex")
+	}
 }
 
 func TestNewEngineRejectsDialogQuestionWithoutAGroup(t *testing.T) {
@@ -826,6 +831,7 @@ func TestQuotedSignalsDoNotTrigger(t *testing.T) {
 // resting session would never be handed the message queued for it.
 func TestRuleMatchLeavesTheFallbacksToMatch(t *testing.T) {
 	engine := defaultEngine(t)
+	piEditor := "\n\n─────────────────\n\n─────────────────\n~/dev/project\n0.1%/128k (auto)"
 	cases := []struct {
 		name  string
 		tool  string
@@ -836,6 +842,13 @@ func TestRuleMatchLeavesTheFallbacksToMatch(t *testing.T) {
 		{"a question left at a resting prompt", "claude",
 			"⏺ What color now, what color want?\n✻ Crunched for 9s\n────\n❯ \n────\n  ▎ ✧ /plan  enter plan mode",
 			Waiting, ""},
+		{"pi question above the composer", "pi", "Which option do you prefer?" + piEditor, Waiting, ""},
+		{"pi question with extra space above the composer", "pi", "Which file should I edit?\n\n" + piEditor, Waiting, ""},
+		{"pi project trust dialog", "pi", "Project trust\n~/dev/project\n\n→ Trust this project\n  Keep it untrusted\n\n─────────────────", Waiting, Waiting},
+		{"pi spinner ending in a question mark", "pi", "⠋ Working on the request?" + piEditor, Working, Working},
+		{"omp question above the band", "omp", ompFrame(t, "question"), Waiting, ""},
+		{"omp approval dialog", "omp", ompFrame(t, "approval"), Waiting, Waiting},
+		{"omp spinner under a question", "omp", " Which file should I edit?\n\n ⠹ 4s > ⬢ Local Model\n╰─", Working, Working},
 		{"a background wait outliving its turn", "claude",
 			"⏺ Security agent done. 2 left (logic, backend/API).\n✻ Waiting for 2 background agents to finish\n────\n❯ \n────\n  ⏵⏵ bypass permissions on",
 			Working, ""},
@@ -846,6 +859,11 @@ func TestRuleMatchLeavesTheFallbacksToMatch(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.match == Waiting {
+				if got := engine.TypingHold(tc.tool, tc.pane); got != tc.rule {
+					t.Errorf("TypingHold = %q, want %q", got, tc.rule)
+				}
+			}
 			if got, _ := engine.Match(tc.tool, tc.pane); got != tc.match {
 				t.Fatalf("Match = %q, want %q", got, tc.match)
 			}

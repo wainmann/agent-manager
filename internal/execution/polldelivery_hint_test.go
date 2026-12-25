@@ -71,6 +71,30 @@ func TestInboxDeliversIntoAnEmptyComposerShowingItsHint(t *testing.T) {
 	}
 }
 
+// The replay adds a question above pi's captured empty composer. The sender
+// should see a queued answer, then a delivery, with no dialog in the way.
+func TestInboxDeliversToAPiReplyEndingInAQuestion(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	m := buildModel(t)
+	sess := spawnedSession(t, m, piComposer.replay("composer-question"))
+	sender := senderSession(t, m)
+	pane := settledPane(t, m, sess.ID, "Which option should I take, A or B?")
+	state, matched := m.poller.engine.Match(sess.Tool, m.poller.engine.Plain(sess.Tool, pane))
+	if !matched || state != status.Waiting {
+		t.Fatalf("Match = (%q, %t), want (waiting, true)", state, matched)
+	}
+	id := sendFrom(t, m, sender, sess.ID, "take option A")
+	if before := messageStatus(t, m, sender, id); before.State != "queued" {
+		t.Errorf("before delivery: %s", sessioncmd.FormatMessageState(before))
+	}
+	if _, err := m.poller.maybeDeliverInbox(sess, pane, state, true); err != nil {
+		t.Fatalf("maybeDeliverInbox: %v", err)
+	}
+	if after := messageStatus(t, m, sender, id); after.State != "delivered" {
+		t.Fatalf("after delivery: %s", sessioncmd.FormatMessageState(after))
+	}
+}
+
 // Under NO_COLOR Claude Code draws its opening example without the faint
 // pen that tells a hint from a draft, so its wording is what the gate reads
 // there: the example holds nothing back, and a draft with the caret at its

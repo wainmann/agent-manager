@@ -262,6 +262,7 @@ func buildModel(t *testing.T) *harness {
 	for _, start := range []string{"composer-empty-no-color", "composer-draft-start-no-color"} {
 		cfg.Tools[claudeNoColor.replay(start)] = replayComposer(t, claudeNoColor, start)
 	}
+	cfg.Tools[piComposer.replay("composer-question")] = replayComposer(t, piComposer, "composer-question")
 	// Windows has no cat or sh: the tools run the test binary's stand-ins.
 	if runtime.GOOS == "windows" {
 		for _, name := range testfixture.Tools() {
@@ -623,6 +624,7 @@ func paneRules(tool config.Tool, command string) config.Tool {
 		TrailingNote:     tool.TrailingNote,
 		DialogFooter:     tool.DialogFooter,
 		DialogQuestion:   tool.DialogQuestion,
+		ReplyQuestion:    tool.ReplyQuestion,
 		BusyLine:         tool.BusyLine,
 		BusyFooter:       tool.BusyFooter,
 		LimitLine:        tool.LimitLine,
@@ -642,13 +644,15 @@ type composerFrame struct {
 	tool, version string
 }
 
+var piComposer = composerFrame{"pi", "1.8.0"}
+
 var composerFrames = []composerFrame{
 	{"claude", "2.1.335"},
 	{"codex", "0.167.0"},
 	{"gemini", "0.67.0"},
 	{"opencode", "2.2.5"},
 	{"antigravity", "1.5.22"},
-	{"pi", "1.8.0"},
+	piComposer,
 	{"copilot", "1.0.119"},
 }
 

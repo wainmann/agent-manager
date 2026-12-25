@@ -150,6 +150,10 @@ type Tool struct {
 	// so the question sits under the input marker rather than above it. Its
 	// first group is what a quote of the session's last reply shows.
 	DialogQuestion string `toml:"dialog_question"`
+	// ReplyQuestion matches a question above a resting composer on tools
+	// without a turn-end marker. It sets waiting but leaves the composer
+	// free to receive a queued answer.
+	ReplyQuestion string `toml:"reply_question"`
 	// BusyFooter is a line the tool draws under its activity cutoff only
 	// while a turn runs, so it reads as working on its own. A working rule
 	// that matches without it belongs to a turn that died before printing
