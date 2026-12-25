@@ -334,7 +334,7 @@ func (h *harness) spawnSession(toolName, name, dir, group, prompt string, autoNa
 		}
 	}
 	plan := launch.Assemble(toolName, tool, prompt, autoNamed, false)
-	command, env, _, err := launch.Environment(h.hooks, toolName, tool, plan.Command, id, dir, time.Time{}, nil)
+	command, env, _, err := launch.Environment(h.hooks, toolName, tool, plan.Command, id, dir, time.Time{}, nil, "")
 	if err != nil {
 		return err
 	}
@@ -650,6 +650,7 @@ var composerFrames = []composerFrame{
 	{"antigravity", "1.5.22"},
 	{"pi", "1.8.0"},
 	{"copilot", "1.0.119"},
+	{"crush", "1.1.0"},
 }
 
 // claudeNoColor holds Claude Code's composer as it draws it under NO_COLOR,

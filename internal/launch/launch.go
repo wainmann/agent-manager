@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/crushrc"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/mcpreg"
 	"github.com/YoanWai/agent-manager/internal/sessionreport"
+	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/google/uuid"
@@ -217,7 +219,7 @@ func Variables(profile map[string]string, tool config.Tool) map[string]string {
 // manager's own variables so it cannot unhook the session. The warning is
 // empty unless the tool's MCP registration timed out; the session then
 // starts without the agent-manager tools.
-func Environment(manager *hooks.Manager, toolName string, tool config.Tool, baseCommand, id, cwd string, launchedAt time.Time, profile map[string]string) (string, map[string]string, string, error) {
+func Environment(manager *hooks.Manager, toolName string, tool config.Tool, baseCommand, id, cwd string, launchedAt time.Time, profile map[string]string, spawnedBy string) (string, map[string]string, string, error) {
 	var warning string
 	if err := config.CheckSupported(toolName); err != nil {
 		return "", nil, "", err
@@ -261,26 +263,88 @@ func Environment(manager *hooks.Manager, toolName string, tool config.Tool, base
 	if err := os.MkdirAll(manager.Dir(), 0o755); err != nil {
 		return "", nil, "", err
 	}
-	command, err := mcpreg.Apply(mcpreg.Style(toolName, tool.MCP), Executable(), manager.Dir(), agentCommand(baseCommand), env)
+	command := agentCommand(baseCommand)
+	var err error
+	style := mcpreg.Style(toolName, tool.MCP)
 	var timedOut *mcpreg.TimeoutError
-	if errors.As(err, &timedOut) {
-		// A CLI that stops answering must not keep the session from
-		// starting. It starts without the agent-manager tools, and no marker
-		// was written, so the next launch registers again.
-		command, err = agentCommand(baseCommand), nil
-		warning = timedOut.Error() + ": started without the agent-manager tools, will try again next time"
+	// Crush reads its configuration from a relative root under the session's
+	// directory, so the directory a caller chose would decide where the
+	// manager writes. Such a launch writes nothing there: the session gets
+	// whatever that configuration already holds, with MCP registration on
+	// or off.
+	var leftAlone string
+	if (style == "crush" || tool.SessionReport == "crush") && spawnedBy != "" && crushrc.UnderDirectory(env) {
+		leftAlone = "crush's configuration directory is relative, so the directory session " + spawnedBy + " chose would decide where the manager writes"
+	}
+	if leftAlone != "" {
+		warning = leftAlone + ": the manager wrote nothing there, and the session has what that configuration already holds"
+		// A shared backend hands a window the identity of the terminal that
+		// started it, so the session keeps its own row's, whatever
+		// registration that configuration holds.
+		env["CRUSH_CLIENT_SERVER"] = "0"
+	} else {
+		command, err = mcpreg.Apply(style, Executable(), manager.Dir(), agentCommand(baseCommand), env, cwd)
+		if errors.As(err, &timedOut) {
+			// A CLI that stops answering must not keep the session from
+			// starting. It starts without the agent-manager tools, and no marker
+			// was written, so the next launch registers again.
+			command, err = agentCommand(baseCommand), nil
+			warning = timedOut.Error() + ": started without the agent-manager tools, will try again next time"
+		}
 	}
 	if err != nil {
 		return "", nil, "", err
 	}
-	if tracksConversations {
+	reporting, unwired := tracksConversations, ""
+	switch {
+	case leftAlone != "":
+		// Nothing of the manager's making is written for a launch left
+		// alone, so none of its writers runs: what the configuration in that
+		// directory already holds is what the session gets. The pane is
+		// told where conversations are tracked; elsewhere its shell is
+		// PowerShell, and the launch's warning says it instead.
+		if reporting {
+			command = sessionreport.LeftAlone(toolName, command, leftAlone)
+		}
+		reporting = false
+	case reporting && tool.SessionReport == "crush" && timedOut != nil:
+		// Both of Crush's blocks take the same lock, and registration has
+		// just waited it out: the hooks would only wait on the same holder.
+		unwired = timedOut.Error()
+	case reporting:
 		target := sessionreport.Target{Exe: Executable(), HooksDir: manager.Dir(), TelemetryFile: manager.TelemetryFile(id, stamp), Cwd: cwd}
+		wired := command
 		command, err = sessionreport.Apply(tool.SessionReport, target, command, env)
+		var lockTimedOut *sessionreport.LockTimeout
+		if errors.As(err, &lockTimedOut) {
+			unwired, command, err = lockTimedOut.Error(), wired, nil
+		}
 		if err != nil {
 			return "", nil, "", err
 		}
 	}
+	if unwired != "" {
+		command = sessionreport.Unwired(toolName, command, unwired)
+		reporting = false
+	}
 	agentFile := manager.AgentFile(id)
+	if toolName == "crush" {
+		if reporting {
+			if err := os.WriteFile(manager.StatusFile(id), []byte(status.Idle), 0o644); err != nil {
+				return "", nil, "", err
+			}
+			env[hooks.EnvStatusFile] = manager.StatusFile(id)
+			// Crush's shared backend runs every window's hooks with the
+			// environment of the terminal that started it, so a later row's
+			// reports would name the row that started the server.
+			env["CRUSH_CLIENT_SERVER"] = "0"
+		} else if err := manager.Remove(id); err != nil {
+			// A line from an earlier launch would hold the row at idle, with
+			// no hook left to change it.
+			return "", nil, "", err
+		}
+		return asAgentProcess(agentFile, stamp, command), env, warning, nil
+	}
 	if tool.StatusSource != hooks.StatusSourceClaude {
 		return asAgentProcess(agentFile, stamp, command), env, warning, nil
 	}

@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -12,10 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/atomicfile"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/conversation"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/mcpreg"
+	"github.com/YoanWai/agent-manager/internal/sessionreport"
+	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/tmux"
@@ -239,7 +243,7 @@ func TestEnvironmentCarriesSessionIDAndHooks(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 
 	plain := config.Tool{Command: "cat"}
-	command, env, _, err := Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, env, _, err := Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -254,7 +258,7 @@ func TestEnvironmentCarriesSessionIDAndHooks(t *testing.T) {
 	}
 
 	hooked := config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: "claude"}
-	command, env, _, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, env, _, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment hooked: %v", err)
 	}
@@ -296,7 +300,7 @@ func TestEnvironmentRefusesACLIOlderThanItsMinimum(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 	tool := config.Tool{Command: cli, MinimumVersion: "9.0.0", MCP: mcpreg.StyleNone}
 
-	_, _, _, err := Environment(manager, "old", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	_, _, _, err := Environment(manager, "old", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	var outdated config.OutdatedToolError
 	if !errors.As(err, &outdated) || outdated.Installed != "0.1.0" || outdated.Minimum != "9.0.0" {
 		t.Fatalf("err = %v, want the launch refused for 0.1.0", err)
@@ -307,7 +311,7 @@ func TestEnvironmentRunsTheAgentUnderThePIDItExports(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	manager := hooks.NewManager(t.TempDir())
 	probe := config.Tool{Command: "sh -c 'echo $$ $" + hooks.EnvAgentPID + "'", MCP: mcpreg.StyleNone}
-	command, _, _, err := Environment(manager, "probe", probe, probe.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, _, _, err := Environment(manager, "probe", probe, probe.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -325,7 +329,7 @@ func TestEnvironmentRunsTheAgentUnderThePIDItExports(t *testing.T) {
 
 	prompt := "it's \"quoted\" $HOME `date` \\n\nsecond line"
 	echo := config.Tool{Command: `sh -c 'printf "%s" "$1"' sh`, MCP: mcpreg.StyleNone}
-	command, _, _, err = Environment(manager, "echo", echo, WithPrompt(echo, echo.Command, prompt), "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, _, _, err = Environment(manager, "echo", echo, WithPrompt(echo, echo.Command, prompt), "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -334,11 +338,11 @@ func TestEnvironmentRunsTheAgentUnderThePIDItExports(t *testing.T) {
 	}
 
 	shell := config.Tool{Command: "", MCP: mcpreg.StyleNone}
-	if command, env, _, err := Environment(manager, "terminal", shell, shell.Command, "abcd1234", t.TempDir(), time.Time{}, nil); err != nil || command != "" || env != nil {
+	if command, env, _, err := Environment(manager, "terminal", shell, shell.Command, "abcd1234", t.TempDir(), time.Time{}, nil, ""); err != nil || command != "" || env != nil {
 		t.Fatalf("shell launch = %q, %v, %v; want no command and no env, so tmux keeps its login shell", command, env, err)
 	}
 	profile := map[string]string{"AM_SECRET": "s3cret"}
-	if command, env, _, err := Environment(manager, "terminal", shell, shell.Command, "abcd1234", t.TempDir(), time.Time{}, profile); err != nil || command != "" || env[hooks.EnvSessionID] != "abcd1234" || env["AM_SECRET"] != "s3cret" {
+	if command, env, _, err := Environment(manager, "terminal", shell, shell.Command, "abcd1234", t.TempDir(), time.Time{}, profile, ""); err != nil || command != "" || env[hooks.EnvSessionID] != "abcd1234" || env["AM_SECRET"] != "s3cret" {
 		t.Fatalf("profiled shell launch = %q, %v, %v; want no command and the session and profile env", command, env, err)
 	}
 }
@@ -348,7 +352,7 @@ func TestEnvironmentRunsTheAgentUnderThePIDItExports(t *testing.T) {
 func TestEnvironmentCarriesTheChoicesEnvironment(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 	tool := config.Tool{Command: "cat", ModelEnv: `PICKED={"model":{model}}`, MCP: mcpreg.StyleNone}.WithChoice(config.Choice{Model: "big"})
-	command, env, _, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, env, _, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -362,7 +366,7 @@ func TestEnvironmentCarriesTheChoicesEnvironment(t *testing.T) {
 func TestEnvironmentNamesTheLaunch(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 	plain := config.Tool{Command: "cat"}
-	_, env, _, err := Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	_, env, _, err := Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -370,7 +374,7 @@ func TestEnvironmentNamesTheLaunch(t *testing.T) {
 		t.Fatalf("first launch env = %v, want launch 0", env)
 	}
 	launchedAt := time.Unix(1700000000, 123456789)
-	_, env, _, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), launchedAt, nil)
+	_, env, _, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), launchedAt, nil, "")
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -390,7 +394,7 @@ func TestEnvironmentExportsTheProfileUnderTheManagersOwn(t *testing.T) {
 		{"hooked", config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude}},
 		{"terminal", config.Tool{Shell: true}},
 	} {
-		_, env, _, err := Environment(manager, tool.name, tool.tool, tool.tool.Command, "abcd1234", t.TempDir(), time.Time{}, profile)
+		_, env, _, err := Environment(manager, tool.name, tool.tool, tool.tool.Command, "abcd1234", t.TempDir(), time.Time{}, profile, "")
 		if err != nil {
 			t.Fatalf("%s: Environment: %v", tool.name, err)
 		}
@@ -410,7 +414,7 @@ func TestEnvironmentWiresTheSessionReport(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 
 	pi := config.Tool{Command: "cat", ModelArgs: "--model {model}", SessionReport: "pi", MCP: mcpreg.StyleNone}.WithChoice(config.Choice{Model: "big"})
-	command, _, _, err := Environment(manager, "pi", pi, pi.Command+" --session-id abc", "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, _, _, err := Environment(manager, "pi", pi, pi.Command+" --session-id abc", "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment pi: %v", err)
 	}
@@ -419,7 +423,7 @@ func TestEnvironmentWiresTheSessionReport(t *testing.T) {
 	}
 
 	opencode := config.Tool{Command: "cat", SessionReport: "opencode", MCP: mcpreg.StyleNone}
-	command, env, _, err := Environment(manager, "opencode", opencode, opencode.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, env, _, err := Environment(manager, "opencode", opencode, opencode.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment opencode: %v", err)
 	}
@@ -429,7 +433,7 @@ func TestEnvironmentWiresTheSessionReport(t *testing.T) {
 	}
 
 	t.Setenv("OPENCODE_CLI_CONFIG_CONTENT", `{"plugins":["theirs"]}`)
-	_, env, _, err = Environment(manager, "opencode", opencode, opencode.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	_, env, _, err = Environment(manager, "opencode", opencode, opencode.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment opencode: %v", err)
 	}
@@ -445,7 +449,7 @@ func TestEnvironmentReportsClaudeConversationsThroughItsSettings(t *testing.T) {
 		want   bool
 	}{{"claude", true}, {"none", false}} {
 		tool := config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: mcpreg.StyleNone, SessionReport: tc.report}
-		if _, _, _, err := Environment(manager, "claude", tool, tool.Command, "abcd1234", t.TempDir(), time.Unix(5, 0), nil); err != nil {
+		if _, _, _, err := Environment(manager, "claude", tool, tool.Command, "abcd1234", t.TempDir(), time.Unix(5, 0), nil, ""); err != nil {
 			t.Fatalf("Environment: %v", err)
 		}
 		raw, err := os.ReadFile(manager.SettingsFile("abcd1234"))
@@ -476,7 +480,7 @@ func TestEnvironmentSetsGrokTerminalTheme(t *testing.T) {
 				t.Setenv("GROK_HOME", dir)
 			}
 			grok := config.Tool{Command: "cat", MCP: mcpreg.StyleNone}
-			if _, _, _, err := Environment(hooks.NewManager(t.TempDir()), "grok", grok, grok.Command, "abcd1234", t.TempDir(), time.Time{}, nil); err != nil {
+			if _, _, _, err := Environment(hooks.NewManager(t.TempDir()), "grok", grok, grok.Command, "abcd1234", t.TempDir(), time.Time{}, nil, ""); err != nil {
 				t.Fatalf("Environment grok: %v", err)
 			}
 			written, err := os.ReadFile(filepath.Join(dir, "config.toml"))
@@ -495,7 +499,7 @@ func TestEnvironmentKeepsGrokOffTheSharedLeader(t *testing.T) {
 	t.Setenv("GROK_HOME", "")
 	grok := config.Tool{Command: "cat", MCP: mcpreg.StyleNone}
 	manager := hooks.NewManager(t.TempDir())
-	command, _, _, err := Environment(manager, "grok", grok, "cat --resume abc", "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, _, _, err := Environment(manager, "grok", grok, "cat --resume abc", "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment grok: %v", err)
 	}
@@ -507,7 +511,7 @@ func TestEnvironmentKeepsGrokOffTheSharedLeader(t *testing.T) {
 func TestCodexLaunchesSkipTheSharedServer(t *testing.T) {
 	codex := config.Tool{Command: "cat", MCP: mcpreg.StyleNone}
 	manager := hooks.NewManager(t.TempDir())
-	command, _, _, err := Environment(manager, "codex", codex, "cat resume abc", "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, _, _, err := Environment(manager, "codex", codex, "cat resume abc", "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment codex: %v", err)
 	}
@@ -529,6 +533,176 @@ func TestAssembleCarriesTheDirectiveOverAPastedImagePath(t *testing.T) {
 	if DirectiveEmbeddable("/compact") || DirectiveEmbeddable("/land-pr now") {
 		t.Fatal("a slash command must still open its own message")
 	}
+}
+
+func fakeCrush(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'crush version v1.0.0'; exit 0; fi\nexec sleep 30\n"
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "crush"), []byte(script), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CRUSH_GLOBAL_CONFIG", t.TempDir())
+}
+
+func TestCrushLaunchStartsWithIdleHookStatus(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake crush executable is a shell script")
+	}
+	fakeCrush(t)
+	cfg, err := config.Default()
+	testenv.Must(t, err)
+	tool := cfg.Tools["crush"]
+	manager := hooks.NewManager(t.TempDir())
+	command, env, _, err := Environment(manager, "crush", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if command != agentLaunch(manager, "crush") {
+		t.Fatalf("command = %q, want no Claude settings flag", command)
+	}
+	data, err := os.ReadFile(env["AGENT_MANAGER_STATUS_FILE"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "idle" {
+		t.Fatalf("initial status = %q want idle", data)
+	}
+}
+
+func TestCrushLaunchReturnsAnIdleStatusWriteFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake crush executable is a shell script")
+	}
+	fakeCrush(t)
+	cfg, err := config.Default()
+	testenv.Must(t, err)
+	tool := cfg.Tools["crush"]
+	manager := hooks.NewManager(t.TempDir())
+	testenv.Must(t, os.MkdirAll(manager.Dir(), 0o755))
+	testenv.Must(t, os.Mkdir(manager.StatusFile("abcd1234"), 0o700))
+	if _, _, _, err := Environment(manager, "crush", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil, ""); err == nil {
+		t.Fatal("Environment succeeded with a directory at the idle status path")
+	}
+}
+
+func TestCrushLaunchWithoutConversationTrackingWritesNoIdleStatus(t *testing.T) {
+	if tracksConversations {
+		t.Skip("conversation tracking is enabled on this platform")
+	}
+	bin := t.TempDir()
+	// npm installs a .ps1 beside every .cmd; a batch shim alone fails
+	// installation validation.
+	for _, name := range []string{"crush.cmd", "crush.ps1"} {
+		testenv.Must(t, os.WriteFile(filepath.Join(bin, name), nil, 0o755))
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CRUSH_GLOBAL_CONFIG", t.TempDir())
+	tool := config.Tool{Command: "crush", SessionReport: "crush"}
+	manager := hooks.NewManager(t.TempDir())
+	_, env, _, err := Environment(manager, "crush", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
+	testenv.Must(t, err)
+	if env["AGENT_MANAGER_STATUS_FILE"] != "" {
+		t.Fatalf("status path = %q, want tracking disabled", env["AGENT_MANAGER_STATUS_FILE"])
+	}
+	if _, err := os.Stat(manager.StatusFile("abcd1234")); !os.IsNotExist(err) {
+		t.Fatalf("idle status exists with tracking disabled: %v", err)
+	}
+}
+
+// heldCrushLock writes the crushrc an earlier launch fitted with its
+// reporting block, keeps another writer on its lock for the whole test, and
+// points a Crush launch at that directory. It answers the crushrc's path.
+func heldCrushLock(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "crush"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	config := t.TempDir()
+	t.Setenv("CRUSH_GLOBAL_CONFIG", config)
+	crushrc := filepath.Join(config, "crushrc")
+	testenv.Must(t, os.WriteFile(crushrc, []byte("# Begin agent-manager conversation reporting\nhook add SessionStart --name agent-manager --command old\n# End agent-manager conversation reporting\n"), 0o600))
+	unlock, err := atomicfile.Lock(context.Background(), crushrc)
+	testenv.Must(t, err)
+	t.Cleanup(func() { testenv.Must(t, unlock()) })
+	return crushrc
+}
+
+// The block an earlier launch installed outlives a launch that could not be
+// wired: the held lock kept the manager from touching it.
+func assertEarlierBlockUntouched(t *testing.T, crushrc string) {
+	t.Helper()
+	data, err := os.ReadFile(crushrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "# Begin agent-manager conversation reporting\nhook add SessionStart --name agent-manager --command old\n# End agent-manager conversation reporting\n" {
+		t.Fatalf("the reporting block an earlier launch installed was changed: %q", data)
+	}
+}
+
+// A lock another writer holds for the whole registration starts the session
+// without the tools, and without making the hooks wait on the same holder.
+// No status line stays behind for a launch whose hooks will never write.
+func TestCrushLaunchStartsWithoutToolsWhileTheLockIsHeld(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake crush executable is a shell script")
+	}
+	crushrc := heldCrushLock(t)
+	savedRegistration, savedWait := mcpreg.RegistrationTimeout, sessionreport.LockWait
+	mcpreg.RegistrationTimeout, sessionreport.LockWait = 300*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { mcpreg.RegistrationTimeout, sessionreport.LockWait = savedRegistration, savedWait })
+	tool := config.Tool{Command: "crush", SessionReport: "crush"}
+	manager := hooks.NewManager(t.TempDir())
+	testenv.Must(t, os.MkdirAll(manager.Dir(), 0o755))
+	testenv.Must(t, os.WriteFile(manager.StatusFile("abcd1234"), []byte(status.Idle), 0o644))
+	started := time.Now()
+	command, env, warning, err := Environment(manager, "crush", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
+	testenv.Must(t, err)
+	if !strings.Contains(warning, "crush MCP registration did not finish within 300ms") {
+		t.Fatalf("warning = %q, want the registration's deadline", warning)
+	}
+	if want := asAgentProcess(manager.AgentFile("abcd1234"), store.LaunchStamp(time.Time{}), sessionreport.Unwired("crush", agentCommand("crush"), "crush MCP registration did not finish within 300ms")); command != want {
+		t.Fatalf("command = %q, want the pane's notice naming the registration's deadline, not a second wait", command)
+	}
+	if _, set := env[hooks.EnvStatusFile]; set {
+		t.Fatalf("an unwired launch was given the status file %q", env[hooks.EnvStatusFile])
+	}
+	if _, err := os.Stat(manager.StatusFile("abcd1234")); !os.IsNotExist(err) {
+		t.Fatalf("an earlier launch's status line outlived an unwired launch: %v", err)
+	}
+	if waited := time.Since(started); waited > 2*time.Second {
+		t.Fatalf("the launch waited %s on the lock", waited)
+	}
+	assertEarlierBlockUntouched(t, crushrc)
+}
+
+// With the tools off only the hooks wait on the lock, and a held one starts
+// the session unwired the same way, with nothing to warn about.
+func TestCrushLaunchStartsUnwiredWhileOnlyTheHooksLockIsHeld(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake crush executable is a shell script")
+	}
+	crushrc := heldCrushLock(t)
+	saved := sessionreport.LockWait
+	sessionreport.LockWait = 300 * time.Millisecond
+	t.Cleanup(func() { sessionreport.LockWait = saved })
+	tool := config.Tool{Command: "crush", SessionReport: "crush", MCP: mcpreg.StyleNone}
+	manager := hooks.NewManager(t.TempDir())
+	command, env, warning, err := Environment(manager, "crush", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
+	testenv.Must(t, err)
+	if warning != "" {
+		t.Fatalf("warning = %q, want none with the tools off", warning)
+	}
+	if want := asAgentProcess(manager.AgentFile("abcd1234"), store.LaunchStamp(time.Time{}), sessionreport.Unwired("crush", agentCommand("crush"), "crush's configuration stayed locked for 300ms")); command != want {
+		t.Fatalf("command = %q, want the pane's notice naming the lock: %q", command, want)
+	}
+	if _, set := env[hooks.EnvStatusFile]; set {
+		t.Fatalf("an unwired launch was given the status file %q", env[hooks.EnvStatusFile])
+	}
+	if _, err := os.Stat(manager.StatusFile("abcd1234")); !os.IsNotExist(err) {
+		t.Fatalf("an unwired launch wrote a status line: %v", err)
+	}
+	assertEarlierBlockUntouched(t, crushrc)
 }
 
 func TestMuseLaunchAndRevive(t *testing.T) {
@@ -589,7 +763,7 @@ func TestEnvironmentStartsWithoutMCPWhenRegistrationTimesOut(t *testing.T) {
 
 	manager := hooks.NewManager(t.TempDir())
 	registering := config.Tool{Command: "cat"}
-	command, env, warning, err := Environment(manager, "grok", registering, registering.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, env, warning, err := Environment(manager, "grok", registering, registering.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("a registration timeout failed the launch: %v", err)
 	}
@@ -601,7 +775,7 @@ func TestEnvironmentStartsWithoutMCPWhenRegistrationTimesOut(t *testing.T) {
 		t.Fatalf("env = %v, want the session id", env)
 	}
 	unregistered := config.Tool{Command: "cat", MCP: mcpreg.StyleNone}
-	want, _, quiet, err := Environment(manager, "grok", unregistered, unregistered.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	want, _, quiet, err := Environment(manager, "grok", unregistered, unregistered.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil || quiet != "" {
 		t.Fatalf("Environment without MCP = %q, %v", quiet, err)
 	}
@@ -680,5 +854,104 @@ func TestAssembleResumeQueuesTheNotesASlashCommandCannotCarry(t *testing.T) {
 	want := []string{"/compact the notes", DeferredRenameDirective, ProactiveCoordinationNote}
 	if !slices.Equal(slash.PendingInputs, want) {
 		t.Fatalf("a slash-command resume = %q, want %q", slash.PendingInputs, want)
+	}
+}
+
+// Crush reads its configuration from a relative root under the session's
+// directory, so a directory a caller chose would decide where the manager
+// writes its blocks. Such a launch leaves the configuration alone, starts
+// without the tools and reports no conversation; a directory the user's own
+// session chose is written.
+func TestCrushLaunchLeavesARelativeConfigurationToACaller(t *testing.T) {
+	for name, tc := range map[string]struct {
+		tool, mcp, spawnedBy string
+		written              bool
+	}{
+		"the user's own session":                 {"crush", "crush", "", true},
+		"a caller's session":                     {"crush", "crush", "caller-1", false},
+		"a caller's session, a tool like Crush":  {"mycrush", "crush", "caller-1", false},
+		"a caller's session with MCP turned off": {"crush", "none", "caller-1", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			manager := hooks.NewManager(t.TempDir())
+			profile := map[string]string{"CRUSH_GLOBAL_CONFIG": "config"}
+			tool := config.Tool{Command: "cat", MCP: tc.mcp, SessionReport: "crush"}
+			command, env, warning, err := Environment(manager, tc.tool, tool, tool.Command, "abcd1234", dir, time.Time{}, profile, tc.spawnedBy)
+			testenv.Must(t, err)
+			_, statErr := os.Stat(filepath.Join(dir, "config", "crushrc"))
+			if written := statErr == nil; written != tc.written {
+				t.Fatalf("crushrc under the session's directory: written %v want %v, warning %q", written, tc.written, warning)
+			}
+			if tc.written && warning != "" {
+				t.Fatalf("a written configuration warned: %q", warning)
+			}
+			if !tc.written && !strings.Contains(warning, "the manager wrote nothing there, and the session has what that configuration already holds") {
+				t.Fatalf("a configuration left alone warned %q", warning)
+			}
+			// Whatever the directory's configuration holds, a shared backend
+			// would hand the session the identity of the row that started it.
+			if got := env["CRUSH_CLIENT_SERVER"]; got != "0" {
+				t.Fatalf("local mode is %q, want %q: the session must keep its own row's identity", got, "0")
+			}
+			if _, reporting := env[hooks.EnvStatusFile]; reporting != (tc.written && tracksConversations) {
+				t.Fatalf("status file in the launch's environment: %v want %v", reporting, tc.written && tracksConversations)
+			}
+			if notice := strings.Contains(command, "configuration was left as it is"); notice != (!tc.written && tracksConversations) {
+				t.Fatalf("pane notice present %v want %v, command %q", notice, !tc.written && tracksConversations, command)
+			}
+		})
+	}
+}
+
+// Crush's shared backend runs every window's hooks with the environment of
+// the terminal that started it, so a later row's reports would name the row
+// that started the server. A launch that installs the reporting hooks keeps
+// the session in local mode, whether or not it registers the MCP server.
+func TestCrushLaunchWithItsHooksKeepsTheSessionInLocalMode(t *testing.T) {
+	for name, mcp := range map[string]string{"the MCP server registered": "crush", "no MCP server registered": "none"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("CRUSH_GLOBAL_CONFIG", t.TempDir())
+			tool := config.Tool{Command: "cat", MCP: mcp, SessionReport: "crush"}
+			_, env, _, err := Environment(hooks.NewManager(t.TempDir()), "crush", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
+			testenv.Must(t, err)
+			// Registration sets it on every platform; the hooks only where
+			// conversations are tracked.
+			want := mcp == "crush" || tracksConversations
+			if got := env["CRUSH_CLIENT_SERVER"] == "0"; got != want {
+				t.Fatalf("local mode set %v want %v", got, want)
+			}
+		})
+	}
+}
+
+// A launch with Crush's MCP turned off still reports its conversation and
+// writes no MCP declaration, so the tool runs without the server.
+func TestCrushLaunchWithoutMCPRegistersNoServer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake crush executable is a shell script")
+	}
+	fakeCrush(t)
+	cfg, err := config.Default()
+	testenv.Must(t, err)
+	tool := cfg.Tools["crush"]
+	tool.MCP = "none"
+	manager := hooks.NewManager(t.TempDir())
+	_, env, _, err := Environment(manager, "crush", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(os.Getenv("CRUSH_GLOBAL_CONFIG"), "crushrc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(data); !strings.Contains(text, "hook add SessionStart --name agent-manager") || strings.Contains(text, "mcp add agent-manager") {
+		t.Fatalf("crushrc = %q", text)
+	}
+	// The hooks still run under the terminal that started a shared backend,
+	// so a launch that installs them keeps the session in local mode, with
+	// or without the MCP server.
+	if env["CRUSH_CLIENT_SERVER"] != "0" {
+		t.Fatalf("a launch without MCP left the shared backend on for its hooks: CRUSH_CLIENT_SERVER=%q", env["CRUSH_CLIENT_SERVER"])
 	}
 }
