@@ -20,7 +20,7 @@ trailing_note = "^\\s*[A-Z][A-Z]+ {2,}"
 message_start = "^⠶ "
 # a submitted prompt echoes into the transcript on its own ❯ line
 user_echo = "^❯ "
-input_placeholder = "^Ask your question"
+input_placeholder = "^Ask your question(?:…|\\.\\.\\.)$"
 limit_line = "^\\s*⚠ You have insufficient credits"
 chrome_line = "^\\s*[─]{4,}\\s*$|^# .*$|^[ \\t█]*$|^\\s*\\? for shortcuts.*$|^\\s*» .*$"
 # The composer paints its own block cursor inside the placeholder when empty;

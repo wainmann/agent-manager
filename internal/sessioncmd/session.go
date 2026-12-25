@@ -11,6 +11,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/git"
+	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/charmbracelet/x/ansi"
@@ -35,7 +36,7 @@ type Session struct {
 
 type SessionScreen struct {
 	Session Session `json:"session"`
-	Output  string  `json:"output" jsonschema:"plain text currently visible in the session pane"`
+	Output  string  `json:"output" jsonschema:"plain text currently visible in the session pane, less the hint a CLI draws into its empty prompt"`
 }
 
 // screenOutput is a captured pane without its trailing line breaks, and
@@ -179,25 +180,32 @@ func (s *Sessions) read(sessionID, targetID string, styled bool) (SessionScreen,
 	if err != nil {
 		return SessionScreen{}, err
 	}
-	if !runtime.driver.Exists(target.ID) {
-		snapshot, err := runtime.store.Snapshot(target.ID)
-		if err != nil {
-			return SessionScreen{}, err
-		}
-		if snapshot == "" {
-			return SessionScreen{}, fmt.Errorf("session %s is not running and has no captured screen", target.ID)
-		}
-		return SessionScreen{
-			Session: runtime.sessionInfo(target, false, target.ID == sessionID),
-			Output:  screenOutput(snapshot, styled),
-		}, nil
+	running := runtime.driver.Exists(target.ID)
+	var pane string
+	var caretY int
+	if running {
+		pane, _, caretY, err = runtime.driver.CaretFrame(target.ID)
+	} else {
+		pane, err = runtime.store.Snapshot(target.ID)
+		// A snapshot keeps no caret, so its composer is looked for from
+		// below its last row.
+		caretY = strings.Count(pane, "\n") + 1
 	}
-	output, err := runtime.driver.CapturePane(target.ID)
 	if err != nil {
 		return SessionScreen{}, err
 	}
+	if !running && pane == "" {
+		return SessionScreen{}, fmt.Errorf("session %s is not running and has no captured screen", target.ID)
+	}
+	if !styled {
+		engine, err := status.NewEngine(runtime.cfg)
+		if err != nil {
+			return SessionScreen{}, err
+		}
+		pane = status.WithoutComposerHint(engine, target.Tool, pane, caretY)
+	}
 	return SessionScreen{
-		Session: runtime.sessionInfo(target, true, target.ID == sessionID),
-		Output:  screenOutput(output, styled),
+		Session: runtime.sessionInfo(target, running, target.ID == sessionID),
+		Output:  screenOutput(pane, styled),
 	}, nil
 }

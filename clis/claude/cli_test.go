@@ -1067,3 +1067,33 @@ func TestFullTurnTextResultWithBlankLine(t *testing.T) {
 		t.Fatalf("copied %q, ok=%v; want %q", got, ok, want)
 	}
 }
+
+func TestPlainPaneLeavesOutTheComposerHint(t *testing.T) {
+	engine := engine(t)
+	const faint, reset = "\x1b[2m", "\x1b[0m"
+	rule := strings.Repeat("─", 40)
+	below := 99
+	clitest.WantPlainPane(t, engine, "claude", "claude suggestion", []string{"❯ sent", rule, "❯\u00a0" + faint + "push the dotfiles commit" + reset, rule, "  footer"}, 2, []string{"❯ sent", rule, "❯", rule, "  footer"})
+	clitest.WantPlainPane(t, engine, "claude", "claude suggestion in a stopped screen, which has no caret", []string{rule, "❯\u00a0" + faint + "push the dotfiles commit" + reset, rule, "  footer"}, below, []string{rule, "❯", rule, "  footer"})
+	clitest.WantPlainPane(t, engine, "claude", "claude draft", []string{rule, "❯\u00a0push the dotfiles commit", rule}, 1, []string{rule, "❯\u00a0push the dotfiles commit", rule})
+	clitest.WantPlainPane(t, engine, "claude", "claude line sent and not answered yet", []string{"❯ " + faint + "push it" + reset, "", ""}, 2, []string{"❯ push it", "", ""})
+	clitest.WantPlainPane(t, engine, "claude", "claude sent prompt above output, with no composer", []string{"❯ " + faint + "push it" + reset, "", "⏺ Done."}, below, []string{"❯ push it", "", "⏺ Done."})
+	clitest.WantPlainPane(t, engine, "claude", "claude sent prompt above output, caret parked on a blank row", []string{"❯ " + faint + "push it" + reset, "", "  ⏺ Done.", "", ""}, 4, []string{"❯ push it", "", "  ⏺ Done.", "", ""})
+}
+
+// The frames keep their escapes: Claude Code 2.1.357 with its hint in an
+// empty composer, and with a line typed there.
+func TestPlainPaneOfTheCapturedClaudeComposer(t *testing.T) {
+	engine := engine(t)
+	for frame, composer := range map[string]string{"hint.txt": "❯", "draft.txt": "❯\u00a0fix the login bug"} {
+		t.Run(frame, func(t *testing.T) {
+			styled := strings.TrimRight(clitest.Pane(t, "2.1.357/"+frame), "\n")
+			// The composer sits between its rule and the rule and footer under it.
+			caretY := strings.Count(styled, "\n") - 2
+			rows := strings.Split(status.WithoutComposerHint(engine, "claude", styled, caretY), "\n")
+			if rows[caretY] != composer {
+				t.Fatalf("composer row = %q, want %q", rows[caretY], composer)
+			}
+		})
+	}
+}

@@ -396,3 +396,9 @@ func TestFullTurnTextReportsAnUnboundedCopy(t *testing.T) {
 		t.Fatalf("unbounded grok copy = %q, want the whole region", text)
 	}
 }
+
+func TestPlainPaneLeavesOutTheComposerHint(t *testing.T) {
+	engine := engine(t)
+	const faint, reset = "\x1b[2m", "\x1b[0m"
+	clitest.WantPlainPane(t, engine, "grok", "grok hint keeps the side of its box", []string{"  │ ❯ " + faint + "Ask" + reset + "   │"}, 0, []string{"  │ ❯       │"})
+}

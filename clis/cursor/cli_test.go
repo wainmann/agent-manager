@@ -129,3 +129,9 @@ func TestAwaitsReply(t *testing.T) {
 		t.Error("tool without a message marker: AwaitsReply = true, want false")
 	}
 }
+
+func TestPlainPaneLeavesOutTheComposerHint(t *testing.T) {
+	engine := engine(t)
+	const faint, inverse, reset = "\x1b[2m", "\x1b[7m", "\x1b[0m"
+	clitest.WantPlainPane(t, engine, "cursor", "cursor hint under its painted caret, caret parked below", []string{"  → " + inverse + "A" + reset + faint + "dd a follow-up" + reset, "", "  Auto", "", ""}, 4, []string{"  →", "", "  Auto", "", ""})
+}

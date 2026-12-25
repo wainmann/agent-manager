@@ -20,6 +20,19 @@ func Pane(t testing.TB, file string) string {
 	return strings.ReplaceAll(string(data), "\r\n", "\n")
 }
 
+// WantPlainPane checks what a plain read leaves of a pane, less the hint its
+// CLI draws into an empty composer.
+func WantPlainPane(t *testing.T, engine *status.Engine, name, pane string, styled []string, caretY int, want []string) {
+	t.Helper()
+	t.Run(pane, func(t *testing.T) {
+		t.Helper()
+		got := status.WithoutComposerHint(engine, name, strings.Join(styled, "\n"), caretY)
+		if want := strings.Join(want, "\n"); got != want {
+			t.Fatalf("plain pane = %q, want %q", got, want)
+		}
+	})
+}
+
 // ComposerHoldsDraft reads the composer of a captured pane with the caret on
 // its marker row or, for a CLI that parks the caret, on a blank row below the
 // footer.

@@ -383,3 +383,11 @@ func TestFullTurnTextBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestPlainPaneLeavesOutTheComposerHint(t *testing.T) {
+	engine := engine(t)
+	below := 99
+	clitest.WantPlainPane(t, engine, "opencode", "opencode hint in a stopped screen", []string{"  ┃  sent", "", "  ┃", "  ┃  Ask anything… \"Fix a TODO\"", "  ┃", "  ┃  Build · Claude", "  ╹▀▀▀", "  footer"}, below, []string{"  ┃  sent", "", "  ┃", "  ┃", "  ┃", "  ┃  Build · Claude", "  ╹▀▀▀", "  footer"})
+	clitest.WantPlainPane(t, engine, "opencode", "opencode draft in a stopped screen", []string{"  ┃", "  ┃  fix the login bug", "  ┃", "  ┃  Build · Claude", "  ╹▀▀▀"}, below, []string{"  ┃", "  ┃  fix the login bug", "  ┃", "  ┃  Build · Claude", "  ╹▀▀▀"})
+	clitest.WantPlainPane(t, engine, "opencode", "opencode hint told by its words", []string{"  ┃", "  ┃  Ask anything… \"Fix a TODO\"", "  ┃", "  ╹▀▀▀"}, 1, []string{"  ┃", "  ┃", "  ┃", "  ╹▀▀▀"})
+}

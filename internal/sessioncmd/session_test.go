@@ -73,6 +73,12 @@ command = "sh -c \"printf '❯ ' && exec cat\""
 default_status = "idle"
 activity_cutoff = "(?m)^❯"
 
+# Stands in for a CLI that draws a faint hint into its empty composer.
+[clis.hinted]
+command = "sh -c \"printf '❯ \\033[2mpush the commit\\033[0m' && exec cat\""
+default_status = "idle"
+activity_cutoff = "(?m)^❯"
+
 [clis.picker]
 command = "sh -c \"printf 'COMPOSER ' && exec cat\""
 session_store = "codex"
@@ -160,9 +166,10 @@ func testConfigLoader(t *testing.T, doc string) func() (config.Config, error) {
 // two-command fixture whole. A Windows launch types the line into the pane's
 // PowerShell without exec, which runs both commands as written. PowerShell's
 // cat asks for a path on three lines under the prompt marker, which reads as
-// text in the prompt, so the resting stand-in holds its pane with a sleep.
+// text in the prompt, so the resting and hinted stand-ins hold their panes with a sleep.
 var unwrapExecFixtures = strings.NewReplacer(
 	`sh -c \"printf '❯ ' && exec cat\"`, "printf '❯ ' && Start-Sleep 3600",
+	`sh -c \"printf '❯ \\033[2mpush the commit\\033[0m' && exec cat\"`, `printf '❯ \\033[2mpush the commit\\033[0m' && Start-Sleep 3600`,
 	`sh -c \"`, "", `&& exec cat\"`, "&& cat")
 
 func newStoreSessionHarness(t *testing.T) *sessionHarness {
@@ -416,5 +423,33 @@ default_status = "idle"
 	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "restarted")
 	if _, err := os.Stat(filepath.Join(hooks.NewManager(h.sessions.configDir).Dir(), "mcp-grok-registered")); !os.IsNotExist(err) {
 		t.Fatalf("a timed-out registration left a marker: %v", err)
+	}
+}
+
+func TestReadLeavesOutTheComposerHintUnlessStyled(t *testing.T) {
+	h := newSessionHarness(t)
+	const pane = "ready\n❯ \x1b[2mpush the commit\x1b[0m\n────\n"
+	target := store.Session{ID: uuid.NewString()[:8], Name: "hinted", Tool: "resting", Cwd: h.caller.Cwd, Status: status.Idle}
+	testenv.Must(t, h.store.CreateSession(target))
+	testenv.Must(t, h.store.SetSnapshot(target.ID, pane))
+	stopped, err := h.sessions.Read(h.caller.ID, target.ID)
+	testenv.Must(t, err)
+	if want := "ready\n❯\n────"; stopped.Output != want {
+		t.Fatalf("stopped screen = %q, want %q", stopped.Output, want)
+	}
+
+	live, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "live", Tool: "hinted"})
+	testenv.Must(t, err)
+	var styled SessionScreen
+	if !testenv.WaitFor(3*time.Second, func() bool {
+		styled, err = h.sessions.ReadStyled(h.caller.ID, live.ID)
+		return err == nil && strings.Contains(styled.Output, "push the commit")
+	}) {
+		t.Fatalf("styled read never showed the hint: %q, %v", styled.Output, err)
+	}
+	screen, err := h.sessions.Read(h.caller.ID, live.ID)
+	testenv.Must(t, err)
+	if strings.Contains(screen.Output, "push the commit") || !strings.Contains(screen.Output, "❯") {
+		t.Fatalf("plain read = %q, want the empty prompt without its hint", screen.Output)
 	}
 }

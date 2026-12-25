@@ -1030,3 +1030,9 @@ func TestFullTurnTextResultWithBlankLine(t *testing.T) {
 		t.Fatalf("copied %q, ok=%v; want %q", got, ok, want)
 	}
 }
+
+func TestPlainPaneLeavesOutTheComposerHint(t *testing.T) {
+	engine := engine(t)
+	rule := strings.Repeat("─", 40)
+	clitest.WantPlainPane(t, engine, "codex", "codex draft opening on the hint's words", []string{rule, "› Ask Codex to do anything about the login bug", rule}, 1, []string{rule, "› Ask Codex to do anything about the login bug", rule})
+}

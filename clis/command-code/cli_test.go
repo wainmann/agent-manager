@@ -98,6 +98,7 @@ func TestComposerTellsADraftFromTheHint(t *testing.T) {
 		caretY int
 		want   bool
 	}{
+		{"command-code draft opening on the hint's words", []string{rule, "❯ Ask your question about this repository", rule}, 1, true},
 		{"command-code draft, caret parked below", []string{rule, "❯ fix the login bug", rule, "  ? for shortcuts", "", ""}, 5, true},
 		{"caret below the captured rows of a parked draft", []string{"❯ fix the login bug", "", "  ? for shortcuts"}, 6, true},
 		{"command-code caret parked under its footer", []string{rule + rule, "❯ Ask your question...", rule + rule, "  ? for shortcuts · taste on", "", ""}, 5, false},
@@ -183,4 +184,11 @@ func TestFullTurnTextPendingWrappedPrompt(t *testing.T) {
 			t.Fatalf("answered=%v: copied %q, ok=%v; want %q", answered, got, ok, want)
 		}
 	}
+}
+
+func TestPlainPaneLeavesOutTheComposerHint(t *testing.T) {
+	engine := engine(t)
+	rule := strings.Repeat("─", 40)
+	clitest.WantPlainPane(t, engine, "command-code", "command-code draft opening on the hint's words", []string{rule, "❯ Ask your question about this repository", rule}, 1, []string{rule, "❯ Ask your question about this repository", rule})
+	clitest.WantPlainPane(t, engine, "command-code", "command-code hint, caret parked below", []string{rule, "❯ Ask your question...", rule, "  ? for shortcuts", "", ""}, 5, []string{rule, "❯", rule, "  ? for shortcuts", "", ""})
 }
