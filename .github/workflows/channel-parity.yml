@@ -1,6 +1,8 @@
 name: Channel parity
 
 on:
+  push:
+    branches: [feat/channel-parity-workflow]
   schedule:
     - cron: "11 7 * * *"
   workflow_dispatch:
