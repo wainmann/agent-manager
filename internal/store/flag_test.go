@@ -35,8 +35,8 @@ func TestFlagTakesIdleOnlyAndClears(t *testing.T) {
 			t.Fatalf("flagged = %q flagged=%v (%v), want waiting", got.Status, got.Flagged, err)
 		}
 		testenv.Must(t, clear(name))
-		if got, err := st.Get(name); err != nil || got.Status != "idle" || got.Flagged {
-			t.Fatalf("%s left %q flagged=%v (%v), want idle", name, got.Status, got.Flagged, err)
+		if got, err := st.Get(name); err != nil || got.Status != "idle" || got.Flagged || got.Acked {
+			t.Fatalf("%s left %q flagged=%v acked=%v (%v), want idle and unacked", name, got.Status, got.Flagged, got.Acked, err)
 		}
 	}
 

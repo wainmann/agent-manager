@@ -56,6 +56,30 @@ func TestFlaggedSessionWaitsUntilTheNextTurn(t *testing.T) {
 	step(status.Finished, false)
 }
 
+// A first turn can start and end between two polls. Only acked then tells it
+// from one the user has seen, and a flag set and taken off again is no look.
+func TestFlagTakenOffLeavesTheFirstTurnUnseen(t *testing.T) {
+	m := buildModel(t)
+	sess := spawnedSession(t, m, "claude-hooked")
+	testenv.Must(t, m.store.SetSetting(notifyFinishedSetting, "on"))
+	banners := &notifyRecorder{}
+	m.poller.notifyFn = banners.fn()
+
+	writeHookStatus(t, m, sess.ID, status.Idle)
+	testenv.Must(t, m.store.UpdateStatus(sess.ID, status.Idle))
+	for _, press := range []func(string) error{m.store.Flag, m.store.Acknowledge} {
+		testenv.Must(t, press(sess.ID))
+		testenv.Must(t, m.poller.Step().Err)
+	}
+
+	writeHookStatus(t, m, sess.ID, status.Finished)
+	testenv.Must(t, m.poller.Step().Err)
+	if got, err := m.store.Get(sess.ID); err != nil || got.Status != status.Finished {
+		t.Fatalf("the first turn reads %q (%v), want finished", got.Status, err)
+	}
+	waitForCalls(t, banners, 1)
+}
+
 // Without hooks the pane decides, and a stored waiting there reads as a turn
 // at rest unless the flag is taken off first.
 func TestFlaggedSessionStillTakesAMessage(t *testing.T) {

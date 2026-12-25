@@ -400,10 +400,10 @@ func (s *Store) UpdateStatusOnSocket(id, newStatus, socket string) (stored strin
 
 // Acknowledge atomically marks a session idle and acked if its stored
 // status is still finished or waiting. A newer status makes the operation a
-// no-op. Clearing a flag leaves last_status_at alone, as Flag does.
+// no-op. Clearing a flag leaves acked and last_status_at alone, as Flag does.
 func (s *Store) Acknowledge(id string) error {
 	res, err := s.db.Exec(
-		`UPDATE sessions SET status = ?, acked = 1, flagged = 0, last_status_at = CASE WHEN flagged = 1 THEN last_status_at ELSE ? END WHERE id = ? AND status IN (?, ?)`,
+		`UPDATE sessions SET status = ?, acked = CASE WHEN flagged = 1 THEN acked ELSE 1 END, flagged = 0, last_status_at = CASE WHEN flagged = 1 THEN last_status_at ELSE ? END WHERE id = ? AND status IN (?, ?)`,
 		status.Idle, encodeTime(time.Now()), id, status.Finished, status.Waiting)
 	if err != nil {
 		return err
