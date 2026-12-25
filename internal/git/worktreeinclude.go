@@ -53,10 +53,15 @@ func (d *Driver) copyIncluded(root, dest string) error {
 	if err != nil {
 		return err
 	}
+	checkout, err := os.OpenRoot(main)
+	if err != nil {
+		return err
+	}
+	defer checkout.Close()
 	links := map[string]string{}
 	var others []string
 	for _, file := range files {
-		if target, err := os.Readlink(filepath.Join(main, filepath.FromSlash(file))); err == nil {
+		if target := innerLink(checkout, file); target != "" {
 			links[file] = target
 		} else {
 			others = append(others, file)
@@ -208,11 +213,24 @@ func (d *Driver) dropBlocked(dest string, files []string) ([]string, error) {
 	}), nil
 }
 
+// innerLink returns the target of a symlink to something in the checkout, and
+// "" for any other file.
+func innerLink(checkout *os.Root, file string) string {
+	target, err := os.Readlink(filepath.Join(checkout.Name(), filepath.FromSlash(file)))
+	if err != nil {
+		return ""
+	}
+	// Unlike os.Lstat, a Root follows no symlink out of the checkout.
+	if _, err := checkout.Lstat(filepath.Join(filepath.Dir(file), target)); err != nil {
+		return ""
+	}
+	return target
+}
+
 // copyLinks makes each link again in dest once its target is there, and copies
 // the file it leads to where that never happens. node_modules needs the links:
 // a program started through one loads its files from beside the target.
 func copyLinks(main, dest string, links map[string]string) error {
-	// Unlike os.Stat, a Root follows no symlink out of dest.
 	worktree, err := os.OpenRoot(dest)
 	if err != nil {
 		return err

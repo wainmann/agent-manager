@@ -244,7 +244,7 @@ func TestAddWorktreeCopiesWhatOtherLinksLeadTo(t *testing.T) {
 	leftOut := map[string]string{
 		".env.dangling":          "missing",
 		".env.directory":         "unlisted",
-		"alone/.env":             "missing",
+		"alone/.env":             "../unlisted",
 		".env.outside-directory": "../shared",
 	}
 	linkedToCopies := map[string]string{".env.a": ".env.absolute", ".env.b": ".env.unlisted", ".env.local": ".env"}
@@ -283,20 +283,45 @@ func TestAddWorktreeCopiesWhatOtherLinksLeadTo(t *testing.T) {
 	}
 }
 
-// The main checkout's branch can lack a file the base has.
-func TestAddWorktreeRecreatesALinkToAFileOnlyTheBaseHas(t *testing.T) {
-	driver, dir := includeRepo(t, ".env\n", ".env\n")
+// Where a link leads is read in the main checkout, whose branch can differ from the base.
+func TestAddWorktreeDoesNotLinkToWhatOnlyTheBaseHas(t *testing.T) {
+	driver, dir := includeRepo(t, ".env*\n", ".env*\n")
 	writeIn(t, dir, "config/dev.env", "base")
-	commit(t, dir, "config")
+	writeIn(t, dir, "config/old.env", "base")
+	commit(t, dir, "config is a directory")
 	gitIn(t, dir, "checkout", "-q", "-b", "topic")
-	gitIn(t, dir, "rm", "-q", "config/dev.env")
+	gitIn(t, dir, "rm", "-q", "-r", "config")
 	commit(t, dir, "no config")
+	writeIn(t, filepath.Join(filepath.Dir(dir), "shared"), "dev.env", "shared")
+	linkIn(t, dir, "config", "../shared")
 	linkIn(t, dir, ".env", "config/dev.env")
+	linkIn(t, dir, ".env.old", "config/old.env")
 
 	path, _, err := driver.AddWorktree(dir, "feat", "main")
 	testenv.Must(t, err)
-	if got, err := os.ReadFile(filepath.Join(path, ".env")); err != nil || string(got) != "base" {
-		t.Errorf(".env = %q, %v; want what the base's file holds", got, err)
+	if got, err := os.ReadFile(filepath.Join(path, ".env")); err != nil || string(got) != "shared" {
+		t.Errorf(".env = %q, %v; want the file it leads to in the main checkout", got, err)
+	}
+	if exists(t, path, ".env.old") {
+		t.Error("a link that dangles in the main checkout should be left out")
+	}
+}
+
+func TestAddWorktreeKeepsWhatAHookPutInALinksPlace(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	driver, dir := includeRepo(t, ".env*\n", ".env*\n")
+	write(t, dir, ".env", "secret")
+	linkIn(t, dir, ".env.local", ".env")
+	hooks := t.TempDir()
+	testenv.Must(t, os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte("#!/bin/sh\nprintf hook > .env.local\n"), 0o755))
+	gitIn(t, dir, "config", "core.hooksPath", hooks)
+
+	path, _, err := driver.AddWorktree(dir, "feat", "")
+	testenv.Must(t, err)
+	for name, want := range map[string]string{".env": "secret", ".env.local": "hook"} {
+		if got, err := os.ReadFile(filepath.Join(path, name)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", name, got, err, want)
+		}
 	}
 }
 
