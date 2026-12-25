@@ -221,50 +221,91 @@ func TestAddWorktreeRecreatesLinksInsideTheCheckout(t *testing.T) {
 
 func TestAddWorktreeCopiesWhatOtherLinksLeadTo(t *testing.T) {
 	driver, dir := includeRepo(t, ".env*\nunlisted/\n", ".env*\n")
-	shared := filepath.Join(filepath.Dir(dir), "shared")
+	outside := filepath.Dir(dir)
+	shared := filepath.Join(outside, "shared")
 	writeIn(t, shared, ".env", "shared")
+	write(t, outside, "secret", "outside")
+	write(t, dir, "secret", "tracked")
 	linkIn(t, dir, "tracked", shared)
 	commit(t, dir, "a link that leads outside")
 	writeIn(t, dir, "unlisted/secret", "unlisted")
-	absolute := filepath.Join(shared, ".env")
-	for name, target := range map[string]string{
-		".env":                   "../shared/.env",
-		".env.absolute":          absolute,
-		".env.without-drive":     strings.TrimPrefix(absolute, filepath.VolumeName(absolute)),
-		".env.through-a-link":    "tracked/.env",
-		".env.unlisted":          "unlisted/secret",
+
+	type link struct{ target, content string }
+	copied := map[string]link{
+		".env":                {"../shared/.env", "shared"},
+		".env.absolute":       {filepath.Join(shared, ".env"), "shared"},
+		".env.through-a-link": {"tracked/.env", "shared"},
+		".env.unlisted":       {"unlisted/secret", "unlisted"},
+	}
+	if runtime.GOOS != "windows" {
+		// Windows drops "tracked/.." by name, which leaves the tracked file.
+		copied[".env.beside-a-link"] = link{"tracked/../secret", "outside"}
+	}
+	leftOut := map[string]string{
 		".env.dangling":          "missing",
-		".env.outside-directory": "../shared",
 		".env.directory":         "unlisted",
-	} {
+		"alone/.env":             "missing",
+		".env.outside-directory": "../shared",
+	}
+	linkedToCopies := map[string]string{".env.a": ".env.absolute", ".env.b": ".env.unlisted", ".env.local": ".env"}
+	for name, link := range copied {
+		linkIn(t, dir, name, link.target)
+	}
+	for name, target := range leftOut {
 		linkIn(t, dir, name, target)
 	}
-	linksToCopies := map[string]string{".env.a": ".env.absolute", ".env.b": ".env.without-drive", ".env.local": ".env"}
-	for name, target := range linksToCopies {
+	for name, target := range linkedToCopies {
 		linkIn(t, dir, name, target)
 	}
 
 	path, _, err := driver.AddWorktree(dir, "feat", "")
 	testenv.Must(t, err)
-	for name, want := range map[string]string{
-		".env": "shared", ".env.absolute": "shared", ".env.without-drive": "shared", ".env.through-a-link": "shared", ".env.unlisted": "unlisted",
-	} {
+	for name, want := range copied {
 		info, err := os.Lstat(filepath.Join(path, name))
 		testenv.Must(t, err)
 		got, err := os.ReadFile(filepath.Join(path, name))
-		if err != nil || string(got) != want || !info.Mode().IsRegular() {
-			t.Errorf("%s is %v holding %q, %v; want a file holding %q", name, info.Mode(), got, err, want)
+		if err != nil || string(got) != want.content || !info.Mode().IsRegular() {
+			t.Errorf("%s is %v holding %q, %v; want a file holding %q", name, info.Mode(), got, err, want.content)
 		}
 	}
-	for _, name := range []string{".env.dangling", ".env.outside-directory", ".env.directory"} {
+	for name := range leftOut {
 		if _, err := os.Lstat(filepath.Join(path, name)); !os.IsNotExist(err) {
 			t.Errorf("%s should be left out, got %v", name, err)
 		}
 	}
-	for name, want := range linksToCopies {
+	if exists(t, path, "alone") {
+		t.Error("a link that is left out should not leave its directory behind")
+	}
+	for name, want := range linkedToCopies {
 		if got, err := os.Readlink(filepath.Join(path, name)); err != nil || got != want {
 			t.Errorf("%s -> %q, %v; want a link to the copied %s", name, got, err, want)
 		}
+	}
+}
+
+// The main checkout's branch can lack a file the base has.
+func TestAddWorktreeRecreatesALinkToAFileOnlyTheBaseHas(t *testing.T) {
+	driver, dir := includeRepo(t, ".env\n", ".env\n")
+	writeIn(t, dir, "config/dev.env", "base")
+	commit(t, dir, "config")
+	gitIn(t, dir, "checkout", "-q", "-b", "topic")
+	gitIn(t, dir, "rm", "-q", "config/dev.env")
+	commit(t, dir, "no config")
+	linkIn(t, dir, ".env", "config/dev.env")
+
+	path, _, err := driver.AddWorktree(dir, "feat", "main")
+	testenv.Must(t, err)
+	if got, err := os.ReadFile(filepath.Join(path, ".env")); err != nil || string(got) != "base" {
+		t.Errorf(".env = %q, %v; want what the base's file holds", got, err)
+	}
+}
+
+func TestAddWorktreeReportsLinksThatLeadToEachOther(t *testing.T) {
+	driver, dir := includeRepo(t, ".env*\n", ".env*\n")
+	linkIn(t, dir, ".env", ".env.local")
+	linkIn(t, dir, ".env.local", ".env")
+	if _, _, err := driver.AddWorktree(dir, "feat", ""); err == nil || !strings.Contains(err.Error(), "copy .env listed in .worktreeinclude") {
+		t.Fatalf("err = %v, want one that names .env", err)
 	}
 }
 

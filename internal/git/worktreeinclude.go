@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -52,10 +53,11 @@ func (d *Driver) copyIncluded(root, dest string) error {
 	if err != nil {
 		return err
 	}
-	var links, others []string
+	links := map[string]string{}
+	var others []string
 	for _, file := range files {
-		if innerLink(main, file) != "" {
-			links = append(links, file)
+		if target, err := os.Readlink(filepath.Join(main, filepath.FromSlash(file))); err == nil {
+			links[file] = target
 		} else {
 			others = append(others, file)
 		}
@@ -63,11 +65,7 @@ func (d *Driver) copyIncluded(root, dest string) error {
 	if err := copyAll(main, dest, others); err != nil {
 		return err
 	}
-	left, err := recreateLinks(main, dest, links)
-	if err != nil {
-		return err
-	}
-	return copyAll(main, dest, left)
+	return copyLinks(main, dest, links)
 }
 
 // mainCheckout is the repo's main worktree, or root itself where git names
@@ -210,49 +208,71 @@ func (d *Driver) dropBlocked(dest string, files []string) ([]string, error) {
 	}), nil
 }
 
-// innerLink returns the target of a relative symlink that stays inside the
-// checkout, and "" for any other file.
-func innerLink(main, file string) string {
-	target, err := os.Readlink(filepath.Join(main, filepath.FromSlash(file)))
-	// On Windows filepath.IsAbs misses \dir, a path from the drive's root.
-	if err != nil || path.IsAbs(filepath.ToSlash(target)) || !filepath.IsLocal(filepath.Join(filepath.Dir(file), target)) {
-		return ""
-	}
-	return target
-}
-
-// recreateLinks makes each link in dest once its target is there, and returns
-// the ones it could not. node_modules needs the links: a program started
-// through one loads its files from beside the target.
-func recreateLinks(main, dest string, links []string) ([]string, error) {
-	// Unlike os.Stat, a Root follows no symlink tracked in dest out of it.
+// copyLinks makes each link again in dest once its target is there, and copies
+// the file it leads to where that never happens. node_modules needs the links:
+// a program started through one loads its files from beside the target.
+func copyLinks(main, dest string, links map[string]string) error {
+	// Unlike os.Stat, a Root follows no symlink out of dest.
 	worktree, err := os.OpenRoot(dest)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer worktree.Close()
-	// One link can lead through another, so go round until a round adds none.
-	for {
-		var left []string
-		for _, file := range links {
-			target, dir := innerLink(main, file), filepath.Dir(file)
-			if _, err := worktree.Stat(filepath.Join(dir, target)); err != nil {
-				left = append(left, file)
+	for len(links) > 0 {
+		before := len(links)
+		var ends []string
+		for _, file := range slices.Sorted(maps.Keys(links)) {
+			target := links[file]
+			linked, err := linkNew(worktree, file, target)
+			if err != nil {
+				return fmt.Errorf("link %s listed in %s: %w", file, includeFile, err)
+			}
+			if linked {
+				delete(links, file)
 				continue
 			}
-			if err := worktree.MkdirAll(dir, 0o755); err != nil {
-				return nil, fmt.Errorf("link %s listed in %s: %w", file, includeFile, err)
-			}
-			// Windows refuses links to a user without the right to make them.
-			if err := worktree.Symlink(target, file); err != nil {
-				left = append(left, file)
+			// A link to another listed link waits, since a copy can still take that one's place.
+			if _, waits := links[path.Join(path.Dir(file), filepath.ToSlash(target))]; !waits {
+				ends = append(ends, file)
 			}
 		}
-		if len(left) == len(links) {
-			return left, nil
+		// A new link can complete the path of one tried before it.
+		if len(links) < before {
+			continue
 		}
-		links = left
+		if len(ends) == 0 {
+			// They lead to each other, which copyNew reports.
+			ends = slices.Sorted(maps.Keys(links))
+		}
+		if err := copyAll(main, dest, ends); err != nil {
+			return err
+		}
+		for _, file := range ends {
+			delete(links, file)
+		}
 	}
+	return nil
+}
+
+// linkNew makes one link in the worktree, and reports false when its target
+// is not there or the system refuses links, as Windows does to a user without
+// that right.
+func linkNew(worktree *os.Root, file, target string) (bool, error) {
+	dir := filepath.Dir(file)
+	if _, err := worktree.Stat(filepath.Join(dir, target)); err != nil {
+		return false, nil
+	}
+	if err := worktree.MkdirAll(dir, 0o755); err != nil {
+		return false, err
+	}
+	if err := worktree.Symlink(target, file); err != nil {
+		return false, nil
+	}
+	// Join drops a ".." along with the symlink before it. The link follows both.
+	if _, err := worktree.Stat(file); err != nil {
+		return false, worktree.Remove(file)
+	}
+	return true, nil
 }
 
 func copyAll(main, dest string, files []string) error {
