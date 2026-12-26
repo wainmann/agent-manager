@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/app"
 	"github.com/YoanWai/agent-manager/internal/cli"
 	"github.com/YoanWai/agent-manager/internal/hooks"
@@ -89,6 +91,60 @@ func testCoverDir() string {
 		return coverFlag.Value.String()
 	}
 	return ""
+}
+
+func TestHelpReadsCoordinationWithoutUpdatingTheProfile(t *testing.T) {
+	if prepareMainProcess() {
+		main()
+		return
+	}
+	const proactive = `CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+		INSERT INTO settings VALUES ('coordination', 'proactive')`
+	for _, tc := range []struct {
+		name      string
+		setup     string
+		onRequest bool
+	}{
+		{name: "before settings", setup: "CREATE TABLE legacy (id INTEGER PRIMARY KEY)", onRequest: true},
+		{name: "minimal profile", setup: proactive},
+		{name: "live WAL", setup: "PRAGMA journal_mode=WAL; " + proactive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The read-only SQLite URI must preserve the literal %20 in this path.
+			dir := filepath.Join(t.TempDir(), "profile %20 #1")
+			testenv.Must(t, os.Mkdir(dir, 0o700))
+			testenv.Must(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("editor = 'vim'\n"), 0o600))
+			db, err := sql.Open("sqlite", filepath.Join(dir, "state.db"))
+			testenv.Must(t, err)
+			// Keep the writer open so the WAL case has uncheckpointed settings.
+			defer db.Close()
+			_, err = db.Exec(tc.setup)
+			testenv.Must(t, err)
+
+			cmd := mainTestCommand(t, "help")
+			cmd.Env = replaceEnv(cmd.Env, "AGENT_MANAGER_CONFIG_DIR", dir)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("help: %v\n%s", err, out)
+			}
+			onRequest := bytes.Contains(out, []byte("only when the user asks"))
+			if !bytes.Contains(out, []byte("Usage: agent-manager")) || onRequest != tc.onRequest {
+				t.Fatalf("wrong coordination instructions for this profile:\n%s", out)
+			}
+			var tables int
+			testenv.Must(t, db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type = 'table'").Scan(&tables))
+			if tables != 1 {
+				t.Errorf("help migrated the profile: got %d tables, want 1", tables)
+			}
+			if !tc.onRequest {
+				var rows int
+				testenv.Must(t, db.QueryRow("SELECT count(*) FROM settings").Scan(&rows))
+				if rows != 1 {
+					t.Errorf("help imported config.toml: got %d settings, want just coordination", rows)
+				}
+			}
+		})
+	}
 }
 
 func TestPrintHelpDoesNotRequireATerminal(t *testing.T) {
@@ -372,9 +428,9 @@ func TestStartupDisablesAlternateScroll(t *testing.T) {
 	}
 }
 
-// Without mouse reporting the terminal keeps the wheel and scrolls the
-// manager out of view, which is what alternate scroll used to prevent.
-func TestStartupClaimsMouse(t *testing.T) {
+// Startup sampling must not claim the mouse before the model is ready.
+// The model enables mouse reporting after sampling, as exercised by the UI tests.
+func TestStartupDefersMouseClaim(t *testing.T) {
 	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
 	if err != nil {
 		t.Fatalf("parse main.go: %v", err)
@@ -401,8 +457,8 @@ func TestStartupClaimsMouse(t *testing.T) {
 		}
 		return true
 	})
-	if !found {
-		t.Fatal("the program starts without mouse reporting")
+	if found {
+		t.Fatal("the program claims mouse reporting before color sampling")
 	}
 }
 
@@ -554,6 +610,17 @@ func isolateTmux(t *testing.T) {
 	t.Setenv("TMUX_TMPDIR", tmpdir)
 }
 
+func clearConversationEnv(t *testing.T) {
+	t.Helper()
+	cfg, err := clis.Default()
+	testenv.Must(t, err)
+	for _, tool := range cfg.CLIs {
+		if tool.ConversationEnv != "" {
+			t.Setenv(tool.ConversationEnv, "")
+		}
+	}
+}
+
 // A process no managed pane started is no session's caller, though it
 // carries a session's variable and pane: Claude Code's daemon, started from
 // one session, hands both to the conversations it serves for every other.
@@ -587,7 +654,7 @@ func TestCallerSessionIgnoresWhatAProcessOutsideThePanesInherited(t *testing.T) 
 	t.Setenv("TMUX_PANE", pane)
 
 	t.Setenv(hooks.EnvSessionID, id)
-	t.Setenv(sessioncmd.EnvConversation, "")
+	clearConversationEnv(t)
 	if got := callerSession(t.TempDir()); got != "" {
 		t.Fatalf("callerSession outside every pane, with its variable and pane inherited = %q, want none", got)
 	}
@@ -674,7 +741,7 @@ func TestCallerSessionOutsideTmuxLeavesTheCommandToExplainIt(t *testing.T) {
 	t.Setenv(hooks.EnvSessionID, "")
 	t.Setenv("TMUX", "")
 	t.Setenv("TMUX_PANE", "")
-	t.Setenv(sessioncmd.EnvConversation, "")
+	clearConversationEnv(t)
 	if got := callerSession(t.TempDir()); got != "" {
 		t.Fatalf("callerSession outside tmux = %q, want empty", got)
 	}

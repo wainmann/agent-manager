@@ -162,6 +162,8 @@ func (r renderer) menuGlyph(item menuItem) string {
 		binding = keybind.ReorderUp
 	case MoveDown:
 		binding = keybind.ReorderDown
+	case MarkIdle:
+		binding = keybind.MarkIdle
 	}
 	if binding == "" {
 		return ""

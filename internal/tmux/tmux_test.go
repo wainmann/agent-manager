@@ -72,10 +72,9 @@ func runTests(m *testing.M) int {
 	return code
 }
 
-// tmuxCmd builds a raw tmux command aimed at the test socket. -u keeps
-// non-ASCII output intact when the test runs without a UTF-8 locale.
+// tmuxCmd builds a raw tmux command aimed at the test socket.
 func tmuxCmd(args ...string) *exec.Cmd {
-	cmd := exec.Command(Binary, append([]string{"-u"}, SocketArgs(testSocket, args...)...)...)
+	cmd := exec.Command(Binary, SocketArgs(testSocket, args...)...)
 	cmd.Env = commandEnv()
 	return cmd
 }
@@ -90,6 +89,24 @@ func requireTmux(t *testing.T) *Driver {
 		t.Fatalf("New: %v", err)
 	}
 	return driver
+}
+
+func TestServerChecksWithNoServer(t *testing.T) {
+	requireTmux(t)
+	driver, err := NewWithSocket(testSocket + "missing")
+	testenv.Must(t, err)
+	if exists, err := driver.SessionExists("x1"); err != nil || exists {
+		t.Errorf("has-session without a server: exists=%v, err=%v", exists, err)
+	}
+	if panes, err := driver.Panes(); err != nil || len(panes) != 0 {
+		t.Errorf("list-panes without a server: panes=%v, err=%v", panes, err)
+	}
+	if request, err := driver.PendingRequest("x1"); err != nil || request != "" {
+		t.Errorf("show-options without a server: request=%q, err=%v", request, err)
+	}
+	if err := driver.EnsureBindings(); err != nil {
+		t.Errorf("EnsureBindings without a server: %v", err)
+	}
 }
 
 func TestDetachRequestRoundTrip(t *testing.T) {

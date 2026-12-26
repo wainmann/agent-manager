@@ -179,6 +179,33 @@ func TestSessionCommandsParseArgumentsAndPrintSentences(t *testing.T) {
 			},
 		},
 		{
+			name: "reorder --down steps one row",
+			run: func(out *bytes.Buffer, f *fakeSessions, args []string) error {
+				return runReorder(out, f, args, "cafe0001")
+			},
+			args: []string{"beef1234", "--down"},
+			want: "session beef1234 now at position 0 of 2",
+			inspect: func(t *testing.T, f *fakeSessions) {
+				if f.targetID != "beef1234" || f.delta != 1 || f.to != -1 {
+					t.Fatalf("reorder got target %q delta %d to %d", f.targetID, f.delta, f.to)
+				}
+			},
+		},
+		{
+			name: "reorder --to places a group",
+			run: func(out *bytes.Buffer, f *fakeSessions, args []string) error {
+				f.kind = "group"
+				return runReorder(out, f, args, "cafe0001")
+			},
+			args: []string{"api/web", "--to", "2"},
+			want: "group api/web now at position 0 of 2",
+			inspect: func(t *testing.T, f *fakeSessions) {
+				if f.targetID != "api/web" || f.delta != 0 || f.to != 2 {
+					t.Fatalf("reorder got target %q delta %d to %d", f.targetID, f.delta, f.to)
+				}
+			},
+		},
+		{
 			name: "archive files a session away by default",
 			run: func(out *bytes.Buffer, f *fakeSessions, args []string) error {
 				return runArchive(out, f, args, "cafe0001")
@@ -642,5 +669,68 @@ func TestARemoteMoveNeedsACallerInsideAgentManager(t *testing.T) {
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("remote calls = %q", *calls)
+	}
+}
+
+func TestReorderNeedsExactlyOneDirection(t *testing.T) {
+	for _, args := range [][]string{{"beef1234"}, {"beef1234", "--up", "--down"}, {"beef1234", "--up", "--to", "1"}, {"beef1234", "--up", "--to", "-2"}, {"beef1234", "--to", "-1"}, {"gpu::beef1234", "--up"}} {
+		fake := &fakeSessions{}
+		if err := runReorder(&bytes.Buffer{}, fake, args, "cafe0001"); err == nil || fake.targetID != "" {
+			t.Fatalf("reorder %v = %v, reached the layer with %q", args, err, fake.targetID)
+		}
+	}
+}
+
+func TestReviveResumeFlagReachesTheSessionCommand(t *testing.T) {
+	for _, args := range [][]string{
+		{"beef1234", "--resume", "conv-new"},
+		{"--resume=conv-new", "beef1234"},
+		{"beef1234", "--resume=conv-new", "--json"},
+	} {
+		fake := &fakeSessions{session: sessioncmd.Session{ID: "beef1234", Name: "api-worker", AgentSessionID: "conv-new"}}
+		var out bytes.Buffer
+		if err := runRevive(&out, fake, args, "cafe0001"); err != nil {
+			t.Fatalf("revive %q: %v", args, err)
+		}
+		if fake.resume != "conv-new" || fake.targetID != "beef1234" || fake.callerID != "cafe0001" {
+			t.Fatalf("revive %q got resume %q target %q caller %q", args, fake.resume, fake.targetID, fake.callerID)
+		}
+		if strings.Contains(strings.Join(args, " "), "--json") {
+			var got map[string]any
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatalf("revive JSON %q: %v", out.String(), err)
+			}
+			if got["agent_session_id"] != "conv-new" {
+				t.Fatalf("revive JSON = %s, want agent_session_id conv-new", out.String())
+			}
+			continue
+		}
+		if !strings.Contains(out.String(), "on conversation conv-new") {
+			t.Fatalf("revive text = %q, want the resumed conversation named", out.String())
+		}
+	}
+
+	fake := &fakeSessions{session: sessioncmd.Session{ID: "beef1234", Name: "api-worker"}}
+	var out bytes.Buffer
+	if err := runRevive(&out, fake, []string{"beef1234"}, "cafe0001"); err != nil {
+		t.Fatalf("plain revive: %v", err)
+	}
+	if fake.resume != "" {
+		t.Fatalf("plain revive passed resume %q", fake.resume)
+	}
+}
+
+func TestReviveHelpNamesTheResumeFlag(t *testing.T) {
+	fake := &fakeSessions{session: sessioncmd.Session{ID: "beef1234"}}
+	var out bytes.Buffer
+	if err := runRevive(&out, fake, []string{"--help"}, "cafe0001"); err != ErrUsageShown {
+		t.Fatalf("revive --help = %v, want usage shown", err)
+	}
+	if !strings.Contains(out.String(), "usage: agent-manager revive <session-id> [--resume <conversation-id>] [--json]") || !strings.Contains(out.String(), "-resume") {
+		t.Fatalf("revive help = %q", out.String())
+	}
+	out.Reset()
+	if err := runRevive(&out, fake, []string{"beef1234", "--resume"}, "cafe0001"); err == nil {
+		t.Fatal("revive --resume without a value succeeded")
 	}
 }

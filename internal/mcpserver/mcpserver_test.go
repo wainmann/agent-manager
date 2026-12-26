@@ -102,6 +102,7 @@ type fakeSessionCommands struct {
 	releasedPaths []string
 	reservations  []sessioncmd.Reservation
 	revivedID     string
+	revivedResume string
 	killedID      string
 	focusedID     string
 	focusEntered  bool
@@ -109,6 +110,9 @@ type fakeSessionCommands struct {
 	archivedID    string
 	archived      bool
 	movedID       string
+	reorderTarget string
+	reorderDelta  int
+	reorderTo     int
 	endedAction   string
 	endCanceled   bool
 	groupPath     string
@@ -173,6 +177,11 @@ func (f *fakeSessionCommands) Revive(_ string, id string) (sessioncmd.Session, e
 	return f.created, f.err
 }
 
+func (f *fakeSessionCommands) ReviveConversation(sessionID, id, resume string) (sessioncmd.Session, error) {
+	f.revivedResume = resume
+	return f.Revive(sessionID, id)
+}
+
 func (f *fakeSessionCommands) Kill(_ string, id string) (sessioncmd.Session, error) {
 	f.killedID = id
 	return f.created, f.err
@@ -198,6 +207,11 @@ func (f *fakeSessionCommands) Move(_ string, id, group string) (sessioncmd.Sessi
 	moved := f.created
 	moved.Group = group
 	return moved, f.err
+}
+
+func (f *fakeSessionCommands) Reorder(_ string, target string, delta, to int) (sessioncmd.Reordered, error) {
+	f.reorderTarget, f.reorderDelta, f.reorderTo = target, delta, to
+	return sessioncmd.Reordered{Kind: "session", Target: target, Position: 1, Siblings: 3}, f.err
 }
 
 func (f *fakeSessionCommands) EndAfterTurn(_ string, action string) (sessioncmd.AfterTurn, error) {
@@ -757,7 +771,7 @@ func TestListsFleetTools(t *testing.T) {
 	}
 	for _, want := range []string{
 		"list_sessions", "create_session", "read_session", "focus_session", "send_session",
-		"revive_session", "kill_session", "delete_session", "archive_session", "move_session", "archive_self", "kill_self",
+		"revive_session", "kill_session", "delete_session", "archive_session", "move_session", "reorder", "archive_self", "kill_self",
 		"list_groups", "create_group", "delete_group", "message_status", "wait_for_session",
 		"task",
 		"reserve_files", "release_files", "list_reservations",
@@ -991,6 +1005,27 @@ func TestSessionToolsExposeStructuredResultsAndForwardArguments(t *testing.T) {
 	}
 	if fake.movedID != "a1b2c3d4" || fake.groupPath != "api/web" {
 		t.Fatalf("move reached the layer with id %q group %q", fake.movedID, fake.groupPath)
+	}
+
+	if text, isError := callText(t, session, "reorder", map[string]any{"target": "a1b2c3d4", "direction": "up"}); isError || !strings.Contains(text, "position 1 of 3") {
+		t.Fatalf("reorder text = %q, error %v", text, isError)
+	}
+	if fake.reorderTarget != "a1b2c3d4" || fake.reorderDelta != -1 || fake.reorderTo != -1 {
+		t.Fatalf("reorder up reached the layer as %q delta %d to %d", fake.reorderTarget, fake.reorderDelta, fake.reorderTo)
+	}
+	if _, isError := callText(t, session, "reorder", map[string]any{"target": "api", "position": 0}); isError || fake.reorderTarget != "api" || fake.reorderDelta != 0 || fake.reorderTo != 0 {
+		t.Fatalf("reorder to 0 reached the layer as %q delta %d to %d", fake.reorderTarget, fake.reorderDelta, fake.reorderTo)
+	}
+	fake.reorderTarget = ""
+	for _, bad := range []map[string]any{
+		{"target": "a1b2c3d4"},
+		{"target": "a1b2c3d4", "direction": "up", "position": 1},
+		{"target": "a1b2c3d4", "direction": "sideways"},
+		{"target": "box::a1", "direction": "up"},
+	} {
+		if _, isError := callText(t, session, "reorder", bad); !isError || fake.reorderTarget != "" {
+			t.Fatalf("reorder %v should be refused before the layer", bad)
+		}
 	}
 
 	for tool, action := range map[string]string{"archive_self": store.AfterTurnArchive, "kill_self": store.AfterTurnKill} {
@@ -1515,5 +1550,44 @@ func TestCreateSessionForwardsSessionPreset(t *testing.T) {
 	result = callTool(t, session, "create_session", map[string]any{})
 	if result.IsError || fake.createdOpts.Preset != "" {
 		t.Fatalf("omitted preset: %+v %+v", result, fake.createdOpts)
+	}
+}
+
+func TestReviveSessionForwardsTheResumeConversation(t *testing.T) {
+	fake := &fakeSessionCommands{created: sessioncmd.Session{ID: "a1b2c3d4", Name: "payments-retry", AgentSessionID: "conv-new"}}
+	session := connectServer(t, newServer(t.TempDir(), "abc123", "test", true, &fakeTerminalCommands{}, fake, &fakeReporter{}))
+
+	text, isError := callText(t, session, "revive_session", map[string]any{"session_id": "a1b2c3d4", "resume": "conv-new"})
+	if isError || !strings.Contains(text, "on conversation conv-new") {
+		t.Fatalf("revive_session with resume = %q (error %v)", text, isError)
+	}
+	if fake.revivedID != "a1b2c3d4" || fake.revivedResume != "conv-new" {
+		t.Fatalf("revive got id %q resume %q", fake.revivedID, fake.revivedResume)
+	}
+	fake.revivedResume = "unset"
+	if _, isError := callText(t, session, "revive_session", map[string]any{"session_id": "a1b2c3d4"}); isError {
+		t.Fatal("revive_session returned an error")
+	}
+	if fake.revivedResume != "" {
+		t.Fatalf("plain revive passed resume %q", fake.revivedResume)
+	}
+}
+
+func TestRemoteReviveSessionForwardsTheResumeConversation(t *testing.T) {
+	remoteSession := sessioncmd.Session{ID: "r1", Name: "remote-worker", Tool: "claude", Status: "idle", AgentSessionID: "conv-new"}
+	f := newRemoteFixture(t, "cafe", func(destination string, words []string) ([]byte, []byte, error) {
+		return mustJSON(t, remoteSession), nil, nil
+	})
+	text, isError := callText(t, f.session, "revive_session", map[string]any{"session_id": "gpu::r1", "resume": "conv-new"})
+	if isError || !strings.Contains(text, "revived remote-worker (id gpu::r1)") {
+		t.Fatalf("remote revive_session = %q (error %v)", text, isError)
+	}
+	calls := f.hosts.recorded()
+	want := []string{"revive", "--json", "--resume=conv-new", "--", "r1"}
+	if len(calls) != 1 || !reflect.DeepEqual(calls[0].words, want) {
+		t.Fatalf("remote calls = %+v, want one running %q", calls, want)
+	}
+	if f.local.revivedID != "" {
+		t.Fatalf("a routed revive also ran locally on %q", f.local.revivedID)
 	}
 }

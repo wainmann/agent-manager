@@ -17,6 +17,40 @@ import (
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
+func TestServerChecksDistinguishMissingTargetsFromConnectionFailures(t *testing.T) {
+	stub := filepath.Join(t.TempDir(), "tmux")
+	testenv.Must(t, os.WriteFile(stub, []byte("#!/bin/sh\necho \"$AM_TEST_DIAGNOSTIC\" >&2\nexit 1\n"), 0o700))
+	driver := &Driver{bin: stub, socket: testSocket}
+	for _, diagnostic := range []string{
+		"error connecting to /tmp/agentmgr (Permission denied)",
+		"psmux: error connecting to test (Permission denied)",
+		"error connecting to /tmp/agentmgr (Too many open files)",
+		"error connecting to /tmp/no server running on copy/socket (Permission denied)",
+		"error connecting to /tmp/can't find session/socket (Permission denied)",
+		"error connecting to /tmp/no current target/socket (Permission denied)",
+	} {
+		t.Setenv("AM_TEST_DIAGNOSTIC", diagnostic)
+		if exists, err := driver.SessionExists("x1"); exists || err == nil || !strings.Contains(err.Error(), diagnostic) {
+			t.Errorf("has-session with %q: exists=%v, err=%v", diagnostic, exists, err)
+		}
+		if _, err := driver.Panes(); err == nil || !strings.Contains(err.Error(), diagnostic) {
+			t.Errorf("list-panes with %q: err=%v", diagnostic, err)
+		}
+	}
+
+	for _, diagnostic := range []string{
+		"error connecting to /tmp/agentmgr (No such file or directory)",
+		"psmux: no server running on test (-L agentmgr)",
+		"psmux: no server running on session 'am_x1'",
+		"psmux: can't find session: am_x1",
+	} {
+		t.Setenv("AM_TEST_DIAGNOSTIC", diagnostic)
+		if exists, err := driver.SessionExists("x1"); err != nil || exists {
+			t.Errorf("has-session with %q: exists=%v, err=%v", diagnostic, exists, err)
+		}
+	}
+}
+
 // The startup list-keys brings up a server that holds no session for a
 // moment, and tmux answers list-panes there with "no current target".
 func TestPanesOnAServerWithNoSessionsIsEmpty(t *testing.T) {
@@ -216,10 +250,10 @@ func TestSessionOfProcessWalksUpToAManagedPane(t *testing.T) {
 	}
 
 	parent, _ := strconv.Atoi(panePID)
-	if got, seen, err := driver.SessionOfProcess(child, parent); err != nil || !seen || got != id {
+	if got, seen, err := driver.SessionOfProcess(child, parent, claudeDaemon); err != nil || !seen || got != id {
 		t.Fatalf("SessionOfProcess(pane child) = %q, %v, %v; want %q, seen", got, seen, err, id)
 	}
-	if got, seen, err := driver.SessionOfProcess(os.Getpid(), os.Getppid()); err != nil || !seen || got != "" {
+	if got, seen, err := driver.SessionOfProcess(os.Getpid(), os.Getppid(), claudeDaemon); err != nil || !seen || got != "" {
 		t.Fatalf("SessionOfProcess(test process) = %q, %v, %v; want no session, seen", got, seen, err)
 	}
 }
@@ -235,7 +269,7 @@ func TestSessionOfProcessDistrustsATableThatDisagreesWithTheCaller(t *testing.T)
 	}
 	t.Cleanup(func() { driver.Kill(id) })
 
-	if got, seen, err := driver.SessionOfProcess(os.Getpid(), os.Getppid()+1); err != nil || seen || got != "" {
+	if got, seen, err := driver.SessionOfProcess(os.Getpid(), os.Getppid()+1, claudeDaemon); err != nil || seen || got != "" {
 		t.Fatalf("SessionOfProcess with a wrong parent = %q, %v, %v; want not seen", got, seen, err)
 	}
 }
@@ -270,7 +304,7 @@ func TestSessionOfProcessStopsAtClaudesDaemon(t *testing.T) {
 	}) {
 		t.Fatalf("no sleep under the daemon (pid %d)", daemon)
 	}
-	if got, seen, err := driver.SessionOfProcess(child, daemon); err != nil || !seen || got != "" {
+	if got, seen, err := driver.SessionOfProcess(child, daemon, claudeDaemon); err != nil || !seen || got != "" {
 		t.Fatalf("SessionOfProcess(daemon child) = %q, %v, %v; want no session, seen", got, seen, err)
 	}
 }

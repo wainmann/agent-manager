@@ -5,15 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/YoanWai/agent-manager/internal/config"
-	"github.com/getsentry/sentry-go"
-
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/testenv"
+	"github.com/getsentry/sentry-go"
 )
 
 type memoryTransport struct {
@@ -190,9 +190,9 @@ func TestBuildEnvironment(t *testing.T) {
 }
 
 func TestAgentNamesAreOmitted(t *testing.T) {
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	testenv.Must(t, err)
-	private := append(cfg.AgentToolNames(), "private-agent-name", "private-session-name")
+	private := append(cfg.CLINames(), "private-agent-name", "private-session-name")
 	secret := strings.Join(private, " ")
 	reporter := New("1.2.3", nil)
 	event := &sentry.Event{
@@ -259,17 +259,25 @@ func TestScrubKeepsRepoRelativeFilename(t *testing.T) {
 	event := &sentry.Event{Exception: []sentry.Exception{{Stacktrace: &sentry.Stacktrace{Frames: []sentry.Frame{
 		{Module: "github.com/YoanWai/agent-manager/internal/ui", Function: "(*Model).Update", AbsPath: root + "/internal/ui/updates.go", Lineno: 42},
 		{Module: "main", Function: "main", AbsPath: root + "/main.go", Lineno: 43},
+		{Module: "github.com/YoanWai/agent-manager/clis/command-code", Function: "addMod", AbsPath: root + "/clis/command-code/launch.go", Lineno: 44},
 	}}}}}
 	clean := reporter.scrub(event, nil)
 	frames := clean.Exception[0].Stacktrace.Frames
-	for index, want := range []string{"internal/ui/updates.go", "main.go"} {
+	for index, want := range []string{"internal/ui/updates.go", "main.go", "clis/command-code/launch.go"} {
 		if frames[index].Filename != want || frames[index].AbsPath != "" {
 			t.Fatalf("frame = %+v", frames[index])
 		}
 	}
 	payload, err := json.Marshal(clean)
 	testenv.Must(t, err)
-	if strings.Contains(string(payload), root) {
-		t.Fatal("build checkout leaked")
+	// Under -trimpath the root is the module path, which every function name
+	// carries, so only an absolute root must be absent from the whole payload.
+	if filepath.IsAbs(root) && strings.Contains(string(payload), root) {
+		t.Fatalf("build checkout leaked: %s", root)
+	}
+	for _, absolute := range []string{root + "/internal/ui/updates.go", root + "/main.go", root + "/clis/command-code/launch.go"} {
+		if strings.Contains(string(payload), absolute) {
+			t.Fatalf("build checkout leaked: %s", absolute)
+		}
 	}
 }
