@@ -107,14 +107,14 @@ func WantTranscript(t *testing.T, load func() (config.CLI, error), cwd, id, dir 
 	testenv.WriteFile(t, want, string(data), time.Now())
 
 	transcript := Load(t, load).Transcript
-	path, err := transcript.Path(cwd, id)
+	path, err := transcript.Path(agentsession.Launch{Cwd: cwd}, id)
 	if err != nil || path != want {
 		t.Fatalf("path = %q err=%v, want %q", path, err, want)
 	}
-	if _, err := transcript.Path(cwd, "other-id"); !errors.Is(err, os.ErrNotExist) {
+	if _, err := transcript.Path(agentsession.Launch{Cwd: cwd}, "other-id"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a session the directory holds no file for: err=%v, want ErrNotExist", err)
 	}
-	if _, err := transcript.Path(t.TempDir(), id); !errors.Is(err, os.ErrNotExist) {
+	if _, err := transcript.Path(agentsession.Launch{Cwd: t.TempDir()}, id); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a directory the tool never ran in: err=%v, want ErrNotExist", err)
 	}
 	prompt, reply, ok := transcript.Tail(path, func(text string) string { return text })

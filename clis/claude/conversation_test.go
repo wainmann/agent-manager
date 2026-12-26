@@ -60,7 +60,7 @@ func TestClaudeTranscriptTail(t *testing.T) {
 }
 
 func TestClaudeTranscriptPath(t *testing.T) {
-	if _, err := clitest.Load(t, CLI).Transcript.Path(t.TempDir(), "abc"); err != nil {
+	if _, err := clitest.Load(t, CLI).Transcript.Path(agentsession.Launch{Cwd: t.TempDir()}, "abc"); err != nil {
 		t.Fatalf("claude path: %v", err)
 	}
 }

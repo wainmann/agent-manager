@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/clis"
+	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/launch"
@@ -2243,7 +2244,7 @@ func TestClaudeTailFollowsTheLiveTranscript(t *testing.T) {
 	stamp := time.Now().Add(-time.Hour)
 	write := func(cwd, reply string) string {
 		t.Helper()
-		path, err := builtin["claude"].Transcript.Path(cwd, "abc")
+		path, err := builtin["claude"].Transcript.Path(agentsession.Launch{Cwd: cwd}, "abc")
 		testenv.Must(t, err)
 		testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		line := `{"type":"assistant","message":{"content":[{"type":"text","text":"` + reply + `"}]}}` + "\n"

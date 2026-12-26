@@ -161,8 +161,8 @@ func conversations(q agentsession.Query) ([]agentsession.Candidate, error) {
 	return candidates(sessionsDir(q.Env), q.Cwd, q.Since, q.Claimed)
 }
 
-func transcriptPath(cwd, id string) (string, error) {
-	return pi.SessionFile(sessionsDir(agentsession.ManagerEnv), cwd, id)
+func transcriptPath(launch agentsession.Launch, id string) (string, error) {
+	return pi.SessionFile(sessionsDir(launch.Env), launch.Cwd, id)
 }
 
 func transcriptTail(path string, cleanUser func(string) string) (prompt, reply string, ok bool) {

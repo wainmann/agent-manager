@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/agentsession"
+	"github.com/YoanWai/agent-manager/internal/launch"
 
 	"github.com/YoanWai/agent-manager/internal/store"
 
@@ -157,14 +158,22 @@ cands:
 		// A resumed session cannot use the earliest-write tie-break: in a
 		// shared cwd it would bind the wrong conversation, so only one
 		// exact candidate counts.
-		launch := agentsession.Launch{Cwd: sess.Cwd, Profile: sess.Choice.Profile}
+		started, err := launch.Of(p.store, sess, p.clis[sess.Tool])
+		if errors.Is(err, store.ErrEnvProfileGone) {
+			// Nothing says where this conversation is kept any more, and a
+			// relaunch reports the missing profile itself.
+			continue
+		}
+		if err != nil {
+			return captured, err
+		}
 		var agentID string
 		var ok bool
 		if sess.AgentLaunchedAt.IsZero() && sess.RelaunchSnapshot == nil {
 			if heldDirs[recaptureScope(sess)] {
 				continue
 			}
-			agentID, ok = p.clis[sess.Tool].Conversations.Capture(launch, sess.LaunchTime(), claimed, panes[sess.ID].TTY)
+			agentID, ok = p.clis[sess.Tool].Conversations.Capture(started, sess.LaunchTime(), claimed, panes[sess.ID].TTY)
 		} else {
 			if recaptureCounts[recaptureScope(sess)] > 1 {
 				p.clearRecaptureSeen(sess.ID)
@@ -175,7 +184,7 @@ cands:
 				// capture; recapture refuses rather than guess.
 				continue
 			}
-			agentID, ok = agentsession.Recapture(p.clis[sess.Tool].Conversations, launch, sess.RelaunchSnapshot, claimed)
+			agentID, ok = agentsession.Recapture(p.clis[sess.Tool].Conversations, started, sess.RelaunchSnapshot, claimed)
 			if ok && !p.stableRecapture(sess.ID, sess.AgentLaunchedAt, agentID) {
 				// First sighting: bind once the next pass sees it again, so
 				// a picker still settling is not mistaken for the resumed

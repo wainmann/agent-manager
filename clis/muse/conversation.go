@@ -166,8 +166,8 @@ func conversations(q agentsession.Query) ([]agentsession.Candidate, error) {
 	return candidates(sessionsDir(q.Env), q.Cwd, q.Since, q.Claimed)
 }
 
-func forksOf(id string, since time.Time) ([]string, error) {
-	return forks(sessionsDir(agentsession.ManagerEnv), id, since)
+func forksOf(launch agentsession.Launch, id string, since time.Time) ([]string, error) {
+	return forks(sessionsDir(launch.Env), id, since)
 }
 
 func current(look conversation.Following) (string, error) {

@@ -10,9 +10,9 @@ import (
 // read the last exchange from. Unlike the pane, which such a CLI repaints in
 // place, it has the whole exchange.
 type Transcript struct {
-	// Path is the file holding one conversation. The error is os.ErrNotExist
+	// Path is the file holding one conversation of a launch. The error is os.ErrNotExist
 	// while the CLI has not written it.
-	Path func(cwd, id string) (string, error)
+	Path func(launch Launch, id string) (string, error)
 	// Tail reads the newest prompt and reply: the last user text cleanUser
 	// keeps (it returns the text to use, or "" to step past that entry) and
 	// the last assistant text block. ok is false when the file cannot be read

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/mcpreg"
@@ -206,6 +207,21 @@ func Variables(profile map[string]string, tool config.CLI) (map[string]string, e
 		}
 	}
 	return env, nil
+}
+
+// Of is where and how sess launches: its directory, its profile and the
+// variables it gets over the manager's own, which decide where its CLI keeps
+// its conversations.
+func Of(st *store.Store, sess store.Session, tool config.CLI) (agentsession.Launch, error) {
+	profile, err := st.LaunchEnv(sess.Environment)
+	if err != nil {
+		return agentsession.Launch{}, err
+	}
+	env, err := Variables(profile, tool)
+	if err != nil {
+		return agentsession.Launch{}, err
+	}
+	return agentsession.Launch{Cwd: sess.Cwd, Env: env, Profile: sess.Choice.Profile}, nil
 }
 
 // Environment resolves the shell command and environment a session

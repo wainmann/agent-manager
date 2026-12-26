@@ -62,7 +62,7 @@ func logRecord(pid int, id string, at time.Time) string {
 
 func TestGrokOnlyReadsRecordsFromTheAgentsLifetime(t *testing.T) {
 	t.Setenv("GROK_HOME", t.TempDir())
-	path, err := logPath()
+	path, err := logPath(agentsession.ManagerEnv)
 	testenv.Must(t, err)
 	since := time.Now().Add(-time.Minute)
 	ended := since.Add(30 * time.Second)
@@ -87,7 +87,7 @@ func TestGrokOnlyReadsRecordsFromTheAgentsLifetime(t *testing.T) {
 
 func TestGrokDoesNotReadAnUnmarkedAgentWhosePIDWasReused(t *testing.T) {
 	t.Setenv("GROK_HOME", t.TempDir())
-	path, err := logPath()
+	path, err := logPath(agentsession.ManagerEnv)
 	testenv.Must(t, err)
 	clitest.AppendFile(t, path, logRecord(os.Getpid(), "unrelated", time.Now()))
 	agent := conversation.Agent{PID: os.Getpid(), Recorded: time.Now().Add(-time.Hour)}
@@ -104,5 +104,13 @@ func TestSavedFindsAConversationOnlyWhereTheToolKeepsIt(t *testing.T) {
 	testenv.WriteFile(t, filepath.Join(grokDir, "sessions", "x", "conv-torn", "summary.json"), "{", time.Now())
 	if _, err := clitest.Load(t, CLI).HasSaved("grok", "conv-torn", launch); err == nil {
 		t.Error("a summary.json grok left unreadable reported no error")
+	}
+}
+
+func TestGrokLogFollowsTheLaunchEnvironment(t *testing.T) {
+	home := t.TempDir()
+	path, err := logPath(agentsession.Env{"GROK_HOME": home})
+	if err != nil || path != filepath.Join(home, "logs", "unified.jsonl") {
+		t.Fatalf("log path = %q, %v", path, err)
 	}
 }

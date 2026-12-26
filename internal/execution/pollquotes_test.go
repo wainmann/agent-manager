@@ -17,8 +17,8 @@ func TestResolveTranscriptReturnsAFailedLookup(t *testing.T) {
 		t.Fatal("cursor keeps no transcript, and the poller asks for one")
 	}
 	unreadable := errors.New("no home directory")
-	transcript := &agentsession.Transcript{Path: func(string, string) (string, error) { return "", unreadable }}
-	if _, err := resolveTranscript(transcript, t.TempDir(), "", "sess"); !errors.Is(err, unreadable) {
+	transcript := &agentsession.Transcript{Path: func(agentsession.Launch, string) (string, error) { return "", unreadable }}
+	if _, err := resolveTranscript(transcript, agentsession.Launch{}, t.TempDir(), "sess"); !errors.Is(err, unreadable) {
 		t.Fatalf("err = %v, want the failed lookup", err)
 	}
 }

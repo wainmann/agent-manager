@@ -1,6 +1,10 @@
 package conversation
 
-import "time"
+import (
+	"time"
+
+	"github.com/YoanWai/agent-manager/internal/agentsession"
+)
 
 // Reader keeps what following running agents has read so far, so a poll
 // reads only what is new.
@@ -27,6 +31,9 @@ func Kept[State any](r *Reader, key any) *State {
 type Following struct {
 	Reader *Reader
 	Agent  Agent
+	// Env is what the agent launched with, which decides where it keeps its
+	// state.
+	Env agentsession.Env
 	// Since is when the agent's launch started; state from before it belongs
 	// to an earlier one.
 	Since time.Time

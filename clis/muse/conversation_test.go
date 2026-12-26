@@ -130,15 +130,15 @@ func TestMuseForkedFromReadsTheForkOfTheSource(t *testing.T) {
 	writeFork(t, root, "earlier-fork", "source", forked.Add(-time.Hour))
 	writeFork(t, root, "other-fork", "other-source", forked)
 	writeSession(t, root, "2026/09/23/plain", "plain", t.TempDir(), forked, forked)
-	earlier, err := forksOf("source", time.Time{})
+	earlier, err := forksOf(agentsession.Launch{}, "source", time.Time{})
 	if err != nil || !slices.Equal(earlier, []string{"earlier-fork"}) {
 		t.Fatalf("Forks = %v, %v; want only earlier-fork", earlier, err)
 	}
-	if forks, err := forksOf("source", since); err != nil || len(forks) != 0 {
+	if forks, err := forksOf(agentsession.Launch{}, "source", since); err != nil || len(forks) != 0 {
 		t.Fatalf("forks before the fork = %v, %v; want none", forks, err)
 	}
 	writeFork(t, root, "new-fork", "source", forked.Add(time.Second))
-	if forks, err := forksOf("source", since); err != nil || !slices.Equal(forks, []string{"new-fork"}) {
+	if forks, err := forksOf(agentsession.Launch{}, "source", since); err != nil || !slices.Equal(forks, []string{"new-fork"}) {
 		t.Fatalf("forks since the fork = %v, %v; want new-fork", forks, err)
 	}
 }
@@ -150,14 +150,14 @@ func TestMuseForkedFromSkipsAnEarlierForkStillInUse(t *testing.T) {
 	forked := time.Now()
 	since := forked.Add(-agentsession.ClockSlack)
 	writeFork(t, root, "busy-fork", "source", forked.Add(-time.Hour))
-	earlier, err := forksOf("source", time.Time{})
+	earlier, err := forksOf(agentsession.Launch{}, "source", time.Time{})
 	testenv.Must(t, err)
 	writeFork(t, root, "busy-fork", "source", forked.Add(time.Second))
-	if forks, err := forksOf("source", since); err != nil || !slices.Equal(forks, earlier) {
+	if forks, err := forksOf(agentsession.Launch{}, "source", since); err != nil || !slices.Equal(forks, earlier) {
 		t.Fatalf("forks since the fork = %v, %v; want only the busy fork", forks, err)
 	}
 	writeFork(t, root, "new-fork", "source", forked.Add(time.Second))
-	if forks, err := forksOf("source", since); err != nil || !slices.Equal(forks, append(earlier, "new-fork")) {
+	if forks, err := forksOf(agentsession.Launch{}, "source", since); err != nil || !slices.Equal(forks, append(earlier, "new-fork")) {
 		t.Fatalf("forks since the fork = %v, %v; want the busy fork and new-fork", forks, err)
 	}
 }

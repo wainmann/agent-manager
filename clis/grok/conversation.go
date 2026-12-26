@@ -69,26 +69,22 @@ type log struct {
 	last   string
 }
 
-func logPath() (string, error) {
-	home := os.Getenv("GROK_HOME")
+func logPath(env agentsession.Env) (string, error) {
+	home := homeDir(env)
 	if home == "" {
-		userHome, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		home = filepath.Join(userHome, ".grok")
+		return "", errors.New("cannot find the grok home")
 	}
 	return filepath.Join(home, "logs", "unified.jsonl"), nil
 }
 
-func (g *log) conversation(agent conversation.Agent, since time.Time) (string, error) {
+func (g *log) conversation(env agentsession.Env, agent conversation.Agent, since time.Time) (string, error) {
 	if !agent.Ended && conversation.Alive(agent.PID) {
 		running, err := agent.Running()
 		if err != nil || !running {
 			return "", err
 		}
 	}
-	path, err := logPath()
+	path, err := logPath(env)
 	if err != nil {
 		return "", err
 	}
@@ -147,5 +143,5 @@ type readFrom struct {
 
 func current(look conversation.Following) (string, error) {
 	kept := conversation.Kept[log](look.Reader, readFrom{look.Agent.PID, look.Since.UnixNano()})
-	return kept.conversation(look.Agent, look.Since)
+	return kept.conversation(look.Env, look.Agent, look.Since)
 }

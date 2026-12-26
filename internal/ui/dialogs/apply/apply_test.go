@@ -198,13 +198,13 @@ func TestNewForkIsTheOneTheEarlierListingLacked(t *testing.T) {
 		"every fork known":                  {recorded: []string{"busy-fork"}},
 		"an unreadable store":               {recorded: []string{"new-fork"}, err: errors.New("unreadable")},
 	} {
-		tool := config.CLI{Adapter: config.Adapter{Forks: func(id string, from time.Time) ([]string, error) {
+		tool := config.CLI{Adapter: config.Adapter{Forks: func(_ agentsession.Launch, id string, from time.Time) ([]string, error) {
 			if id != "source" || !from.Equal(since.Add(-agentsession.ClockSlack)) {
 				t.Errorf("%s: forks asked of %q since %v", name, id, from)
 			}
 			return tc.recorded, tc.err
 		}}}
-		id, ok := newFork(tool, "source", since, []string{"busy-fork"})
+		id, ok := newFork(tool, agentsession.Launch{}, "source", since, []string{"busy-fork"})
 		if id != tc.want || ok != (tc.want != "") {
 			t.Errorf("%s: newFork = %q, %v; want %q", name, id, ok, tc.want)
 		}

@@ -148,9 +148,8 @@ const storeKey = "store:"
 
 // snapshotFits reports whether snapshot was taken from path. Against another
 // state.db every conversation would look new. An older release named no store
-// and read the one hermes resolves without a profile, so such a snapshot fits
-// only a session without one.
-func snapshotFits(snapshot map[string]int64, path, profile string) bool {
+// and read the one the manager itself resolves without a profile.
+func snapshotFits(snapshot map[string]int64, path string) bool {
 	if _, ok := snapshot[storeKey+path]; ok {
 		return true
 	}
@@ -159,7 +158,7 @@ func snapshotFits(snapshot map[string]int64, path, profile string) bool {
 			return false
 		}
 	}
-	return profile == ""
+	return path == stateDB(agentsession.ManagerEnv, "")
 }
 
 // recapture admits the cwd's conversations whose activity columns outran the
@@ -198,15 +197,7 @@ var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 // written for the session's directory between since and until counts, where
 // a zero until sets no bound: a pane started after the session's died can be
 // handed the same terminal.
-func terminalConversation(tty string, since, until time.Time, cwd string) (string, error) {
-	home := os.Getenv("HERMES_HOME")
-	if home == "" {
-		userHome, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		home = filepath.Join(userHome, ".hermes")
-	}
+func terminalConversation(home, tty string, since, until time.Time, cwd string) (string, error) {
 	name := unsafeName.ReplaceAllString(strings.Trim(strings.TrimSpace(tty), "/"), "-")
 	if name == "" || !strings.HasPrefix(tty, "/dev/") {
 		return "", nil
@@ -255,12 +246,16 @@ func (store) Snapshot(launch agentsession.Launch) (map[string]int64, error) {
 
 func (store) Recapture(launch agentsession.Launch, snapshot map[string]int64, claimed map[string]bool) (string, bool) {
 	path := stateDB(launch.Env, launch.Profile)
-	if !snapshotFits(snapshot, path, launch.Profile) {
+	if !snapshotFits(snapshot, path) {
 		return "", false
 	}
 	return recapture(path, launch.Cwd, snapshot, claimed)
 }
 
-func closing(agent conversation.Agent, since, until time.Time, cwd string) (string, error) {
-	return terminalConversation(agent.TTY, since, until, cwd)
+func closing(agent conversation.Agent, since, until time.Time, launch agentsession.Launch) (string, error) {
+	path := stateDB(launch.Env, launch.Profile)
+	if path == "" {
+		return "", errors.New("cannot find the hermes home")
+	}
+	return terminalConversation(filepath.Dir(path), agent.TTY, since, until, launch.Cwd)
 }

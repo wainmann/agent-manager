@@ -193,8 +193,8 @@ func sessionNotFound(err error, out []byte) bool {
 
 // fork copies a conversation through opencode's API, since its interactive
 // command cannot fork, and the launch opens the copy by id.
-func fork(cwd, sourceID string) (string, error) {
-	out, err := run(cwd, agentsession.ManagerEnv, "api", "session.fork", "--standalone", "--param", "sessionID="+sourceID, "--data", "{}")
+func fork(launch agentsession.Launch, sourceID string) (string, error) {
+	out, err := run(launch.Cwd, launch.Env, "api", "session.fork", "--standalone", "--param", "sessionID="+sourceID, "--data", "{}")
 	if err != nil {
 		return "", fmt.Errorf("opencode could not fork %s: %w", sourceID, err)
 	}

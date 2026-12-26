@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/launch"
@@ -22,7 +21,11 @@ func SnapshotRelaunch(st *store.Store, sess store.Session, tool config.CLI, agen
 	if agentSessionID != "" || tool.Conversations == nil {
 		return nil
 	}
-	snapshot, err := tool.Conversations.Snapshot(agentsession.Launch{Cwd: sess.Cwd, Profile: sess.Choice.Profile})
+	started, err := launch.Of(st, sess, tool)
+	if err != nil {
+		return err
+	}
+	snapshot, err := tool.Conversations.Snapshot(started)
 	if err != nil {
 		// A nil snapshot has the recapture refuse rather than guess.
 		snapshot = nil

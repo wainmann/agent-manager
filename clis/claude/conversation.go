@@ -78,8 +78,8 @@ func transcriptTail(path string, cleanUser func(string) string) (prompt, reply s
 	return prompt, reply, true
 }
 
-func ownTranscriptPath(cwd, id string) (string, error) {
-	return transcriptPath(agentsession.ManagerEnv, cwd, id)
+func launchTranscriptPath(launch agentsession.Launch, id string) (string, error) {
+	return transcriptPath(launch.Env, launch.Cwd, id)
 }
 
 func saved(id string, launch agentsession.Launch) (bool, error) {

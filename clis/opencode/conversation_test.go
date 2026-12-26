@@ -346,7 +346,7 @@ func fakeFork(t *testing.T, body string) {
 
 func TestForkOpensTheCopyOpencodeNames(t *testing.T) {
 	fakeFork(t, `{"data":{"id":"ses_copy1"}}`)
-	id, err := fork(t.TempDir(), "ses_source")
+	id, err := fork(agentsession.Launch{Cwd: t.TempDir()}, "ses_source")
 	if err != nil || id != "ses_copy1" {
 		t.Fatalf("Fork = %q, %v; want ses_copy1", id, err)
 	}
@@ -355,7 +355,7 @@ func TestForkOpensTheCopyOpencodeNames(t *testing.T) {
 func TestForkRefusesAnAnswerThatNamesNoSession(t *testing.T) {
 	for _, body := range []string{`{"data":{"id":"ses_x; rm -rf /"}}`, `{"data":{}}`, `<!doctype html>`} {
 		fakeFork(t, body)
-		if id, err := fork(t.TempDir(), "ses_source"); err == nil || !strings.Contains(err.Error(), "ses_source") {
+		if id, err := fork(agentsession.Launch{Cwd: t.TempDir()}, "ses_source"); err == nil || !strings.Contains(err.Error(), "ses_source") {
 			t.Fatalf("Fork on %q = %q, %v; want a refusal naming the source", body, id, err)
 		}
 	}

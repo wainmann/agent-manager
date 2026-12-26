@@ -46,7 +46,7 @@ type Adapter struct {
 	Follow conversation.Follower
 	// Closing reads the conversation a CLI names only as it quits: the one the
 	// agent wrote between since and until, where a zero until sets no bound.
-	Closing func(agent conversation.Agent, since, until time.Time, cwd string) (string, error)
+	Closing func(agent conversation.Agent, since, until time.Time, launch agentsession.Launch) (string, error)
 	// Transcript reads the last exchange from the CLI's own record of a
 	// conversation.
 	Transcript *agentsession.Transcript
@@ -56,13 +56,13 @@ type Adapter struct {
 	Models value.Reader
 
 	// SessionFile locates the file a fork_command loads through {session_file}.
-	SessionFile func(id string) (string, error)
+	SessionFile func(launch agentsession.Launch, id string) (string, error)
 	// Fork copies a conversation through the CLI and returns the copy's id,
 	// which a fork_command opens through {new_id}.
-	Fork func(cwd, id string) (string, error)
+	Fork func(launch agentsession.Launch, id string) (string, error)
 	// Forks lists the forks of a conversation the CLI recorded at or after
 	// since, for one that forks only through fork_keys.
-	Forks func(id string, since time.Time) ([]string, error)
+	Forks func(launch agentsession.Launch, id string, since time.Time) ([]string, error)
 }
 
 // HasSaved reports whether the CLI called name saved conversation id where

@@ -321,6 +321,19 @@ func TestSavedReadsTheHomeAndProfileTheLaunchSelects(t *testing.T) {
 	}
 }
 
+// hermes writes the crumb under the home it runs with, so a session's profile
+// and environment both decide where it is.
+func TestHermesCrumbIsReadFromTheLaunchsHome(t *testing.T) {
+	cli := clitest.Load(t, CLI)
+	home, cwd, launched := t.TempDir(), t.TempDir(), time.Now().Add(-time.Minute)
+	crumb := filepath.Join(home, "profiles", "work", "terminal-sessions", "tty-dev-ttys029")
+	testenv.WriteFile(t, crumb, fmt.Sprintf(`{"session_id": "work-conv", "cwd": %q, "ts": %d}`, cwd, time.Now().Unix()), time.Now())
+	launch := agentsession.Launch{Cwd: cwd, Env: agentsession.Env{"HERMES_HOME": home}, Profile: "work"}
+	if id, err := cli.Closing(conversation.Agent{TTY: "/dev/ttys029"}, launched, time.Time{}, launch); err != nil || id != "work-conv" {
+		t.Fatalf("crumb = %q, %v, want work-conv", id, err)
+	}
+}
+
 func TestHermesConversationReadsTheTerminalsCrumb(t *testing.T) {
 	cli := clitest.Load(t, CLI)
 	home := t.TempDir()
@@ -336,7 +349,7 @@ func TestHermesConversationReadsTheTerminalsCrumb(t *testing.T) {
 	}
 	read := func(tty string, until time.Time) string {
 		t.Helper()
-		id, err := cli.Closing(conversation.Agent{TTY: tty}, launched, until, cwd)
+		id, err := cli.Closing(conversation.Agent{TTY: tty}, launched, until, agentsession.Launch{Cwd: cwd})
 		testenv.Must(t, err)
 		return id
 	}

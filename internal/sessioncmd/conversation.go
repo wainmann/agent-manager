@@ -16,6 +16,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/conversation"
 	"github.com/YoanWai/agent-manager/internal/hooks"
+	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 )
@@ -167,8 +168,12 @@ func FollowConversation(st *store.Store, hookManager *hooks.Manager, reader *con
 	if err != nil || !found || agent.Launch != store.LaunchStamp(sess.AgentLaunchedAt) {
 		return sess, err
 	}
+	started, err := launch.Of(st, sess, cli)
+	if err != nil && !errors.Is(err, store.ErrEnvProfileGone) {
+		return sess, err
+	}
 	err = cli.Follow(conversation.Following{
-		Reader: reader, Agent: agent, Since: sess.LaunchTime(), TelemetryFile: hookManager.TelemetryFile(sess.ID, agent.Launch),
+		Env: started.Env, Reader: reader, Agent: agent, Since: sess.LaunchTime(), TelemetryFile: hookManager.TelemetryFile(sess.ID, agent.Launch),
 		Report: func(id string) (bool, error) {
 			if id == "" || !agentsession.ValidSessionID(id) {
 				return true, nil
@@ -211,7 +216,14 @@ func SettleConversation(st *store.Store, hookManager *hooks.Manager, sess store.
 	if err != nil || !closed {
 		return sess, err
 	}
-	id, err := cli.Closing(agent, sess.LaunchTime(), until, sess.Cwd)
+	started, err := launch.Of(st, sess, cli)
+	if errors.Is(err, store.ErrEnvProfileGone) {
+		return sess, nil
+	}
+	if err != nil {
+		return sess, err
+	}
+	id, err := cli.Closing(agent, sess.LaunchTime(), until, started)
 	if err != nil || id == "" || id == sess.AgentSessionID || !agentsession.ValidSessionID(id) {
 		return sess, err
 	}

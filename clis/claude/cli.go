@@ -15,7 +15,7 @@ func CLI() (config.CLI, error) {
 	return config.ReadCLI(definition, config.Adapter{
 		Screen:      screen,
 		Saved:       saved,
-		Transcript:  &agentsession.Transcript{Path: ownTranscriptPath, Tail: transcriptTail},
+		Transcript:  &agentsession.Transcript{Path: launchTranscriptPath, Tail: transcriptTail},
 		Models:      readModels,
 		MCP:         addMCP,
 		StatusHooks: addHooks,

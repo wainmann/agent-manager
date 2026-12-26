@@ -123,7 +123,11 @@ func (p *Runner) rowLines(ctx context.Context, sess store.Session, pane, dir str
 // tried before the launch directory.
 func (p *Runner) transcriptTail(sess store.Session, dir string) (prompt, reply string) {
 	transcript := p.clis[sess.Tool].Transcript
-	source, err := resolveTranscript(transcript, dir, sess.Cwd, sess.AgentSessionID)
+	started, err := launch.Of(p.store, sess, p.clis[sess.Tool])
+	if err != nil {
+		return "", ""
+	}
+	source, err := resolveTranscript(transcript, started, dir, sess.AgentSessionID)
 	if err != nil {
 		return "", ""
 	}
@@ -185,12 +189,13 @@ type transcriptSource struct {
 	info os.FileInfo
 }
 
-func resolveTranscript(transcript *agentsession.Transcript, liveDir, launchDir, sessionID string) (transcriptSource, error) {
-	for _, directory := range []string{liveDir, launchDir} {
+func resolveTranscript(transcript *agentsession.Transcript, launched agentsession.Launch, liveDir, sessionID string) (transcriptSource, error) {
+	for _, directory := range []string{liveDir, launched.Cwd} {
 		if directory == "" {
 			continue
 		}
-		path, err := transcript.Path(directory, sessionID)
+		launched.Cwd = directory
+		path, err := transcript.Path(launched, sessionID)
 		if err != nil {
 			// A missing file is tried in the other directory.
 			if errors.Is(err, os.ErrNotExist) {

@@ -142,12 +142,12 @@ func TestGeminiSessionFileInResolvesByID(t *testing.T) {
 	path := filepath.Join(root, "proj/chats/session-1786000000000-aaaa1111.jsonl")
 	testenv.WriteFile(t, path, sessionFixture(id, projectHash("/repo")), time.Now())
 
-	got, err := resolve(id)
+	got, err := resolve(agentsession.Launch{}, id)
 	if err != nil || got != path {
 		t.Fatalf("got %q err=%v, want %q", got, err, path)
 	}
 
-	if _, err := resolve("bbbb9999-0000-0000-0000-000000000000"); err == nil {
+	if _, err := resolve(agentsession.Launch{}, "bbbb9999-0000-0000-0000-000000000000"); err == nil {
 		t.Fatal("expected an error for an unknown conversation id")
 	}
 }

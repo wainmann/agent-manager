@@ -10,6 +10,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -103,6 +104,10 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 	if !preflight.ResolveDir(request.Source.Cwd) {
 		return result, fmt.Errorf("working directory no longer exists: %s", request.Source.Cwd)
 	}
+	started, err := launch.Of(s.Store, source, tool)
+	if err != nil {
+		return result, err
+	}
 	agentID := ""
 	var baseCommand string
 	chosen := tool.WithChoice(source.Choice)
@@ -112,7 +117,7 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 		if request.KnownForkID != "" {
 			// A retry after a recorded fork: the keys already landed, and
 			// typing them again would make the source fork a second time.
-			known, err := tool.Forks(request.Source.AgentSessionID, time.Time{})
+			known, err := tool.Forks(started, request.Source.AgentSessionID, time.Time{})
 			if err != nil {
 				return result, fmt.Errorf("cannot read the forks %s recorded of %s: %w", source.Tool, source.Name, err)
 			}
@@ -122,7 +127,7 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 			agentID = request.KnownForkID
 			baseCommand = ExpandCommand(forkCommand, source.AgentSessionID, agentID, request.Name, "")
 		} else {
-			earlier, err := tool.Forks(source.AgentSessionID, time.Time{})
+			earlier, err := tool.Forks(started, source.AgentSessionID, time.Time{})
 			if err != nil {
 				return result, fmt.Errorf("cannot read the forks %s recorded of %s: %w", source.Tool, source.Name, err)
 			}
@@ -131,7 +136,7 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 				return result, fmt.Errorf("fork key delivery outcome is uncertain; inspect the source before trying again: %w", err)
 			}
 			for deadline := since.Add(inSourceWait); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
-				if id, ok := newFork(tool, source.AgentSessionID, since, earlier); ok {
+				if id, ok := newFork(tool, started, source.AgentSessionID, since, earlier); ok {
 					agentID = id
 					result.RecordedForkID = id
 					baseCommand = ExpandCommand(forkCommand, source.AgentSessionID, id, request.Name, "")
@@ -152,7 +157,7 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 			// copy, and asking again would fork the source a second time.
 			agentID = request.KnownForkID
 		default:
-			id, err := tool.Fork(request.Source.Cwd, source.AgentSessionID)
+			id, err := tool.Fork(started, source.AgentSessionID)
 			if err != nil {
 				return result, err
 			}
@@ -161,7 +166,7 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 		}
 		sessionFile := ""
 		if strings.Contains(tool.ForkCommand, "{session_file}") {
-			resolved, err := tool.SessionFile(source.AgentSessionID)
+			resolved, err := tool.SessionFile(started, source.AgentSessionID)
 			if err != nil {
 				return result, err
 			}
@@ -201,8 +206,8 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 
 // newFork is the fork of sourceID the CLI recorded at or after since that the
 // earlier listing did not hold.
-func newFork(tool config.CLI, sourceID string, since time.Time, earlier []string) (string, bool) {
-	forks, err := tool.Forks(sourceID, since.Add(-agentsession.ClockSlack))
+func newFork(tool config.CLI, launched agentsession.Launch, sourceID string, since time.Time, earlier []string) (string, bool) {
+	forks, err := tool.Forks(launched, sourceID, since.Add(-agentsession.ClockSlack))
 	if err != nil {
 		return "", false
 	}

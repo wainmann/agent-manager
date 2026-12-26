@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/clis"
+	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
@@ -542,7 +543,7 @@ func TestForkGeminiResolvesSessionFile(t *testing.T) {
 	tool := m.services.cfg.CLIs["gemini"]
 	tool.ForkCommand = captureArgsCommand(argsFile, "{session_file}")
 	tool.Conversations = shippedCLI(t, "gemini").Conversations
-	tool.SessionFile = func(id string) (string, error) {
+	tool.SessionFile = func(_ agentsession.Launch, id string) (string, error) {
 		if id != source.AgentSessionID {
 			t.Errorf("resolver id = %q, want %q", id, source.AgentSessionID)
 		}
@@ -601,7 +602,7 @@ func TestForkGeminiResolverFailureReportsError(t *testing.T) {
 	tool := m.services.cfg.CLIs["gemini"]
 	tool.ForkCommand = "gemini --session-file {session_file}"
 	tool.Conversations = shippedCLI(t, "gemini").Conversations
-	tool.SessionFile = func(id string) (string, error) {
+	tool.SessionFile = func(_ agentsession.Launch, id string) (string, error) {
 		return "", fmt.Errorf("no gemini session file found for conversation %s", id)
 	}
 	m.services.cfg.CLIs["gemini"] = tool
@@ -981,7 +982,7 @@ func TestForkUpdateReturnsWhileWorkerIsBlocked(t *testing.T) {
 	var signal sync.Once
 	tool := m.services.cfg.CLIs["claude"]
 	tool.Conversations = shippedCLI(t, "gemini").Conversations
-	tool.SessionFile = func(string) (string, error) {
+	tool.SessionFile = func(agentsession.Launch, string) (string, error) {
 		signal.Do(func() { close(started) })
 		<-release
 		return "/fork/session.jsonl", nil

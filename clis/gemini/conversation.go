@@ -127,6 +127,6 @@ func conversations(q agentsession.Query) ([]agentsession.Candidate, error) {
 
 // sessionFile locates the on-disk file holding a conversation, so a fork can
 // hand it to `gemini --session-file`.
-func sessionFile(id string) (string, error) {
-	return sessionFileIn(tmpDir(agentsession.ManagerEnv), id)
+func sessionFile(launch agentsession.Launch, id string) (string, error) {
+	return sessionFileIn(tmpDir(launch.Env), id)
 }

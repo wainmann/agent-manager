@@ -235,7 +235,7 @@ func (r *launchRecorder) Recapture(launch agentsession.Launch, _ map[string]int6
 	return "", false
 }
 
-func TestConversationLookupsUseTheSessionsProfile(t *testing.T) {
+func TestConversationLookupsUseTheSessionsLaunch(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
 	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
@@ -243,8 +243,10 @@ func TestConversationLookupsUseTheSessionsProfile(t *testing.T) {
 	recorder := &launchRecorder{}
 	cli := config.CLI{Adapter: config.Adapter{Conversations: recorder}}
 	p := &Runner{store: st, clis: map[string]config.CLI{"agent": cli}, recaptureSeen: map[string]recaptureSighting{}}
-	want := agentsession.Launch{Cwd: t.TempDir(), Profile: "work"}
-	testenv.Must(t, st.CreateSession(store.Session{ID: "sess", Name: "s", Tool: "agent", Cwd: want.Cwd, Status: "idle", CreatedAt: time.Now(), Choice: config.Choice{Profile: want.Profile}}))
+	want := agentsession.Launch{Cwd: t.TempDir(), Profile: "work", Env: agentsession.Env{"AGENT_HOME": "/moved"}}
+	_, err = st.SetEnvVars("second", want.Env)
+	testenv.Must(t, err)
+	testenv.Must(t, st.CreateSession(store.Session{ID: "sess", Name: "s", Tool: "agent", Cwd: want.Cwd, Status: "idle", CreatedAt: time.Now(), Environment: "second", Choice: config.Choice{Profile: want.Profile}}))
 	pass := func() store.Session {
 		t.Helper()
 		sess, err := st.Get("sess")
@@ -262,8 +264,36 @@ func TestConversationLookupsUseTheSessionsProfile(t *testing.T) {
 		t.Fatalf("lookups = %+v, want capture, snapshot and recapture", recorder.launches)
 	}
 	for _, got := range recorder.launches {
-		if got.Cwd != want.Cwd || got.Profile != want.Profile {
+		if got.Cwd != want.Cwd || got.Profile != want.Profile || got.Env.Get("AGENT_HOME") != "/moved" {
 			t.Errorf("lookup under %+v, want %+v", got, want)
 		}
+	}
+
+	_, err = st.DeleteEnvProfile("second")
+	testenv.Must(t, err)
+	pass()
+	if len(recorder.launches) != 3 {
+		t.Fatalf("looked under %+v once the environment was gone", recorder.launches[3:])
+	}
+}
+
+// A session under a second account keeps its transcript in that account's
+// folder, which only the session's environment names.
+func TestTranscriptIsReadFromTheSessionsEnvironment(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	testenv.Must(t, err)
+	t.Cleanup(func() { st.Close() })
+	profile, err := st.SetEnvVars("second", map[string]string{"CLAUDE_CONFIG_DIR": t.TempDir()})
+	testenv.Must(t, err)
+	builtin := builtinCLIs(t)
+	sess := store.Session{ID: "s", Tool: "claude", Cwd: t.TempDir(), AgentSessionID: "abc", Environment: profile.Name}
+	path, err := builtin["claude"].Transcript.Path(agentsession.Launch{Cwd: sess.Cwd, Env: profile.Vars}, sess.AgentSessionID)
+	testenv.Must(t, err)
+	testenv.WriteFile(t, path, `{"type":"assistant","message":{"content":[{"type":"text","text":"from the second account"}]}}`+"\n", time.Now())
+
+	p := &Runner{store: st, transcripts: map[string]transcriptTailCache{}, clis: builtin}
+	if _, reply := p.transcriptTail(sess, sess.Cwd); reply != "from the second account" {
+		t.Fatalf("reply = %q, want the one in the second account's folder", reply)
 	}
 }
