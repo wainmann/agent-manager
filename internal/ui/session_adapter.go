@@ -350,7 +350,8 @@ func (m *Model) selectedLifecycleRow() (sessiondialogs.Row, bool) {
 // runSessionIntent executes what a session key decided: the card it opens, the
 // batch it queues, or the line it reports.
 func (m *Model) runSessionIntent(intent sessiondialogs.Intent) (tea.Model, tea.Cmd) {
-	if intent.Nothing() {
+	target := intent.Card.Target
+	if intent.Nothing() || m.ledger.lifecycle.Overlaps(target) {
 		return m, nil
 	}
 	if intent.Notice != "" {
@@ -361,8 +362,7 @@ func (m *Model) runSessionIntent(intent sessiondialogs.Intent) (tea.Model, tea.C
 		m.clearErr()
 	}
 	if intent.Run {
-		m.queueLifecycle(intent.Card.Target, intent.AllowLive, intent.EmptyNotice)
-		return m, m.nextEffectCmd()
+		return m, tea.Batch(m.queueLifecycle(intent.Card.Target, intent.AllowLive, intent.EmptyNotice), m.nextEffectCmd())
 	}
 	m.openConfirm(cardTarget(intent.Card))
 	return m, nil
@@ -377,11 +377,15 @@ func cardTarget(card sessiondialogs.Card) confirmTarget {
 	}
 }
 
-// queueLifecycle queues a lifecycle request on a copy of its rows.
-func (m *Model) queueLifecycle(target uilifecycle.Target, allowLive bool, emptyNotice string) {
+// queueLifecycle queues a lifecycle request on a copy of its rows and shows
+// it on them until it completes.
+func (m *Model) queueLifecycle(target uilifecycle.Target, allowLive bool, emptyNotice string) tea.Cmd {
 	target.Sessions = append([]store.Session(nil), target.Sessions...)
 	w, h := m.paneTargetSize()
 	m.enqueueEffect(uilifecycle.Request{Target: target, Pane: sessioncmd.PaneSize{Width: w, Height: h}, Watched: m.focus.runtime.Watching(), AllowLive: allowLive, EmptyNotice: emptyNotice}, 0, false)
+	m.ledger.lifecycle.MarkPending(target)
+	m.rebuildRows()
+	return m.startStartupTick()
 }
 
 // lifecycleServices is the effect services as a lifecycle run reaches them.
@@ -390,7 +394,7 @@ func (s effectServices) lifecycleServices() uilifecycle.Services {
 		Lifecycle: s.lifecycle,
 		Store:     s.store,
 		Driver:    s.driver,
-		Reflow:    s.reflowSessions,
+		Hold:      s.holdSessions,
 	}
 	// A nil watcher stored in the interface would read as present.
 	if s.watch != nil {
@@ -399,9 +403,13 @@ func (s effectServices) lifecycleServices() uilifecycle.Services {
 	return services
 }
 
-// reflowSessions holds the panes a lifecycle run touches, the lane contract
-// that keeps an input job from writing into a session it is killing.
-func (s effectServices) reflowSessions(ids []string, work func()) error { return s.reflow(ids, work) }
+func (s effectServices) holdSessions(ids []string, work func()) error {
+	if s.runner == nil {
+		work()
+		return nil
+	}
+	return s.runner.HoldSessions(ids, work)
+}
 
 func (m *Model) attachSelected() (tea.Model, tea.Cmd) {
 	sess, ok := m.selected()
@@ -414,16 +422,20 @@ func (m *Model) attachSelected() (tea.Model, tea.Cmd) {
 	return m, m.attachCmd(sess.ID)
 }
 
-// acknowledgeSelected marks the selected finished session idle and acked
-// without entering it.
+// acknowledgeSelected marks the selected finished or waiting session idle and
+// acked without entering it, and flags an idle one to come back to.
 func (m *Model) acknowledgeSelected() (tea.Model, tea.Cmd) {
 	sess, ok := m.selected()
 	id, apply := uilifecycle.Acknowledge(sess, ok)
+	flag := false
 	if !apply {
+		id, flag = uilifecycle.Flag(sess, m.isShell(sess.Tool), ok)
+	}
+	if !apply && !flag {
 		return m, nil
 	}
 	m.clearErr()
-	m.enqueueEffect(focusruntime.AckRequest{SessionID: id}, 0, false)
+	m.enqueueEffect(focusruntime.AckRequest{SessionID: id, Flag: flag}, 0, false)
 	return m, m.nextEffectCmd()
 }
 
@@ -486,6 +498,9 @@ type replyCopiedMsg struct {
 	unbounded  bool
 }
 
+// valueCopiedMsg reports a copy menu value on the clipboard.
+type valueCopiedMsg struct{ notice string }
+
 type attachDoneMsg struct {
 	sessID string
 	err    error
@@ -505,6 +520,10 @@ func (m *Model) routeSessionMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		}
 		return routed(m, nil)
 
+	case valueCopiedMsg:
+		m.reportDone(msg.notice)
+		return routed(m, nil)
+
 	case uiinstall.CopiedMsg:
 		cmd, _ := m.ledger.install.Route(installRoot{m}, msg)
 		return routed(m, cmd)
@@ -522,7 +541,7 @@ func (m *Model) attachDone(msg attachDoneMsg) tea.Cmd {
 	// An agent that repainted the terminal background for itself leaves it on
 	// ours; the resume's WindowSizeMsg skips its own sync when the size is
 	// unchanged, so the detach restores the theme's here.
-	SyncTerminalColors()
+	m.syncTerminalColors()
 	// The attach client sized the window to the full terminal and tmux keeps
 	// that size on detach; pin it back to the current layout's box so the
 	// capture is not clipped on the right.
@@ -611,7 +630,7 @@ func (m *Model) handleDiffFileChecked(msg editorFileCheckedMsg) (tea.Model, tea.
 
 func (m *Model) launchEditor(editor uisession.Launch, returnTo editorReturnTarget) (tea.Model, tea.Cmd) {
 	if editor.Command == nil {
-		m.reportErr("no editor found: pick one in Settings > editor")
+		m.reportErr("no editor found: pick one in Settings > Sessions > editor")
 		return m, nil
 	}
 	m.clearErr()
@@ -650,7 +669,7 @@ func (m *Model) routeEditorMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			// The terminal comes back from an editor the way it comes back
 			// from an attach: painted in the editor's background, and
 			// without the mouse reporting focus mode armed on the way in.
-			SyncTerminalColors()
+			m.syncTerminalColors()
 			if m.focused() {
 				resume = tea.EnableMouseAllMotion
 			}
@@ -681,7 +700,7 @@ type launchOptions struct {
 	rollbackWorktree bool
 }
 
-func (m *Model) launchNewSession(sess store.Session, tool config.Tool, baseCommand string, opts launchOptions) error {
+func (m *Model) launchNewSession(sess store.Session, tool config.CLI, baseCommand string, opts launchOptions) error {
 	paneWidth, paneHeight := m.paneTargetSize()
 	launched, err := m.services.lifecycle.Launch(sessioncmd.LaunchRequest{
 		Session:          sess,
@@ -735,6 +754,13 @@ func (m *Model) reconcileListing(msg *refreshMsg) {
 // out. The fences are compared here, on the completion rather than the
 // request, because the user may have moved the screen while it waited.
 func (m *Model) applyAttachEffect(request uilifecycle.AttachRequest, result uilifecycle.AttachResult, err error) tea.Cmd {
+	before := m.errBar
+	cmd := m.startAttach(request, result, err)
+	m.answerForward(request.ID, cmd != nil, before)
+	return cmd
+}
+
+func (m *Model) startAttach(request uilifecycle.AttachRequest, result uilifecycle.AttachResult, err error) tea.Cmd {
 	if err != nil {
 		m.reportErr(err.Error())
 		return nil

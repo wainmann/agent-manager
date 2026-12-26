@@ -402,7 +402,11 @@ func (m *Model) enterFocus(sess store.Session) tea.Cmd {
 
 // applyFocusEffect enters focus once the dead-pane probe has run.
 func (m *Model) applyFocusEffect(request focusruntime.ProbeRequest, err error) tea.Cmd {
-	return focusruntime.ApplyProbe(focusProbeHost{m}, request, err)
+	before := m.errBar
+	cmd := focusruntime.ApplyProbe(focusProbeHost{m}, request, err)
+	selected, ok := m.selected()
+	m.answerForward(request.SessionID, m.focused() && ok && selected.ID == request.SessionID, before)
+	return cmd
 }
 
 // applyDetachEffect opens what a session asked for before it detached.
@@ -448,7 +452,7 @@ func newFocusWatch(driver *tmux.Driver, send func(tea.Msg)) *focuswatch.Watcher 
 // captured pane owns the whole terminal body and the list waits behind it.
 func (m *Model) viewFullFocusFrame() string {
 	footer := m.footer()
-	bodyHeight := m.listBodyHeight()
+	bodyHeight := m.listBodyHeightForFooter(footer.Text)
 	// This frame paints no rail, so a click lands on no row: the list frame's
 	// hits would otherwise select a row nobody pointed at.
 	m.layout.displayedRail = uirail.Frame{}

@@ -244,6 +244,15 @@ func Acknowledge(sess store.Session, ok bool) (string, bool) {
 	return sess.ID, true
 }
 
+// Flag decides whether the same key marks a row as one to come back to: an
+// idle agent. A shell has no turn that would end the mark.
+func Flag(sess store.Session, shell, ok bool) (string, bool) {
+	if !ok || shell || sess.Archived || sess.Status != status.Idle {
+		return "", false
+	}
+	return sess.ID, true
+}
+
 // ArchiveRows flags the rows an archive wrote, in the order the list holds
 // them. Each row it changed travels back so the caller can record it.
 func ArchiveRows(sessions []store.Session, edit *ArchiveEdit) []store.Session {
@@ -266,7 +275,7 @@ func RestoreRows(sessions []store.Session, edit *ArchiveEdit) []store.Session {
 		if !sessions[i].Archived {
 			continue
 		}
-		if !edit.Rows[sessions[i].ID] && (edit.Group == "" || !inSubtree(sessions[i].Group, edit.Group)) {
+		if !edit.Rows[sessions[i].ID] && (edit.Group == "" || !InSubtree(sessions[i].Group, edit.Group)) {
 			continue
 		}
 		sessions[i].Archived = false
@@ -275,7 +284,7 @@ func RestoreRows(sessions []store.Session, edit *ArchiveEdit) []store.Session {
 	return rows
 }
 
-func inSubtree(group, path string) bool {
+func InSubtree(group, path string) bool {
 	return group == path || strings.HasPrefix(group, path+"/")
 }
 

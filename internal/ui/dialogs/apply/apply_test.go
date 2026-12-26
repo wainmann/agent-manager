@@ -11,6 +11,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func openStore(t *testing.T) *store.Store {
@@ -39,21 +41,43 @@ func TestExpandCommandQuotesPlaceholders(t *testing.T) {
 func TestValidateForkSourceRefusesWhatTheToolCannotDo(t *testing.T) {
 	source := store.Session{Name: "source", AgentSessionID: "conversation"}
 	for name, tc := range map[string]struct {
-		tool config.Tool
+		tool config.CLI
 		want string
 	}{
-		"shell":            {config.Tool{Shell: true}, "is a shell"},
-		"no command":       {config.Tool{}, "has no fork_command"},
-		"no placeholder":   {config.Tool{ForkCommand: "tool --fork latest"}, "must reference the source"},
-		"no conversation":  {config.Tool{ForkCommand: "tool {id}"}, "no captured conversation id"},
-		"session file":     {config.Tool{ForkCommand: "tool {session_file}"}, `session_store = "gemini"`},
-		"a working source": {config.Tool{ForkCommand: "tool {id}"}, ""},
+		"no command":       {config.CLI{}, "has no fork_command"},
+		"no placeholder":   {config.CLI{ForkCommand: "tool --fork latest"}, "must reference the source"},
+		"no conversation":  {config.CLI{ForkCommand: "tool {id}"}, "no captured conversation id"},
+		"session file":     {config.CLI{ForkCommand: "tool {session_file}"}, `session_store = "gemini"`},
+		"a working source": {config.CLI{ForkCommand: "tool {id}"}, ""},
 	} {
 		subject := source
 		if name == "no conversation" {
 			subject.AgentSessionID = ""
 		}
 		err := ValidateForkSource("tool", tc.tool, subject)
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%s: unexpected error %v", name, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%s: error = %v, want it to say %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestForkSourceRefusesAToolPaneAndAnUnknownName(t *testing.T) {
+	cfg := config.Config{
+		CLIs:  map[string]config.CLI{"agent": {ForkCommand: "agent {id}"}},
+		Tools: map[string]config.Tool{"terminal": {}},
+	}
+	for name, tc := range map[string]struct {
+		tool string
+		want string
+	}{
+		"a tool pane":    {"terminal", "is a shell"},
+		"unknown name":   {"removed", "no longer configured"},
+		"a forkable CLI": {"agent", ""},
+	} {
+		_, err := ForkSource(cfg, store.Session{Name: "source", Tool: tc.tool, AgentSessionID: "conversation"})
 		switch {
 		case tc.want == "" && err != nil:
 			t.Errorf("%s: unexpected error %v", name, err)
@@ -109,9 +133,7 @@ func TestRenameRefusesAReplacedRow(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	captured, err := st.Get(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	captured.TmuxSocket = "elsewhere"
 
 	_, err = Rename(Sources{Store: st, Panes: noPanes{}}, fixedProbe{}, Request{
@@ -135,17 +157,11 @@ func TestForkRefusesASourceThatRestartedWhileQueued(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	source, err := st.Get("source")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetAgentSessionID("source", "restarted-conversation"); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetAgentLaunchedAt("source", time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, st.SetAgentSessionID("source", "restarted-conversation"))
+	testenv.Must(t, st.SetAgentLaunchedAt("source", time.Now()))
 
-	_, err = Fork(Sources{Store: st, Lifecycle: placedLauncher{}, Config: config.Config{Tools: map[string]config.Tool{"claude": {Command: "cat", ForkCommand: "tool {id}"}}}}, fixedProbe{}, ForkRequest{
+	_, err = Fork(Sources{Store: st, Lifecycle: placedLauncher{}, Config: config.Config{CLIs: map[string]config.CLI{"claude": {Command: "cat", ForkCommand: "tool {id}"}}}}, fixedProbe{}, ForkRequest{
 		Source: source,
 		Name:   "child",
 	})
@@ -161,7 +177,7 @@ func TestForkRefusesAWorkingDirectoryThatDied(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 
-	_, err := Fork(Sources{Store: st, Lifecycle: placedLauncher{}, Config: config.Config{Tools: map[string]config.Tool{"claude": {Command: "cat", ForkCommand: "tool {id}"}}}}, fixedProbe{}, ForkRequest{
+	_, err := Fork(Sources{Store: st, Lifecycle: placedLauncher{}, Config: config.Config{CLIs: map[string]config.CLI{"claude": {Command: "cat", ForkCommand: "tool {id}"}}}}, fixedProbe{}, ForkRequest{
 		Source: source,
 		Name:   "child",
 	})

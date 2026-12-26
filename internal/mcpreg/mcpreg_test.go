@@ -14,6 +14,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/hooks"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestStyleResolution(t *testing.T) {
@@ -49,13 +51,11 @@ func TestStyleResolution(t *testing.T) {
 
 func TestDefaultCommandCodeStyleRegisters(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := Style("command-code", cfg.Tools["command-code"].MCP); got != "command-code" {
+	testenv.Must(t, err)
+	if got := Style("command-code", cfg.CLIs["command-code"].MCP); got != "command-code" {
 		t.Fatalf("default command-code style = %q, want command-code", got)
 	}
-	if got := Style("pi", cfg.Tools["pi"].MCP); got != StyleNone {
+	if got := Style("pi", cfg.CLIs["pi"].MCP); got != StyleNone {
 		t.Fatalf("default pi style = %q, want %q", got, StyleNone)
 	}
 }
@@ -64,25 +64,19 @@ func TestApplyClaudeWritesConfigAndFlag(t *testing.T) {
 	dir := t.TempDir()
 	env := map[string]string{}
 	command, err := Apply("claude", "/opt/bin/agent-manager", dir, "claude", env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	path := filepath.Join(dir, "mcp-claude.json")
 	if !strings.Contains(command, "--mcp-config") || !strings.Contains(command, path) {
 		t.Fatalf("command = %q", command)
 	}
 	content, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var parsed map[string]map[string]struct {
 		Command string            `json:"command"`
 		Args    []string          `json:"args"`
 		Env     map[string]string `json:"env"`
 	}
-	if err := json.Unmarshal(content, &parsed); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(content, &parsed))
 	server := parsed["mcpServers"]["agent-manager"]
 	if server.Command != "/opt/bin/agent-manager" || len(server.Args) != 1 || server.Args[0] != "mcp" {
 		t.Fatalf("server = %+v", server)
@@ -98,9 +92,7 @@ func TestApplyClaudeWritesConfigAndFlag(t *testing.T) {
 func TestApplyCodexAppendsOverrides(t *testing.T) {
 	env := map[string]string{}
 	command, err := Apply("codex", "/opt/bin/agent-manager", t.TempDir(), "codex", env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, want := range []string{
 		`mcp_servers.agent-manager.command="/opt/bin/agent-manager"`,
 		`mcp_servers.agent-manager.args=["mcp"]`,
@@ -113,12 +105,12 @@ func TestApplyCodexAppendsOverrides(t *testing.T) {
 }
 
 func TestApplyOpencodeSetsEnvToConfigFile(t *testing.T) {
+	t.Setenv("OPENCODE_CONFIG", "")
+	t.Setenv("AGENT_MANAGER_ENV_KEYS", "")
 	dir := t.TempDir()
 	env := map[string]string{}
 	command, err := Apply("opencode", "/opt/bin/agent-manager", dir, "opencode", env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if command != "opencode" {
 		t.Fatalf("opencode style should not change the command, got %q", command)
 	}
@@ -127,9 +119,7 @@ func TestApplyOpencodeSetsEnvToConfigFile(t *testing.T) {
 		t.Fatal("OPENCODE_CONFIG not set")
 	}
 	content, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	text := string(content)
 	for _, want := range []string{`"/opt/bin/agent-manager"`, `"mcp"`, "{env:AGENT_MANAGER_SESSION_ID}"} {
 		if !strings.Contains(text, want) {
@@ -138,15 +128,53 @@ func TestApplyOpencodeSetsEnvToConfigFile(t *testing.T) {
 	}
 }
 
+// A user's OPENCODE_CONFIG keeps its place and the server joins their inline
+// config, which can switch it off. OpenCode takes that with comments and
+// trailing commas, expands {file:} in its text, and lets the last permission
+// rule that matches win.
+func TestApplyOpencodeJoinsTheUsersInlineConfig(t *testing.T) {
+	dir := t.TempDir()
+	env := map[string]string{
+		"OPENCODE_CONFIG": "/work/opencode.json",
+		"OPENCODE_CONFIG_CONTENT": `{
+  // theirs
+  "permission": {"bash": {"rm *": "deny", "git *": "allow"}},
+  "provider": {"p": {"options": {"apiKey": "{file:~/R&D/key}"}}},
+  "mcp": {"servers": {"docs": {"type": "remote"}}, "agent-manager": {"enabled": false},},
+}`,
+	}
+	_, err := Apply("opencode", "/opt/bin/agent-manager", dir, "opencode", env)
+	testenv.Must(t, err)
+	if env["OPENCODE_CONFIG"] != "/work/opencode.json" {
+		t.Fatalf("OPENCODE_CONFIG = %q, want the user's", env["OPENCODE_CONFIG"])
+	}
+	want := `{"$schema":"https://opencode.ai/config.json",` +
+		`"mcp":{"agent-manager":{"command":["/opt/bin/agent-manager","mcp"],"enabled":false,"environment":{"AGENT_MANAGER_SESSION_ID":"{env:AGENT_MANAGER_SESSION_ID}"},"type":"local"},"servers":{"docs":{"type":"remote"}}},` +
+		`"permission":{"bash":{"rm *":"deny","git *":"allow"}},` +
+		`"provider":{"p":{"options":{"apiKey":"{file:~/R&D/key}"}}}}`
+	if got := env["OPENCODE_CONFIG_CONTENT"]; got != want {
+		t.Fatalf("OPENCODE_CONFIG_CONTENT =\n%s\nwant\n%s", got, want)
+	}
+	if files, _ := os.ReadDir(dir); len(files) != 0 {
+		t.Fatalf("wrote %v for a config that travels inline", files)
+	}
+}
+
+func TestMergeConfigRefusesWhatIsNotAnObject(t *testing.T) {
+	for _, theirs := range []string{`{"model": `, `["a"]`, `null`, `model=big`, `{} /* never closed`} {
+		env := map[string]string{"OPENCODE_CONFIG_CONTENT": theirs}
+		err := MergeConfig(env, "OPENCODE_CONFIG_CONTENT", []byte(`{"model":"big"}`))
+		if err == nil || !strings.HasPrefix(err.Error(), "OPENCODE_CONFIG_CONTENT is not a JSON object: ") || env["OPENCODE_CONFIG_CONTENT"] != theirs {
+			t.Errorf("%s: err = %v, value %q; want a refusal that names the variable", theirs, err, env["OPENCODE_CONFIG_CONTENT"])
+		}
+	}
+}
+
 func TestApplyGrokSkipsWhenMarkerMatches(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "mcp-grok-registered"), []byte("/opt/bin/agent-manager"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "mcp-grok-registered"), []byte("/opt/bin/agent-manager"), 0o644))
 	command, err := Apply("grok", "/opt/bin/agent-manager", dir, "grok", map[string]string{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if command != "grok" {
 		t.Fatalf("command = %q", command)
 	}
@@ -154,13 +182,9 @@ func TestApplyGrokSkipsWhenMarkerMatches(t *testing.T) {
 
 func TestApplyGeminiSkipsWhenMarkerMatches(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "mcp-gemini-registered"), []byte("/opt/bin/agent-manager"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "mcp-gemini-registered"), []byte("/opt/bin/agent-manager"), 0o644))
 	command, err := Apply("gemini", "/opt/bin/agent-manager", dir, "gemini", map[string]string{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if command != "gemini" {
 		t.Fatalf("command = %q", command)
 	}
@@ -168,14 +192,10 @@ func TestApplyGeminiSkipsWhenMarkerMatches(t *testing.T) {
 
 func TestApplyCommandCodeSkipsWhenMarkerMatches(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "mcp-command-code-registered"), []byte("/opt/bin/agent-manager"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "mcp-command-code-registered"), []byte("/opt/bin/agent-manager"), 0o644))
 	env := map[string]string{hooks.EnvSessionID: "sess-abcd"}
 	command, err := Apply("command-code", "/opt/bin/agent-manager", dir, "cmd", env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if command != "cmd" {
 		t.Fatalf("command = %q", command)
 	}
@@ -190,9 +210,7 @@ func TestApplyCommandCodeRegistersWithoutEnvOverlay(t *testing.T) {
 	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
-	if err := os.Mkdir(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(bin, 0o755))
 	script := `#!/bin/sh
 if [ "$1" = "mcp" ] && [ "$2" = "add" ]; then
   printf '%s\n' "$@" > "$FAKE_CMD_ARGS"
@@ -200,9 +218,7 @@ if [ "$1" = "mcp" ] && [ "$2" = "add" ]; then
 fi
 exit 1
 `
-	if err := os.WriteFile(filepath.Join(bin, "cmd"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "cmd"), []byte(script), 0o755))
 	argsPath := filepath.Join(dir, "args")
 	exe := "/opt/bin/agent-manager"
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -211,9 +227,7 @@ exit 1
 
 	env := map[string]string{hooks.EnvSessionID: "sess-abcd"}
 	command, err := Apply("command-code", exe, dir, "cmd", env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if command != "cmd" {
 		t.Fatalf("command = %q", command)
 	}
@@ -221,9 +235,7 @@ exit 1
 		t.Fatalf("env = %v, want the per-session id left on the launch environment", env)
 	}
 	args, err := os.ReadFile(argsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	wantArgs := "mcp\nadd\n--scope\nuser\nagent-manager\n--\n/opt/bin/agent-manager\nmcp\n"
 	if string(args) != wantArgs {
 		t.Fatalf("cmd args = %q want %q", args, wantArgs)
@@ -245,9 +257,7 @@ func TestApplyAntigravityRegistersWithoutEnvOverlay(t *testing.T) {
 	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
-	if err := os.Mkdir(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(bin, 0o755))
 	script := `#!/bin/sh
 if [ "$1" = "mcp" ] && [ "$2" = "add" ]; then
   printf '%s\n' "$@" > "$FAKE_AGY_ARGS"
@@ -255,9 +265,7 @@ if [ "$1" = "mcp" ] && [ "$2" = "add" ]; then
 fi
 exit 1
 `
-	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o755))
 	argsPath := filepath.Join(dir, "args")
 	exe := "/opt/bin/agent-manager"
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -265,16 +273,12 @@ exit 1
 
 	env := map[string]string{hooks.EnvSessionID: "sess-abcd"}
 	command, err := Apply("antigravity", exe, dir, "agy", env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if command != "agy" || env[hooks.EnvSessionID] != "sess-abcd" || len(env) != 1 {
 		t.Fatalf("command = %q, env = %v", command, env)
 	}
 	args, err := os.ReadFile(argsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if want := "mcp\nadd\nagent-manager\n--\n/opt/bin/agent-manager\nmcp\n"; string(args) != want {
 		t.Fatalf("agy args = %q want %q", args, want)
 	}
@@ -304,12 +308,8 @@ func fakeCLI(t *testing.T, name, script string) string {
 	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
-	if err := os.Mkdir(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(bin, 0o755))
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return dir
 }
@@ -430,13 +430,9 @@ func TestFormatLimit(t *testing.T) {
 func readMuseSettings(t *testing.T, path string) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var settings map[string]any
-	if err := json.Unmarshal(data, &settings); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(data, &settings))
 	return settings
 }
 
@@ -446,12 +442,8 @@ func museSettingsFixture(t *testing.T, content string) string {
 	t.Setenv("XDG_CONFIG_HOME", config)
 	path := filepath.Join(config, "muse", "settings.json")
 	if content != "" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		testenv.Must(t, os.WriteFile(path, []byte(content), 0o600))
 	}
 	return path
 }
@@ -465,9 +457,7 @@ func TestApplyMuseAddsServerAndKeepsSettings(t *testing.T) {
   "mcpServers": {"github": {"type": "stdio", "command": "npx"}}}`)
 	env := map[string]string{}
 	command, err := Apply("muse", "/opt/bin/agent-manager", t.TempDir(), "muse", env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if command != "muse" || len(env) != 0 {
 		t.Fatalf("command = %q, env = %v; want both untouched", command, env)
 	}
@@ -524,15 +514,9 @@ func TestApplyMuseKeepsTheLegacyServersKey(t *testing.T) {
 func TestApplyMuseWritesThroughASymlinkedSettingsFile(t *testing.T) {
 	path := museSettingsFixture(t, "")
 	target := filepath.Join(t.TempDir(), "settings.json")
-	if err := os.WriteFile(target, []byte(`{"theme": "dark"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, path); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(target, []byte(`{"theme": "dark"}`), 0o600))
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	testenv.Must(t, os.Symlink(target, path))
 	if _, err := Apply("muse", "/opt/bin/agent-manager", t.TempDir(), "muse", map[string]string{}); err != nil {
 		t.Fatal(err)
 	}
@@ -574,13 +558,9 @@ func stubCursorAgent(t *testing.T, exitCode int) string {
 	t.Setenv("CURSOR_AGENT_LOG", logPath)
 	t.Setenv("CURSOR_AGENT_EXIT", fmt.Sprintf("%d", exitCode))
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CURSOR_AGENT_LOG\"\nif [ \"$CURSOR_AGENT_EXIT\" != 0 ]; then\n  echo fail >&2\n  exit \"$CURSOR_AGENT_EXIT\"\nfi\n"
-	if err := os.WriteFile(filepath.Join(dir, "cursor-agent"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "cursor-agent"), []byte(script), 0o755))
 	bat := "@echo off\r\necho %*>> \"%CURSOR_AGENT_LOG%\"\r\nif not \"%CURSOR_AGENT_EXIT%\"==\"0\" (\r\n  echo fail 1>&2\r\n  exit /b %CURSOR_AGENT_EXIT%\r\n)\r\n"
-	if err := os.WriteFile(filepath.Join(dir, "cursor-agent.bat"), []byte(bat), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "cursor-agent.bat"), []byte(bat), 0o755))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return logPath
 }
@@ -588,13 +568,9 @@ func stubCursorAgent(t *testing.T, exitCode int) string {
 func readCursorMCP(t *testing.T, path string) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var settings map[string]any
-	if err := json.Unmarshal(data, &settings); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(data, &settings))
 	return settings
 }
 
@@ -602,18 +578,12 @@ func TestApplyCursorWritesTheUserFileAndEnables(t *testing.T) {
 	home := cursorHome(t)
 	logPath := stubCursorAgent(t, 0)
 	path := filepath.Join(home, ".cursor", "mcp.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	original := "{\n  \"other\": true,\n  \"mcpServers\": {\n    \"github\": {\"command\": \"npx\"}\n  }\n}\n"
-	if err := os.WriteFile(path, []byte(original), 0o640); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(original), 0o640))
 	env := map[string]string{}
 	command, err := Apply("cursor", "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if command != "cursor-agent" || len(env) != 0 {
 		t.Fatalf("command = %q, env = %v", command, env)
 	}
@@ -653,23 +623,17 @@ func TestApplyCursorEnablesAgainWhenTheEntryMatches(t *testing.T) {
 	}
 	path := filepath.Join(home, ".cursor", "mcp.json")
 	first, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if _, err := Apply("cursor", "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}); err != nil {
 		t.Fatal(err)
 	}
 	second, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if string(first) != string(second) {
 		t.Fatalf("second write changed the file:\n%s\n%s", first, second)
 	}
 	calls, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got := strings.Count(string(calls), "mcp enable agent-manager"); got != 2 {
 		t.Fatalf("enable ran %d times, want 2\n%s", got, calls)
 	}
@@ -679,16 +643,10 @@ func TestApplyCursorWritesThroughASymlink(t *testing.T) {
 	home := cursorHome(t)
 	stubCursorAgent(t, 0)
 	target := filepath.Join(t.TempDir(), "mcp.json")
-	if err := os.WriteFile(target, []byte("{\"theme\": \"dark\"}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(target, []byte("{\"theme\": \"dark\"}\n"), 0o600))
 	path := filepath.Join(home, ".cursor", "mcp.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, path); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	testenv.Must(t, os.Symlink(target, path))
 	if _, err := Apply("cursor", "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}); err != nil {
 		t.Fatal(err)
 	}
@@ -706,13 +664,9 @@ func TestApplyCursorAcceptsJSONC(t *testing.T) {
 	home := cursorHome(t)
 	logPath := stubCursorAgent(t, 0)
 	path := filepath.Join(home, ".cursor", "mcp.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	original := "{\n  // user note\n  \"url\": \"http://example.com/a/*still*/b\",\n  \"mcpServers\": {\n    \"github\": {\"command\": \"npx\", \"args\": [\"mcp\",]},\n  },\n}\n"
-	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(original), 0o600))
 	if _, err := Apply("cursor", "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}); err != nil {
 		t.Fatal(err)
 	}
@@ -738,12 +692,8 @@ func TestApplyCursorTreatsNullServersAsEmpty(t *testing.T) {
 	home := cursorHome(t)
 	logPath := stubCursorAgent(t, 0)
 	path := filepath.Join(home, ".cursor", "mcp.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("{\"other\": true, \"mcpServers\": null}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	testenv.Must(t, os.WriteFile(path, []byte("{\"other\": true, \"mcpServers\": null}\n"), 0o600))
 	if _, err := Apply("cursor", "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}); err != nil {
 		t.Fatal(err)
 	}
@@ -765,13 +715,9 @@ func TestApplyCursorRefusesUnreadableJSON(t *testing.T) {
 	home := cursorHome(t)
 	logPath := stubCursorAgent(t, 0)
 	path := filepath.Join(home, ".cursor", "mcp.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	const content = "{ not json"
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(content), 0o600))
 	if _, err := Apply("cursor", "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}); err == nil {
 		t.Fatal("expected an error for mcp.json that does not parse")
 	}
@@ -821,13 +767,9 @@ func TestApplyGivesUpOnACursorEnableThatNeverReturns(t *testing.T) {
 func TestApplyCursorRefusesAnUnterminatedComment(t *testing.T) {
 	home := cursorHome(t)
 	path := filepath.Join(home, ".cursor", "mcp.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	before := []byte("{\"mcpServers\": {}} /* unfinished")
-	if err := os.WriteFile(path, before, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, before, 0o600))
 	err := ensureCursorRegistered(context.Background(), "/opt/agent-manager")
 	if err == nil || !strings.Contains(err.Error(), "never closes") {
 		t.Fatalf("err = %v, want the unterminated comment refused", err)

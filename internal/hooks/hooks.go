@@ -41,6 +41,11 @@ const EnvAgentPID = "AGENT_MANAGER_AGENT_PID"
 // package for a tool.
 const StatusSourceClaude = "claude-hooks"
 
+// Submitted is what a prompt going in reports. A hook of the user's can
+// still turn that prompt away, and nothing fires after one it turned away,
+// so only a later event shows a turn running on it.
+const Submitted = "submitted"
+
 type Manager struct {
 	dir string
 }
@@ -77,18 +82,22 @@ type settingsFile struct {
 const blockingNotifications = "permission_prompt|elicitation_dialog"
 
 func settingsContent(sessionID, launch, statusFile, trackCommand string) ([]byte, error) {
-	report := func(matcher, state string) []hookMatcher {
-		return []hookMatcher{{Matcher: matcher, Hooks: []hookCommand{{Type: "command", Command: statusCommand(state)}}}}
+	hook := func(matcher, command string) []hookMatcher {
+		return []hookMatcher{{Matcher: matcher, Hooks: []hookCommand{{Type: "command", Command: command}}}}
 	}
+	report := func(matcher, state string) []hookMatcher { return hook(matcher, statusCommand(state)) }
 	content := settingsFile{
 		// /background and the agent view rerun the conversation in Claude Code's daemon, under another session's environment.
 		Env: map[string]string{EnvSessionID: sessionID, EnvLaunch: launch, EnvStatusFile: statusFile},
 		Hooks: map[string][]hookMatcher{
-			"UserPromptSubmit": report("", status.Working),
-			"PreToolUse":       report("*", status.Working),
-			"PostToolUse":      report("*", status.Working),
-			"Notification":     report(blockingNotifications, status.Waiting),
-			"Stop":             report("", status.Finished),
+			"UserPromptSubmit": report("", Submitted),
+			// a background agent's tool use runs behind a dialog it did not open
+			"PreToolUse":  hook("*", toolCommand()),
+			"PostToolUse": hook("*", toolCommand()),
+			// fires as a question, permission or plan prompt opens; Notification only seconds later, and without the agent
+			"PermissionRequest": hook("*", askCommand()),
+			"Notification":      hook(blockingNotifications, noticeCommand()),
+			"Stop":              report("", status.Finished),
 			// every error type ends the turn without Stop: a usage limit, a signed-out or unpaid account, a failed request
 			"StopFailure": report("", status.Errored),
 			// compact fires SessionStart in the middle of an active turn
@@ -195,19 +204,43 @@ func (m *Manager) WriteInstallScript(id, body string) (string, error) {
 	return path, nil
 }
 
+// Report is the state a session's hooks last wrote and when they wrote it,
+// which tells one report from the next when both carry the same state.
+type Report struct {
+	State string
+	At    time.Time
+}
+
+// TurnStarted reports a state only an event inside a turn writes.
+func (r Report) TurnStarted() bool {
+	switch r.State {
+	case status.Working, status.Waiting, status.Finished, status.Errored:
+		return true
+	}
+	return false
+}
+
 // Read returns the hook-reported status for a session. The file is
 // written by shell hooks, so anything but a known status is rejected.
-func (m *Manager) Read(id string) (string, bool) {
-	raw, err := os.ReadFile(m.StatusFile(id))
+func (m *Manager) Read(id string) (Report, bool) {
+	path := m.StatusFile(id)
+	// Stamped before the read, so a write landing between the two pairs the
+	// newer state with the older time, and the next read tells it apart.
+	info, err := os.Stat(path)
 	if err != nil {
-		return "", false
+		return Report{}, false
 	}
-	state := strings.TrimSpace(string(raw))
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Report{}, false
+	}
+	// a background agent's waiting carries its id after the state
+	state, _, _ := strings.Cut(strings.TrimSpace(string(raw)), " ")
 	switch state {
-	case status.Working, status.Waiting, status.Finished, status.Idle, status.Errored:
-		return state, true
+	case Submitted, status.Working, status.Waiting, status.Finished, status.Idle, status.Errored:
+		return Report{State: state, At: info.ModTime()}, true
 	}
-	return "", false
+	return Report{}, false
 }
 
 func (m *Manager) Remove(id string) error {

@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // recorder answers every call with stdout and keeps the words each one ran.
@@ -162,9 +165,7 @@ func TestOperationArgv(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c, calls := recorder(t, `{"version":1,"id":"a1","terminal_id":"a1","session":{"id":"a1"},"terminal":{"id":"a1"}}`)
-			if err := tc.run(context.Background(), c); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, tc.run(context.Background(), c))
 			want := append([]string{"agent-manager"}, tc.want...)
 			if len(*calls) != 1 || !slices.Equal((*calls)[0], want) {
 				t.Fatalf("ran %q, want %q", *calls, want)
@@ -295,10 +296,25 @@ func TestSnapshot(t *testing.T) {
 			if trouble := TroubleOf(err); err != nil && trouble != tc.trouble {
 				t.Fatalf("TroubleOf = %d, want %d", trouble, tc.trouble)
 			}
-			if tc.want == "" && (!snapshot.ManagerAwake || len(snapshot.Sessions) != 1 || snapshot.Sessions[0].ID != "a1" || snapshot.Groups[0].Path != "team") {
+			if tc.want == "" && (!snapshot.ManagerAwake || len(snapshot.Sessions) != 1 || snapshot.Sessions[0].ID != "a1" || snapshot.Sessions[0].SpawnedBy != "" || snapshot.Groups[0].Path != "team") {
 				t.Fatalf("Snapshot = %+v", snapshot)
 			}
 		})
+	}
+}
+
+func TestSnapshotWithCreatorDecodesIntoOldShape(t *testing.T) {
+	snapshot := sessioncmd.Snapshot{Version: sessioncmd.SnapshotVersion, Sessions: []sessioncmd.Session{{ID: "a1", SpawnedBy: "creator"}}}
+	raw, err := json.Marshal(snapshot)
+	testenv.Must(t, err)
+	c, _ := recorder(t, string(raw))
+	var old struct {
+		Version  int
+		Sessions []struct{ ID string }
+	}
+	testenv.Must(t, c.decode(context.Background(), "gpu", time.Second, &old, "snapshot", "--json"))
+	if old.Version != 1 || len(old.Sessions) != 1 || old.Sessions[0].ID != "a1" {
+		t.Fatalf("old snapshot = %+v", old)
 	}
 }
 
@@ -408,12 +424,43 @@ func TestTypeThatMayHaveReachedTheAgent(t *testing.T) {
 		{"the host saw the paste start", newTestClient(t, failing(3, "agent-manager: prompt may have reached api and was not sent again: boom")), true},
 		{"ssh dropped after agent-manager started", newTestClient(t, failing(255, "Connection to gpu closed by remote host.")), true},
 		{"the host refused it", newTestClient(t, failing(1, "agent-manager: prompt was not sent to api: boom")), false},
+		{"a signal stopped agent-manager there", newTestClient(t, failing(137, "")), true},
+		{"an older host refused a flag", newTestClient(t, failing(2, "flag provided but not defined: -json")), false},
 		{"ssh never reached agent-manager", newRawTestClient(t, failing(255, "ssh: connect to host gpu port 22: Connection refused")), false},
 	} {
 		_, err := tc.c.Type(context.Background(), ref, "hi")
 		if err == nil || MayHaveReached(err) != tc.want {
 			t.Errorf("%s: err %v, MayHaveReached %v, want %v", tc.name, err, MayHaveReached(err), tc.want)
 		}
+	}
+
+	unreadableAnswer := newTestClient(t, func(context.Context, []string) ([]byte, []byte, error) {
+		return []byte(`{"id":"../x"}`), nil, nil
+	})
+	notJSON := newTestClient(t, func(context.Context, []string) ([]byte, []byte, error) {
+		return []byte("welcome to gpu\n{}"), nil, nil
+	})
+	if _, err := notJSON.Type(context.Background(), ref, "hi"); !MayHaveReached(err) {
+		t.Errorf("a type that exited cleanly with an answer that is not JSON = %v, want one that may have reached the agent", err)
+	}
+	if _, err := unreadableAnswer.Type(context.Background(), ref, "hi"); !MayHaveReached(err) {
+		t.Errorf("a type with an unreadable answer = %v, want one that may have reached the agent", err)
+	}
+	if _, err := unreadableAnswer.Spawn(context.Background(), "gpu", sessioncmd.CreateSessionOptions{Prompt: "hi"}); !MayHaveReached(err) {
+		t.Errorf("a spawn with an unreadable answer = %v, want one that may have reached the agent", err)
+	}
+	if _, err := newTestClient(t, failing(255, "Connection to gpu closed by remote host.")).Spawn(context.Background(), "gpu", sessioncmd.CreateSessionOptions{Prompt: "hi"}); !MayHaveReached(err) {
+		t.Errorf("a spawn cut off after agent-manager started = %v, want one that may have started the agent", err)
+	}
+	if _, err := newTestClient(t, failing(1, "agent-manager: no such tool")).Spawn(context.Background(), "gpu", sessioncmd.CreateSessionOptions{Prompt: "hi"}); err == nil || MayHaveReached(err) {
+		t.Errorf("a refused spawn = %v, want a plain refusal", err)
+	}
+
+	cutOff := newTestClient(t, func(context.Context, []string) ([]byte, []byte, error) {
+		return []byte(`{"id":"a1","na`), nil, exitStatus(137)
+	})
+	if _, err := cutOff.Spawn(context.Background(), "gpu", sessioncmd.CreateSessionOptions{Prompt: "hi"}); !MayHaveReached(err) {
+		t.Errorf("a spawn whose answer was cut off mid-JSON = %v, want one that may have started the agent", err)
 	}
 
 	slow := newTestClient(t, func(ctx context.Context, _ []string) ([]byte, []byte, error) {
@@ -424,6 +471,11 @@ func TestTypeThatMayHaveReachedTheAgent(t *testing.T) {
 	defer cancel()
 	if _, err := slow.Type(ctx, ref, "hi"); !MayHaveReached(err) || !strings.Contains(err.Error(), "prompt may have reached the agent") {
 		t.Errorf("a timed-out type = %v, want one that may have reached the agent", err)
+	}
+	cancelled, stop := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, stop)
+	if _, err := slow.Type(cancelled, ref, "hi"); !MayHaveReached(err) {
+		t.Errorf("a cancelled type = %v, want one that may have reached the agent", err)
 	}
 }
 

@@ -1,9 +1,12 @@
 package theme
 
 import (
+	"strconv"
+	"sync"
 	"sync/atomic"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 )
 
 // themeStyles is every style derived from one palette. Apply builds a
@@ -64,18 +67,18 @@ func publishStyles(t Theme) *atomic.Pointer[themeStyles] {
 
 func newThemeStyles(t Theme) *themeStyles {
 	var (
-		bg       = lipgloss.Color(t.Bg)
-		surface  = lipgloss.Color(t.Surface)
-		bright   = lipgloss.Color(t.Bright)
-		text     = lipgloss.Color(t.Text)
-		dim      = lipgloss.Color(t.Dim)
-		subtle   = lipgloss.Color(t.Subtle)
-		accent   = lipgloss.Color(t.Accent)
-		accent2  = lipgloss.Color(t.Accent2)
-		working  = lipgloss.Color(t.Working)
-		finished = lipgloss.Color(t.Finished)
-		errored  = lipgloss.Color(t.Errored)
-		lead     = lipgloss.Color(Mix(t.Bg, t.Accent, 0.28))
+		bg       = completeColor(t.Bg)
+		surface  = completeColor(t.Surface)
+		bright   = completeColor(t.Bright)
+		text     = completeColor(t.Text)
+		dim      = completeColor(t.Dim)
+		subtle   = completeColor(t.Subtle)
+		accent   = completeColor(t.Accent)
+		accent2  = completeColor(t.Accent2)
+		working  = completeColor(t.Working)
+		finished = completeColor(t.Finished)
+		errored  = completeColor(t.Errored)
+		lead     = completeColor(Mix(t.Bg, t.Accent, 0.28))
 	)
 	return &themeStyles{
 		theme: t,
@@ -118,6 +121,60 @@ func newThemeStyles(t Theme) *themeStyles {
 		leadKey:     lipgloss.NewStyle().Foreground(accent).Background(lead).Bold(true).PaddingLeft(1),
 		leadLabel:   lipgloss.NewStyle().Foreground(bright).Background(lead).Padding(0, 1),
 	}
+}
+
+// Resolve both indexed profiles once, leaving profile selection to Render.
+func completeColor(hex string) lipgloss.CompleteColor {
+	indexed := termenv.ANSI256.Color(hex).(termenv.ANSI256Color)
+	basic := termenv.ANSI.Convert(indexed).(termenv.ANSIColor)
+	return lipgloss.CompleteColor{
+		TrueColor: hex,
+		ANSI256:   strconv.Itoa(int(indexed)),
+		ANSI:      strconv.Itoa(int(basic)),
+	}
+}
+
+// completeColors keeps what CompleteColor resolved. A palette and the tones
+// mixed from it are a few dozen values; the cap only bounds a caller that
+// feeds it colors from somewhere else.
+var completeColors = struct {
+	sync.RWMutex
+	byHex map[string]lipgloss.CompleteColor
+}{byHex: map[string]lipgloss.CompleteColor{}}
+
+const completeColorCap = 1024
+
+// StyleColor is hex as the cheapest color a style built now can hold. Where
+// the terminal takes truecolor that is the hex itself, which renders with
+// no conversion at all; elsewhere it is CompleteColor. Either renders
+// correctly under any profile, so a profile that changes after the style
+// was built only changes what it costs.
+func StyleColor(hex string) lipgloss.TerminalColor {
+	if lipgloss.ColorProfile() == termenv.TrueColor {
+		return lipgloss.Color(hex)
+	}
+	return CompleteColor(hex)
+}
+
+// CompleteColor is hex as a color whose indexed forms are already worked
+// out, for a style built while a frame renders. A style holding a plain
+// lipgloss.Color searches the 256-color cube again for every segment it
+// paints on a terminal without truecolor. Callers supply valid hex colors.
+func CompleteColor(hex string) lipgloss.CompleteColor {
+	completeColors.RLock()
+	color, resolved := completeColors.byHex[hex]
+	completeColors.RUnlock()
+	if resolved {
+		return color
+	}
+	color = completeColor(hex)
+	completeColors.Lock()
+	if len(completeColors.byHex) >= completeColorCap {
+		clear(completeColors.byHex)
+	}
+	completeColors.byHex[hex] = color
+	completeColors.Unlock()
+	return color
 }
 
 // Current is the live token set; renderers that need a raw SGR sequence

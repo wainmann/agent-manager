@@ -12,6 +12,8 @@ import (
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	uirailpersist "github.com/YoanWai/agent-manager/internal/ui/rail/persist"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestConfirmDefersLifecycleAndKeepsCapturedTarget(t *testing.T) {
@@ -42,22 +44,16 @@ func TestRailDefersPersistenceAndCopiesCollapsedPaths(t *testing.T) {
 	paths := []string{"alpha"}
 	_, cmd := m.applyRailDecision(uirail.Decision{Mutations: []uirail.Mutation{{Kind: uirail.SaveCollapsed, Collapsed: paths}}})
 	raw, err := m.services.store.Setting(uirailpersist.CollapsedSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if raw != "" {
 		t.Fatal("Rail persisted on the update path")
 	}
 	paths[0] = "beta"
 	m.applyCmd(t, cmd)
 	raw, err = m.services.store.Setting(uirailpersist.CollapsedSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var stored []string
-	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal([]byte(raw), &stored))
 	if len(stored) != 1 || stored[0] != "alpha" {
 		t.Fatalf("stored=%v, want captured alpha", stored)
 	}
@@ -73,9 +69,7 @@ func TestEffectQueueDrainsAcceptedWritesOnQuit(t *testing.T) {
 	}
 	m.drainEffects(t)
 	raw, err := m.services.store.Setting(uirailpersist.CollapsedSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if raw != "[\"last\"]" {
 		t.Fatalf("FIFO final write=%s", raw)
 	}
@@ -94,9 +88,7 @@ func TestEffectCommandExecutesOnceAndCompletionIsIdempotent(t *testing.T) {
 	m.queueRail([]uirail.Mutation{{Kind: uirail.SaveCollapsed, Collapsed: []string{"first"}}}, 0, false)
 	command := m.nextEffectCmd()
 	msg := command()
-	if err := m.services.store.SetSetting(uirailpersist.CollapsedSetting, "external"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(uirailpersist.CollapsedSetting, "external"))
 	command()
 	raw, _ := m.services.store.Setting(uirailpersist.CollapsedSetting)
 	if raw != "external" {
@@ -158,8 +150,23 @@ func TestSlowLifecycleDoesNotBlockWindowUpdateAndKeepsSnapshotWriter(t *testing.
 	m.archiveSelected()
 	_, command := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	m.services.setSnapshot = func(string, string) error { return fmt.Errorf("replacement writer must not run") }
-	completed := make(chan tea.Msg, 1)
-	go func() { completed <- command() }()
+	// The confirm batches the archive with the pending row's spinner unless
+	// a spinner is already ticking; each message is applied once the
+	// archive finishes.
+	completed := make(chan []tea.Msg, 1)
+	go func() {
+		first := command()
+		batch, isBatch := first.(tea.BatchMsg)
+		if !isBatch {
+			completed <- []tea.Msg{first}
+			return
+		}
+		var msgs []tea.Msg
+		for _, each := range batch {
+			msgs = append(msgs, each())
+		}
+		completed <- msgs
+	}()
 	select {
 	case <-started:
 	case <-time.After(10 * time.Second):
@@ -175,8 +182,9 @@ func TestSlowLifecycleDoesNotBlockWindowUpdateAndKeepsSnapshotWriter(t *testing.
 		t.Fatal("window update waited on running lifecycle")
 	}
 	close(release)
-	msg := <-completed
-	m.applyTestMsg(t, msg)
+	for _, msg := range <-completed {
+		m.applyTestMsg(t, msg)
+	}
 	m.drainEffects(t)
 	if m.errBar.text != "" {
 		t.Fatalf("captured writer lost: %s", m.errBar.text)
@@ -187,17 +195,13 @@ func TestCollapseSaveQueuesWhileMoveIsPending(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	for _, sess := range []store.Session{{ID: "one", Name: "one", Tool: "claude", Cwd: "/tmp"}, {ID: "two", Name: "two", Tool: "claude", Cwd: "/tmp"}} {
-		if err := m.services.store.CreateSession(sess); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateSession(sess))
 	}
 	m.queueRail([]uirail.Mutation{{Kind: uirail.SwapSession, SessionID: "one", TargetID: "two"}}, 0, false)
 	_, command := m.applyRailDecision(uirail.Decision{Mutations: []uirail.Mutation{{Kind: uirail.SaveCollapsed, Collapsed: []string{"saved"}}}})
 	m.applyCmd(t, command)
 	raw, err := m.services.store.Setting(uirailpersist.CollapsedSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if raw != "[\"saved\"]" {
 		t.Fatalf("collapse save lost behind move: %s", raw)
 	}
@@ -207,21 +211,15 @@ func TestMoveFollowupKeepsLaterCollapsePreference(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	sess := store.Session{ID: "mover", Name: "mover", Tool: "claude", Cwd: "/tmp"}
-	if err := m.services.store.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.CreateGroup("alpha", ""); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(sess))
+	testenv.Must(t, m.services.store.CreateGroup("alpha", ""))
 	m.rail.SetCollapsed("alpha", true)
 	m.queueRail([]uirail.Mutation{{Kind: uirail.PlaceSession, SessionID: sess.ID, Group: "alpha"}}, 0, false)
 	m.rail.SetCollapsed("beta", true)
 	_, command := m.applyRailDecision(uirail.Decision{Mutations: []uirail.Mutation{{Kind: uirail.SaveCollapsed, Collapsed: m.rail.Collapsed()}}})
 	m.applyCmd(t, command)
 	raw, err := m.services.store.Setting(uirailpersist.CollapsedSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if raw != "[\"beta\"]" {
 		t.Fatalf("later collapse save undid completed move's expansion: %s", raw)
 	}

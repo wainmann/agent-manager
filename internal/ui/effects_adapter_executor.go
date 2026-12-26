@@ -65,7 +65,7 @@ func (m *Model) bindEffect(request uieffects.Request) func() (uieffects.Result, 
 		}),
 		uieffects.Binder(func() uipersist.Services {
 			services := capture()
-			return uipersist.Services{Writer: uipersist.StoreWriter{Store: services.store}, Keys: services.keySaver(), Presets: services.store, Rebind: services.rebindSessions}
+			return uipersist.Services{Writer: uipersist.StoreWriter{Store: services.store}, Keys: services.keySaver(), Presets: services.store, Rebind: services.rebindSessions, Refresh: services.refreshSessions}
 		}),
 		uieffects.Binder[uinotices.Services](m.noticesServices),
 		uieffects.Binder(func() onboardingruntime.Services { return onboardingruntime.Services{} }),
@@ -141,7 +141,8 @@ func (m *Model) applyEffect(job *uieffects.Job, result uieffects.Result, err err
 	case uipersist.SaveRequest:
 		return m.settings.ApplySave(settingsSaveHost{m}, request, as[uipersist.SaveResult](result), err)
 	case uipersist.KeysRequest:
-		return uipersist.ApplyKeys(settingsSaveHost{m}, request, as[uipersist.KeysResult](result), err)
+		uipersist.ApplyKeys(settingsSaveHost{m}, request, as[uipersist.KeysResult](result), err)
+		return nil
 	case uipersist.PromptRequest:
 		m.applyPromptsResult(request, as[uipersist.PromptResult](result), err)
 		return nil
@@ -156,6 +157,7 @@ func (m *Model) applyEffect(job *uieffects.Job, result uieffects.Result, err err
 	case uitheme.PaneRequest:
 		return uitheme.ApplyPane(themeHost{m}, err)
 	case uilifecycle.Request:
+		m.ledger.lifecycle.ClearPending(request.Target)
 		return m.applyLifecycleEffect(request, as[uilifecycle.Result](result), err)
 	case uilifecycle.AfterTurnRequest:
 		return m.applyAfterTurn(request, as[uilifecycle.AfterTurnResult](result), err)
@@ -179,10 +181,10 @@ func (m *Model) applyEffect(job *uieffects.Job, result uieffects.Result, err err
 
 func (m *Model) captureServices() effectServices {
 	cfg := m.services.cfg
-	cfg.Tools = make(map[string]config.Tool, len(m.services.cfg.Tools))
-	for name, tool := range m.services.cfg.Tools {
+	cfg.CLIs = make(map[string]config.CLI, len(m.services.cfg.CLIs))
+	for name, tool := range m.services.cfg.CLIs {
 		tool.Rules = append([]config.Rule(nil), tool.Rules...)
-		cfg.Tools[name] = tool
+		cfg.CLIs[name] = tool
 	}
 	services := effectServices{cfg: cfg, store: m.services.store, driver: m.services.tmux, watch: m.focus.runtime.Watch, gitDrv: m.services.gitDrv, remote: m.ssh.Client}
 	services.engine = m.services.engine
@@ -209,14 +211,6 @@ func (m *Model) captureServices() effectServices {
 		services.lifecycle = m.services.lifecycle.Capture(cfg, m.services.setSnapshot)
 	}
 	return services
-}
-
-func (s effectServices) reflow(ids []string, work func()) error {
-	if s.runner == nil {
-		work()
-		return nil
-	}
-	return s.runner.ReflowSessions(ids, work)
 }
 
 // focusRuntime is the store, tmux server, watcher, engine and paste transport

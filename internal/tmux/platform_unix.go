@@ -3,12 +3,17 @@
 package tmux
 
 import (
+	"context"
+	"crypto/rand"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 )
@@ -43,6 +48,13 @@ const endsControlOnClose = false
 // GuardedOverControl: tmux answers a guarded send over the control client
 // with GuardedReplies blocks.
 const GuardedOverControl = true
+
+// askToLeave sends a tmux client SIGTERM, on which a control client writes
+// out what it had begun to tell the server and exits. It reports whether
+// the client was asked: one that has already been waited for is not.
+func askToLeave(cmd *exec.Cmd) bool {
+	return cmd.Process.Signal(syscall.SIGTERM) == nil
+}
 
 // sessionMissingExit reports has-session's answer for a session that is
 // gone when it carries no message; tmux always names the missing session.
@@ -164,6 +176,54 @@ func (d *Driver) displayAndCapture(target, format string) (string, error) {
 	)...)
 }
 
+// CapturesAsList: one command list reads every session's pane.
+const CapturesAsList = true
+
+// captureListSize keeps one invocation's arguments, about 100 bytes a pane,
+// at half the 8 KB tmux 3.8 takes as one command; tmux 3.1 takes 16 KB.
+const captureListSize = 40
+
+// captureAll spawns tmux once per captureListSize panes rather than once a
+// pane.
+func (d *Driver) captureAll(ctx context.Context, ids []string, history int) map[string]string {
+	panes := make(map[string]string, len(ids))
+	for chunk := range slices.Chunk(ids, captureListSize) {
+		captured, err := d.captureList(ctx, chunk, history)
+		if err != nil {
+			// tmux stops a list at its first failure, so one pane that just
+			// closed costs every other pane its capture.
+			captured = d.captureEach(ctx, chunk, history)
+		}
+		maps.Copy(panes, captured)
+	}
+	return panes
+}
+
+// captureList captures every pane in one command list. A pane can show any
+// text, so the captures are told apart by a line minted for this call.
+func (d *Driver) captureList(ctx context.Context, ids []string, history int) (map[string]string, error) {
+	boundary := rand.Text()
+	commands := make([][]string, 0, 2*len(ids))
+	for _, id := range ids {
+		commands = append(commands, captureCommand(id, history), []string{"display-message", "-p", boundary})
+	}
+	ctx, cancel := context.WithTimeout(ctx, CommandTimeout)
+	defer cancel()
+	out, err := d.runContext(ctx, commandList(commands...)...)
+	if err != nil {
+		return nil, err
+	}
+	captures := strings.Split(out, boundary+"\n")
+	if len(captures) != len(ids)+1 {
+		return nil, fmt.Errorf("tmux capture list: %d boundaries for %d panes", len(captures)-1, len(ids))
+	}
+	panes := make(map[string]string, len(ids))
+	for i, id := range ids {
+		panes[id] = captures[i]
+	}
+	return panes, nil
+}
+
 // SocketPath is the file the server this driver talks to listens on. The
 // -L name does not identify a server on its own: tmux resolves it under
 // TMUX_TMPDIR, so two managers started with different values of that
@@ -183,6 +243,13 @@ func (d *Driver) SocketPath() string {
 	}
 	d.socketPath.Store(&path)
 	return path
+}
+
+// FocusEndpoint is the Unix socket the manager running this server answers
+// focus requests on. It sits beside the server's own socket, so it is as
+// private as that socket's directory and shares its short path.
+func (d *Driver) FocusEndpoint() string {
+	return socketPathFromEnv(d.socket) + ".focus"
 }
 
 // socketPathFromEnv rebuilds what tmux resolves -L to, without asking a

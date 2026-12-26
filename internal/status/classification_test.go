@@ -334,7 +334,7 @@ func TestTurnEndedState(t *testing.T) {
 // the text.
 func TestTypingHold(t *testing.T) {
 	cfg := config.Config{
-		Tools: map[string]config.Tool{
+		CLIs: map[string]config.CLI{
 			"claude": {
 				Command:        "claude",
 				DefaultStatus:  "idle",
@@ -498,6 +498,28 @@ func TestClaudeQuotedDialogTextIsNotADialog(t *testing.T) {
 	for _, tc := range cases {
 		if got, _ := engine.Match("claude", tc.pane); got != tc.want {
 			t.Errorf("%s: Match() = %q want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Only the newest turn counts: an interrupt above the newest prompt echo
+// belongs to a turn the user already moved on from.
+func TestClaudeInterruptedReadsTheNewestTurn(t *testing.T) {
+	engine := defaultEngine(t)
+	cut := "❯ Run the Bash command: touch a.txt\n  Ran 1 shell command\n" +
+		"  ⎿  Interrupted · What should Claude do instead?\n✻ Baked for 1s · done 22:19\n"
+	composer := "────\n❯ \n────"
+	for _, tc := range []struct {
+		name string
+		pane string
+		want bool
+	}{
+		{"interrupted", cut + composer, true},
+		{"declined question", "❯ Ask me a color.\n● User declined to answer questions\n✻ Cogitated for 1s\n" + composer, true},
+		{"a newer turn", cut + "❯ Try again\n● Done.\n✻ Worked for 2s\n" + composer, false},
+	} {
+		if got := engine.Interrupted("claude", tc.pane); got != tc.want {
+			t.Errorf("%s: Interrupted = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

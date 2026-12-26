@@ -11,6 +11,8 @@ import (
 	uiquicksend "github.com/YoanWai/agent-manager/internal/ui/quick/send"
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestQuickEnterClearsBeforeTypingNextPrompt(t *testing.T) {
@@ -30,13 +32,99 @@ func TestQuickEnterClearsBeforeTypingNextPrompt(t *testing.T) {
 	}
 }
 
+func TestQuickAltEnterSendsAndKeepsTheText(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	createSession(t, m, "target", t.TempDir(), "")
+	m.selectSessionRow(t, "target")
+	m.openQuickMode()
+	var delivered []string
+	m.services.quickSessionExists = func(*tmux.Driver, string) (bool, error) { return true, nil }
+	m.services.quickSendText = func(_ *tmux.Driver, _ string, text string) (tmux.SendResult, error) {
+		delivered = append(delivered, text)
+		return tmux.SendResult{Phase: tmux.SendPhaseSubmitted}, nil
+	}
+	m.quick().Input.SetValue("run the tests")
+	for range 2 {
+		m.handleQuickKey(tea.KeyMsg{Type: tea.KeyEnter, Alt: true})
+		if got := m.quick().Input.Value(); got != "run the tests" {
+			t.Fatalf("alt+enter cleared the bar, got %q", got)
+		}
+	}
+	for m.effects.Main.Active != nil {
+		m.applyTestMsg(t, m.effects.Main.Active.Command())
+	}
+	if len(delivered) != 2 || delivered[0] != "run the tests" || delivered[1] != "run the tests" {
+		t.Fatalf("delivered %q, want the prompt twice", delivered)
+	}
+	if m.quick() == nil || m.quick().Input.Value() != "run the tests" {
+		t.Fatal("the delivered sends took the kept text off the bar")
+	}
+}
+
+func TestQuickAltEnterRefusalLeavesTheKeptTextOnce(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	createSession(t, m, "target", t.TempDir(), "")
+	m.selectSessionRow(t, "target")
+	m.openQuickMode()
+	q := m.quick()
+	q.Input.SetValue("run the tests")
+	sent := q.Submission()
+	m.handleQuickKey(tea.KeyMsg{Type: tea.KeyEnter, Alt: true})
+	quickSendRoot{m}.ReturnRefused(uiquicksend.SendRequest{ComposerGen: q.Gen, Submission: sent})
+	if got := q.Input.Value(); got != "run the tests" {
+		t.Fatalf("refused alt+enter send left the bar as %q", got)
+	}
+	q.Input.SetValue("newer")
+	quickSendRoot{m}.ReturnRefused(uiquicksend.SendRequest{ComposerGen: q.Gen, Submission: sent})
+	if got := q.Input.Value(); got != "newer" {
+		t.Fatalf("refused alt+enter send replaced a newer prompt, bar = %q", got)
+	}
+}
+
+func TestQuickAltEnterKeepsTheImageUnderItsOwnName(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	createSession(t, m, "target", t.TempDir(), "")
+	m.selectSessionRow(t, "target")
+	m.openQuickMode()
+	q := m.quick()
+	imagePath := filepath.Join(t.TempDir(), "paste-shot.png")
+	testenv.Must(t, os.WriteFile(imagePath, []byte("png"), 0o600))
+	q.Input.SetValue("look " + composer.Token(1))
+	q.Attachments = []composer.Attachment{{ID: 1, Path: imagePath}}
+	sent := q.Submission()
+	m.handleQuickKey(tea.KeyMsg{Type: tea.KeyEnter, Alt: true})
+	if len(q.Attachments) != 1 || q.Attachments[0].Path == imagePath {
+		t.Fatalf("kept chip shares the sent image or lost it: %v", q.Attachments)
+	}
+	kept := q.Attachments[0].Path
+	cleanup := quickSendRoot{m}.ReturnRefused(uiquicksend.SendRequest{
+		ComposerGen: q.Gen,
+		Submission:  sent,
+		Images:      []composer.Attachment{{ID: 1, Path: imagePath}},
+	})
+	if cleanup != nil {
+		cleanup()
+	}
+	if _, err := os.Stat(imagePath); !os.IsNotExist(err) {
+		t.Fatalf("refused send kept its image, stat err = %v", err)
+	}
+	if data, err := os.ReadFile(kept); err != nil || string(data) != "png" {
+		t.Fatalf("kept chip lost its image: %q, %v", data, err)
+	}
+	if got := q.Message(); got != "look "+kept {
+		t.Fatalf("kept prompt reads %q", got)
+	}
+}
+
 func TestQuickEnterAcceptsBurstOnSameBar(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	createSession(t, m, "target", t.TempDir(), "")
 	m.selectSessionRow(t, "target")
 	m.openQuickMode()
-	m.quick().CloseAfterSend = true
 	var delivered []string
 	m.services.quickSessionExists = func(*tmux.Driver, string) (bool, error) { return true, nil }
 	m.services.quickSendText = func(_ *tmux.Driver, _ string, text string) (tmux.SendResult, error) {
@@ -70,8 +158,8 @@ func TestQuickEnterAcceptsBurstOnSameBar(t *testing.T) {
 			t.Fatalf("delivered %q, want five distinct prompts in order", delivered)
 		}
 	}
-	if m.quick() != nil {
-		t.Fatal("final completion did not close the untouched bar")
+	if m.quick() == nil || m.quick().Input.Value() != "" {
+		t.Fatal("the bar should stay open and empty after the burst")
 	}
 }
 
@@ -83,9 +171,7 @@ func TestQuickRefusedImagesStayOffANewerPrompt(t *testing.T) {
 	m.openQuickMode()
 	q := m.quick()
 	imagePath := filepath.Join(t.TempDir(), "first.png")
-	if err := os.WriteFile(imagePath, []byte("png"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(imagePath, []byte("png"), 0o600))
 	images := []composer.Attachment{{ID: 1, Path: imagePath}}
 	q.Input.SetValue("first " + composer.Token(1))
 	q.Attachments = images
@@ -116,9 +202,7 @@ func TestQuickSpawnThenSessionSendKeepsPromptsSeparate(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	createSession(t, m, "target", t.TempDir(), "")
-	if err := m.services.store.CreateGroup("spawn-here", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("spawn-here", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "spawn-here")
 	m.openQuickMode()

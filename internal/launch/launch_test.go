@@ -1,7 +1,9 @@
 package launch
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,25 +52,25 @@ func TestPromptInjectsDirectiveOnlyForAutoNamedWithPrompt(t *testing.T) {
 }
 
 func TestWithPromptComposesPerToolStyle(t *testing.T) {
-	flagged := config.Tool{Command: "opencode", PromptFlag: "--prompt"}
+	flagged := config.CLI{Command: "opencode", PromptFlag: "--prompt"}
 	if got := WithPrompt(flagged, flagged.Command, "do it"); got != "opencode --prompt 'do it'" {
 		t.Fatalf("flagged compose = %q", got)
 	}
-	bare := config.Tool{Command: "cat"}
+	bare := config.CLI{Command: "cat"}
 	if got := WithPrompt(bare, bare.Command, "do it"); got != "cat 'do it'" {
 		t.Fatalf("bare compose = %q", got)
 	}
 	if got := WithPrompt(bare, bare.Command, ""); got != "cat" {
 		t.Fatalf("empty prompt should leave the command untouched, got %q", got)
 	}
-	sent := config.Tool{Command: "hermes --cli", PromptMode: "send"}
+	sent := config.CLI{Command: "hermes --cli", PromptMode: "send"}
 	if got := WithPrompt(sent, sent.Command, "do it"); got != sent.Command {
 		t.Fatalf("send-mode prompt changed launch command to %q", got)
 	}
 }
 
 func TestAssembleRoutesPromptAndDirective(t *testing.T) {
-	flagged := config.Tool{Command: "claude", PromptFlag: "-p", SessionIDFlag: "--session-id"}
+	flagged := config.CLI{Command: "claude", PromptFlag: "-p", SessionIDFlag: "--session-id"}
 	plan := Assemble("claude", flagged, "build the api", true, true)
 	if !strings.HasPrefix(plan.Command, "claude -p '"+RenameDirective) {
 		t.Fatalf("auto-named flagged command = %q", plan.Command)
@@ -85,7 +87,7 @@ func TestAssembleRoutesPromptAndDirective(t *testing.T) {
 		t.Fatalf("slash-command launch should defer the directive, got %v", deferred.PendingInputs)
 	}
 
-	sent := config.Tool{Command: "hermes", PromptMode: "send"}
+	sent := config.CLI{Command: "hermes", PromptMode: "send"}
 	typed := Assemble("hermes", sent, "build the api", false, true)
 	if typed.Command != "hermes" {
 		t.Fatalf("send-mode command = %q", typed.Command)
@@ -106,7 +108,7 @@ func TestAssembleNotesCoordinationOnlyForToolsWithoutMCP(t *testing.T) {
 		{proactive: true, note: ProactiveCoordinationNote},
 		{proactive: false, note: OnRequestCoordinationNote},
 	} {
-		noClient := config.Tool{Command: "pi", PromptFlag: "-p"}
+		noClient := config.CLI{Command: "pi", PromptFlag: "-p"}
 		carried := Assemble("pi", noClient, "build the api", false, mode.proactive)
 		if !strings.Contains(carried.Command, mode.note) {
 			t.Fatalf("a tool with no MCP client should be pointed at the subcommands, got %q", carried.Command)
@@ -115,12 +117,12 @@ func TestAssembleNotesCoordinationOnlyForToolsWithoutMCP(t *testing.T) {
 			t.Fatalf("a note the prompt carried needs no pending input, got %v", carried.PendingInputs)
 		}
 
-		withClient := config.Tool{Command: "claude", PromptFlag: "-p"}
+		withClient := config.CLI{Command: "claude", PromptFlag: "-p"}
 		if plan := Assemble("claude", withClient, "build the api", false, mode.proactive); strings.Contains(plan.Command, mode.note) {
 			t.Fatalf("a tool whose MCP tool descriptions say this already must not repeat it, got %q", plan.Command)
 		}
 
-		commandCode := Assemble("command-code", config.Tool{Command: "cmd"}, "build the api", false, mode.proactive)
+		commandCode := Assemble("command-code", config.CLI{Command: "cmd"}, "build the api", false, mode.proactive)
 		if strings.Contains(commandCode.Command, mode.note) {
 			t.Fatalf("command-code registers MCP on spawn, so it must not get the subcommand note, got %q", commandCode.Command)
 		}
@@ -142,7 +144,7 @@ func TestAssembleNotesCoordinationOnlyForToolsWithoutMCP(t *testing.T) {
 }
 
 func TestReviveCommandResumesTheConversationItHeld(t *testing.T) {
-	full := config.Tool{
+	full := config.CLI{
 		Command:           "claude",
 		ReviveCommand:     "claude --continue",
 		ResumeByIDCommand: "claude --resume {id}",
@@ -151,7 +153,7 @@ func TestReviveCommandResumesTheConversationItHeld(t *testing.T) {
 	picker.ResumePickerCommand = "claude --resume"
 	for _, tc := range []struct {
 		name           string
-		tool           config.Tool
+		tool           config.CLI
 		agentSessionID string
 		want           string
 	}{
@@ -159,7 +161,7 @@ func TestReviveCommandResumesTheConversationItHeld(t *testing.T) {
 		{"no captured id falls back to the newest one", full, "", "claude --continue"},
 		{"no captured id with a picker opens it", picker, "", "claude --resume"},
 		{"a captured id wins over the picker", picker, "abc-123", "claude --resume 'abc-123'"},
-		{"a tool with no revive of its own starts fresh", config.Tool{Command: "pi"}, "abc-123", "pi"},
+		{"a tool with no revive of its own starts fresh", config.CLI{Command: "pi"}, "abc-123", "pi"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := ReviveCommand(tc.tool, tc.agentSessionID); got != tc.want {
@@ -173,7 +175,7 @@ func TestReviveCommandResumesTheConversationItHeld(t *testing.T) {
 // ours to trust. Spliced raw it would need no quote to break out of: a
 // semicolon ends the resume command and starts whatever follows.
 func TestReviveCommandQuotesAnIDThatSpellsAnotherCommand(t *testing.T) {
-	tool := config.Tool{ResumeByIDCommand: "codex resume {id}"}
+	tool := config.CLI{ResumeByIDCommand: "codex resume {id}"}
 	// A POSIX single-quoted string escapes a quote by closing, escaping and
 	// reopening; a PowerShell one escapes it by doubling.
 	closingQuote := `codex resume 'abc'\''; touch pwned; echo '\'''`
@@ -205,7 +207,7 @@ func TestReviveCommandKeepsACapturedIDOutOfTheShell(t *testing.T) {
 	marker := filepath.Join(dir, "pwned")
 	id := `abc; touch ` + marker
 
-	command := ReviveCommand(config.Tool{ResumeByIDCommand: "echo resume {id}"}, id)
+	command := ReviveCommand(config.CLI{ResumeByIDCommand: "echo resume {id}"}, id)
 	driver, err := tmux.NewWithSocket("amrevivequote")
 	if err != nil {
 		t.Fatalf("driver: %v", err)
@@ -219,19 +221,15 @@ func TestReviveCommandKeepsACapturedIDOutOfTheShell(t *testing.T) {
 	t.Cleanup(func() { _ = driver.Kill(sessID) })
 
 	echoed := "resume " + id
-	deadline := time.Now().Add(10 * time.Second)
 	var pane string
-	for time.Now().Before(deadline) {
+	testenv.WaitFor(10*time.Second, func() bool {
 		if _, err := os.Stat(marker); err == nil {
 			pane, _ = driver.CapturePane(sessID)
 			t.Fatalf("the id ran as a shell command: %s was created; pane:\n%s", marker, strings.TrimSpace(pane))
 		}
 		pane, _ = driver.CapturePane(sessID)
-		if strings.Contains(pane, echoed) {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+		return strings.Contains(pane, echoed)
+	})
 	// Echoing the whole id as one argument is what proves the command ran
 	// and the shell read the id as text, rather than nothing having run.
 	if !strings.Contains(pane, echoed) {
@@ -242,7 +240,7 @@ func TestReviveCommandKeepsACapturedIDOutOfTheShell(t *testing.T) {
 func TestEnvironmentCarriesSessionIDAndHooks(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 
-	plain := config.Tool{Command: "cat"}
+	plain := config.CLI{Command: "cat"}
 	command, env, _, err := Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
@@ -257,7 +255,7 @@ func TestEnvironmentCarriesSessionIDAndHooks(t *testing.T) {
 		t.Fatalf("a tool with no MCP style should launch untouched, got %q", command)
 	}
 
-	hooked := config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: "claude"}
+	hooked := config.CLI{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: "claude"}
 	command, env, _, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("Environment hooked: %v", err)
@@ -296,11 +294,9 @@ func skipUntracked(t *testing.T) {
 func TestEnvironmentRefusesACLIOlderThanItsMinimum(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	cli := filepath.Join(t.TempDir(), "old-cli")
-	if err := os.WriteFile(cli, []byte("#!/bin/sh\necho 'old-cli 0.1.0'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(cli, []byte("#!/bin/sh\necho 'old-cli 0.1.0'\n"), 0o755))
 	manager := hooks.NewManager(t.TempDir())
-	tool := config.Tool{Command: cli, MinimumVersion: "9.0.0", MCP: mcpreg.StyleNone}
+	tool := config.CLI{Command: cli, MinimumVersion: "9.0.0", MCP: mcpreg.StyleNone}
 
 	_, _, _, err := Environment(manager, "old", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
 	var outdated config.OutdatedToolError
@@ -312,7 +308,7 @@ func TestEnvironmentRefusesACLIOlderThanItsMinimum(t *testing.T) {
 func TestEnvironmentRunsTheAgentUnderThePIDItExports(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	manager := hooks.NewManager(t.TempDir())
-	probe := config.Tool{Command: "sh -c 'echo $$ $" + hooks.EnvAgentPID + "'", MCP: mcpreg.StyleNone}
+	probe := config.CLI{Command: "sh -c 'echo $$ $" + hooks.EnvAgentPID + "'", MCP: mcpreg.StyleNone}
 	command, _, _, err := Environment(manager, "probe", probe, probe.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
@@ -330,7 +326,7 @@ func TestEnvironmentRunsTheAgentUnderThePIDItExports(t *testing.T) {
 	}
 
 	prompt := "it's \"quoted\" $HOME `date` \\n\nsecond line"
-	echo := config.Tool{Command: `sh -c 'printf "%s" "$1"' sh`, MCP: mcpreg.StyleNone}
+	echo := config.CLI{Command: `sh -c 'printf "%s" "$1"' sh`, MCP: mcpreg.StyleNone}
 	command, _, _, err = Environment(manager, "echo", echo, WithPrompt(echo, echo.Command, prompt), "abcd1234", t.TempDir(), time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
@@ -339,7 +335,7 @@ func TestEnvironmentRunsTheAgentUnderThePIDItExports(t *testing.T) {
 		t.Fatalf("the agent got prompt %q, %v; want %q", out, err, prompt)
 	}
 
-	shell := config.Tool{Command: "", MCP: mcpreg.StyleNone}
+	shell := config.CLI{Command: "", MCP: mcpreg.StyleNone}
 	if command, env, _, err := Environment(manager, "terminal", shell, shell.Command, "abcd1234", t.TempDir(), time.Time{}, nil); err != nil || command != "" || env != nil {
 		t.Fatalf("shell launch = %q, %v, %v; want no command and no env, so tmux keeps its login shell", command, env, err)
 	}
@@ -353,7 +349,7 @@ func TestEnvironmentRunsTheAgentUnderThePIDItExports(t *testing.T) {
 // environment, beside the session's.
 func TestEnvironmentCarriesTheChoicesEnvironment(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
-	tool := config.Tool{Command: "cat", ModelEnv: `PICKED={"model":{model}}`, MCP: mcpreg.StyleNone}.WithChoice(config.Choice{Model: "big"})
+	tool := config.CLI{Command: "cat", ModelEnv: `PICKED={"model":{model}}`, MCP: mcpreg.StyleNone}.WithChoice(config.Choice{Model: "big"})
 	command, env, _, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
@@ -367,7 +363,7 @@ func TestEnvironmentCarriesTheChoicesEnvironment(t *testing.T) {
 // with: 0 for a row's first launch, which leaves agent_launched_at unset.
 func TestEnvironmentNamesTheLaunch(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
-	plain := config.Tool{Command: "cat"}
+	plain := config.CLI{Command: "cat"}
 	_, env, _, err := Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
@@ -390,11 +386,11 @@ func TestEnvironmentExportsTheProfileUnderTheManagersOwn(t *testing.T) {
 	profile := map[string]string{"CLAUDE_CONFIG_DIR": "/home/me/.claude.work", hooks.EnvSessionID: "spoofed"}
 	for _, tool := range []struct {
 		name string
-		tool config.Tool
+		tool config.CLI
 	}{
-		{"plain", config.Tool{Command: "cat"}},
-		{"hooked", config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude}},
-		{"terminal", config.Tool{Shell: true}},
+		{"plain", config.CLI{Command: "cat"}},
+		{"hooked", config.CLI{Command: "cat", StatusSource: hooks.StatusSourceClaude}},
+		{"terminal", config.Tool{}.AsCLI()},
 	} {
 		_, env, _, err := Environment(manager, tool.name, tool.tool, tool.tool.Command, "abcd1234", t.TempDir(), time.Time{}, profile)
 		if err != nil {
@@ -409,13 +405,108 @@ func TestEnvironmentExportsTheProfileUnderTheManagersOwn(t *testing.T) {
 	}
 }
 
+// opencodeShell is the environment the manager runs in.
+func opencodeShell(t *testing.T, shell map[string]string) {
+	t.Helper()
+	for _, name := range []string{"OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CLI_CONFIG_CONTENT",
+		"AGENT_MANAGER_ENV_KEYS", "AGENT_MANAGER_USER_OPENCODE_CONFIG", "AGENT_MANAGER_USER_OPENCODE_CONFIG_CONTENT"} {
+		t.Setenv(name, shell[name])
+	}
+	t.Setenv("OPENCODE_CONFIG_DIR", t.TempDir())
+}
+
+// launchOpencode is what a launch exports, and the file and the inline config
+// OpenCode finds in it, with the manager's own part of each named "ours".
+func launchOpencode(t *testing.T, profile map[string]string, model string) (env map[string]string, file, inline string) {
+	t.Helper()
+	cfg, err := config.Default()
+	testenv.Must(t, err)
+	manager := hooks.NewManager(t.TempDir())
+	tool := cfg.CLIs["opencode"].WithChoice(config.Choice{Model: model})
+	// The version check would run a real opencode.
+	tool.MinimumVersion = ""
+	_, env, _, err = Environment(manager, "opencode", tool, "cat", "abcd1234", t.TempDir(), time.Time{}, profile)
+	testenv.Must(t, err)
+	if file = env["OPENCODE_CONFIG"]; file == filepath.Join(manager.Dir(), "mcp-opencode.json") {
+		file = "ours"
+	}
+	if env["OPENCODE_CONFIG_CONTENT"] == "" {
+		return env, file, ""
+	}
+	var content map[string]any
+	testenv.Must(t, json.Unmarshal([]byte(env["OPENCODE_CONFIG_CONTENT"]), &content))
+	delete(content, "$schema")
+	if servers, _ := content["mcp"].(map[string]any); servers["agent-manager"] != nil {
+		content["mcp"] = "ours"
+	}
+	raw, err := json.Marshal(content)
+	testenv.Must(t, err)
+	return env, file, string(raw)
+}
+
+// OpenCode merges the file OPENCODE_CONFIG names with the config in
+// OPENCODE_CONFIG_CONTENT. A launch adds its model and MCP server to them and
+// keeps what the user has in either, or a model they define there is gone.
+func TestEnvironmentKeepsTheUsersOpencodeConfig(t *testing.T) {
+	const file, inline = "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"
+	const theirs = `{"share":"disabled"}`
+	for _, tc := range []struct {
+		name           string
+		shell, profile map[string]string
+		model          string
+		wantFile       string
+		wantInline     string
+	}{
+		{"nothing of theirs", nil, nil, "", "ours", ""},
+		{"a model", nil, nil, "p/big", "ours", `{"model":"p/big"}`},
+		{"a profile's file", nil, map[string]string{file: "/work.json"}, "", "/work.json", `{"mcp":"ours"}`},
+		{"a profile's file and a model", nil, map[string]string{file: "/work.json"}, "p/big", "/work.json", `{"mcp":"ours","model":"p/big"}`},
+		{"a profile's inline config", nil, map[string]string{inline: theirs}, "", "ours", theirs},
+		{"a profile's inline config and a model", nil, map[string]string{inline: theirs}, "p/big", "ours", `{"model":"p/big","share":"disabled"}`},
+		{"both of a profile's and a model", nil, map[string]string{file: "/work.json", inline: theirs}, "p/big", "/work.json", `{"mcp":"ours","model":"p/big","share":"disabled"}`},
+		{"the shell's file", map[string]string{file: "/shell.json"}, nil, "", "/shell.json", `{"mcp":"ours"}`},
+		{"the shell's inline config", map[string]string{inline: theirs}, nil, "", "ours", theirs},
+		{"both of the shell's and a model", map[string]string{file: "/shell.json", inline: theirs}, nil, "p/big", "/shell.json", `{"mcp":"ours","model":"p/big","share":"disabled"}`},
+		{"the shell's file switched off by a profile", map[string]string{file: "/shell.json"}, map[string]string{file: ""}, "", "ours", ""},
+		{"another session's", map[string]string{file: "/work.json", inline: theirs, "AGENT_MANAGER_ENV_KEYS": file + " " + inline}, nil, "p/big", "ours", `{"model":"p/big"}`},
+		{"a profile's over the shell's", map[string]string{file: "/shell.json", inline: `{"share":"auto"}`}, map[string]string{file: "/work.json", inline: theirs}, "", "/work.json", `{"mcp":"ours","share":"disabled"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opencodeShell(t, tc.shell)
+			if _, gotFile, gotInline := launchOpencode(t, tc.profile, tc.model); gotFile != tc.wantFile || gotInline != tc.wantInline {
+				t.Fatalf("%s = %q, %s = %q; want %q and %q", file, gotFile, inline, gotInline, tc.wantFile, tc.wantInline)
+			}
+		})
+	}
+}
+
+// A session started from inside another gets the config the user's shell has,
+// and nothing the launch around it added.
+func TestEnvironmentInsideASessionHasTheShellsOpencodeConfig(t *testing.T) {
+	opencodeShell(t, map[string]string{"OPENCODE_CONFIG": "/shell.json", "OPENCODE_CONFIG_CONTENT": `{"share":"disabled"}`})
+	for _, tc := range []struct{ model, want string }{
+		{"p/big", `{"mcp":"ours","model":"p/big","share":"disabled"}`},
+		{"p/small", `{"mcp":"ours","model":"p/small","share":"disabled"}`},
+		{"", `{"mcp":"ours","share":"disabled"}`},
+	} {
+		env, file, inline := launchOpencode(t, nil, tc.model)
+		if file != "/shell.json" || inline != tc.want {
+			t.Fatalf("on model %q the launch gives %q and %q, want /shell.json and %q", tc.model, file, inline, tc.want)
+		}
+		for name, value := range env {
+			t.Setenv(name, value)
+		}
+		t.Setenv("AGENT_MANAGER_ENV_KEYS", strings.Join(slices.Collect(maps.Keys(env)), " "))
+	}
+}
+
 func TestEnvironmentWiresTheSessionReport(t *testing.T) {
 	skipUntracked(t)
 	t.Setenv("OPENCODE_CLI_CONFIG_CONTENT", "")
 	t.Setenv("OPENCODE_CONFIG_DIR", t.TempDir())
 	manager := hooks.NewManager(t.TempDir())
 
-	pi := config.Tool{Command: "cat", ModelArgs: "--model {model}", SessionReport: "pi", MCP: mcpreg.StyleNone}.WithChoice(config.Choice{Model: "big"})
+	pi := config.CLI{Command: "cat", ModelArgs: "--model {model}", SessionReport: "pi", MCP: mcpreg.StyleNone}.WithChoice(config.Choice{Model: "big"})
 	command, _, _, err := Environment(manager, "pi", pi, pi.Command+" --session-id abc", "abcd1234", t.TempDir(), time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("Environment pi: %v", err)
@@ -424,7 +515,7 @@ func TestEnvironmentWiresTheSessionReport(t *testing.T) {
 		t.Fatalf("pi command = %q, want %q", command, want)
 	}
 
-	opencode := config.Tool{Command: "cat", SessionReport: "opencode", MCP: mcpreg.StyleNone}
+	opencode := config.CLI{Command: "cat", SessionReport: "opencode", MCP: mcpreg.StyleNone}
 	command, env, _, err := Environment(manager, "opencode", opencode, opencode.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("Environment opencode: %v", err)
@@ -450,7 +541,7 @@ func TestEnvironmentReportsClaudeConversationsThroughItsSettings(t *testing.T) {
 		report string
 		want   bool
 	}{{"claude", true}, {"none", false}} {
-		tool := config.Tool{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: mcpreg.StyleNone, SessionReport: tc.report}
+		tool := config.CLI{Command: "cat", StatusSource: hooks.StatusSourceClaude, MCP: mcpreg.StyleNone, SessionReport: tc.report}
 		if _, _, _, err := Environment(manager, "claude", tool, tool.Command, "abcd1234", t.TempDir(), time.Unix(5, 0), nil); err != nil {
 			t.Fatalf("Environment: %v", err)
 		}
@@ -459,7 +550,7 @@ func TestEnvironmentReportsClaudeConversationsThroughItsSettings(t *testing.T) {
 			t.Fatalf("read settings: %v", err)
 		}
 		want := tc.want && tracksConversations
-		if got := strings.Contains(string(raw), " track-conversation --tool claude --key session_id"); got != want {
+		if got := strings.Contains(string(raw), " track-conversation --tool claude --key session_id --source source"); got != want {
 			t.Fatalf("session_report %q: settings report the conversation = %v, want %v:\n%s", tc.report, got, want, raw)
 		}
 		if !strings.Contains(string(raw), `"`+hooks.EnvLaunch+`": "5000000000"`) {
@@ -481,7 +572,7 @@ func TestEnvironmentSetsGrokTerminalTheme(t *testing.T) {
 				dir = t.TempDir()
 				t.Setenv("GROK_HOME", dir)
 			}
-			grok := config.Tool{Command: "cat", MCP: mcpreg.StyleNone}
+			grok := config.CLI{Command: "cat", MCP: mcpreg.StyleNone}
 			if _, _, _, err := Environment(hooks.NewManager(t.TempDir()), "grok", grok, grok.Command, "abcd1234", t.TempDir(), time.Time{}, nil); err != nil {
 				t.Fatalf("Environment grok: %v", err)
 			}
@@ -499,7 +590,7 @@ func TestEnvironmentSetsGrokTerminalTheme(t *testing.T) {
 func TestEnvironmentKeepsGrokOffTheSharedLeader(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GROK_HOME", "")
-	grok := config.Tool{Command: "cat", MCP: mcpreg.StyleNone}
+	grok := config.CLI{Command: "cat", MCP: mcpreg.StyleNone}
 	manager := hooks.NewManager(t.TempDir())
 	command, _, _, err := Environment(manager, "grok", grok, "cat --resume abc", "abcd1234", t.TempDir(), time.Time{}, nil)
 	if err != nil {
@@ -510,8 +601,20 @@ func TestEnvironmentKeepsGrokOffTheSharedLeader(t *testing.T) {
 	}
 }
 
+func TestCodexLaunchesSkipTheSharedServer(t *testing.T) {
+	codex := config.CLI{Command: "cat", MCP: mcpreg.StyleNone}
+	manager := hooks.NewManager(t.TempDir())
+	command, _, _, err := Environment(manager, "codex", codex, "cat resume abc", "abcd1234", t.TempDir(), time.Time{}, nil)
+	if err != nil {
+		t.Fatalf("Environment codex: %v", err)
+	}
+	if command != agentLaunch(manager, "cat resume abc --no-daemon") {
+		t.Fatalf("codex command = %q, want every launch line to run its own server", command)
+	}
+}
+
 func TestAssembleCarriesTheDirectiveOverAPastedImagePath(t *testing.T) {
-	flagged := config.Tool{Command: "claude", PromptFlag: "-p"}
+	flagged := config.CLI{Command: "claude", PromptFlag: "-p"}
 	prompt := "/var/folders/_b/T/agent-manager-pastes/paste-268.png why is this session working?"
 	plan := Assemble("claude", flagged, prompt, true, true)
 	if len(plan.PendingInputs) != 0 {
@@ -527,10 +630,8 @@ func TestAssembleCarriesTheDirectiveOverAPastedImagePath(t *testing.T) {
 
 func TestMuseLaunchAndRevive(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tool := cfg.Tools["muse"]
+	testenv.Must(t, err)
+	tool := cfg.CLIs["muse"]
 	plan := Assemble("muse", tool, "fix the bug", false, true)
 	// Muse carries the MCP tools, whose descriptions stand in for the note.
 	if !strings.HasPrefix(plan.Command, "muse '") || strings.Contains(plan.Command, ProactiveCoordinationNote) || !strings.Contains(plan.Command, "fix the bug") {
@@ -549,10 +650,8 @@ func TestMuseLaunchAndRevive(t *testing.T) {
 
 func TestAntigravityLaunchAndRevive(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tool := cfg.Tools["antigravity"]
+	testenv.Must(t, err)
+	tool := cfg.CLIs["antigravity"]
 	plan := Assemble("antigravity", tool, "fix the bug", false, true)
 	// agy carries the MCP tools, whose descriptions stand in for the note.
 	if !strings.HasPrefix(plan.Command, "agy -i '") || !strings.Contains(plan.Command, "fix the bug") || strings.Contains(plan.Command, ProactiveCoordinationNote) {
@@ -579,16 +678,14 @@ func TestEnvironmentStartsWithoutMCPWhenRegistrationTimesOut(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GROK_HOME", "")
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "grok"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "grok"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	saved := mcpreg.RegistrationTimeout
 	mcpreg.RegistrationTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { mcpreg.RegistrationTimeout = saved })
 
 	manager := hooks.NewManager(t.TempDir())
-	registering := config.Tool{Command: "cat"}
+	registering := config.CLI{Command: "cat"}
 	command, env, warning, err := Environment(manager, "grok", registering, registering.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
 	if err != nil {
 		t.Fatalf("a registration timeout failed the launch: %v", err)
@@ -600,7 +697,7 @@ func TestEnvironmentStartsWithoutMCPWhenRegistrationTimesOut(t *testing.T) {
 	if env[hooks.EnvSessionID] != "abcd1234" {
 		t.Fatalf("env = %v, want the session id", env)
 	}
-	unregistered := config.Tool{Command: "cat", MCP: mcpreg.StyleNone}
+	unregistered := config.CLI{Command: "cat", MCP: mcpreg.StyleNone}
 	want, _, quiet, err := Environment(manager, "grok", unregistered, unregistered.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
 	if err != nil || quiet != "" {
 		t.Fatalf("Environment without MCP = %q, %v", quiet, err)
@@ -638,17 +735,11 @@ func TestStableExecutableIgnoresAnUnrelatedArgv(t *testing.T) {
 func executableBehindLink(t *testing.T) (exe, link string) {
 	t.Helper()
 	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	dir := t.TempDir()
 	exe = filepath.Join(dir, "0.1.0", "agent-manager"+filepath.Ext(self))
-	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(exe, []byte("binary"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(exe), 0o755))
+	testenv.Must(t, os.WriteFile(exe, []byte("binary"), 0o755))
 	link = filepath.Join(dir, "agent-manager"+filepath.Ext(self))
 	if err := os.Symlink(exe, link); err != nil {
 		t.Skipf("no symlinks here: %v", err)
@@ -658,11 +749,9 @@ func executableBehindLink(t *testing.T) (exe, link string) {
 
 func TestAssembleResumesEveryAgentCLIByID(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range cfg.AgentToolNames() {
-		tool := cfg.Tools[name]
+	testenv.Must(t, err)
+	for _, name := range cfg.CLINames() {
+		tool := cfg.CLIs[name]
 		want := strings.ReplaceAll(tool.ResumeByIDCommand, "{id}", "'conv-1'")
 		if !strings.Contains(tool.ResumeByIDCommand, "{id}") {
 			t.Fatalf("%s has no resume_by_id_command to resume with: %q", name, tool.ResumeByIDCommand)
@@ -679,7 +768,7 @@ func TestAssembleResumesEveryAgentCLIByID(t *testing.T) {
 }
 
 func TestAssembleResumeQueuesTheNotesASlashCommandCannotCarry(t *testing.T) {
-	noClient := config.Tool{Command: "pi", ResumeByIDCommand: "pi --session {id}"}
+	noClient := config.CLI{Command: "pi", ResumeByIDCommand: "pi --session {id}"}
 	named := AssembleResume("pi", noClient, "summarize where we are", "conv-1", true, true)
 	if len(named.PendingInputs) != 1 || !strings.Contains(named.PendingInputs[0], RenameDirective) || !strings.Contains(named.PendingInputs[0], ProactiveCoordinationNote) {
 		t.Fatalf("an auto-named prompted resume should carry its notes, got %q", named.PendingInputs)
