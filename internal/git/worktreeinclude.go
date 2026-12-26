@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -16,6 +17,9 @@ import (
 // includeFile is Claude Code's convention, so one list serves every tool:
 // https://code.claude.com/docs/en/worktrees
 const includeFile = ".worktreeinclude"
+
+// submoduleMode is the file mode git gives a submodule's entry in the index.
+const submoduleMode = "160000"
 
 // copyIncluded copies the untracked files the main checkout's
 // .worktreeinclude lists into the new worktree at dest. Only files the new
@@ -41,18 +45,36 @@ func (d *Driver) copyIncluded(root, dest string) error {
 	if err != nil {
 		return err
 	}
-	files = slices.DeleteFunc(files, func(file string) bool { return behindSymlink(dest, file) })
+	files, err = d.dropBlocked(dest, files)
+	if err != nil {
+		return err
+	}
 	files, err = d.ignoredPaths(dest, files)
 	if err != nil {
 		return err
 	}
+	checkout, err := os.OpenRoot(main)
+	if err != nil {
+		return err
+	}
+	defer checkout.Close()
+	included := map[string]bool{}
 	for _, file := range files {
-		name := filepath.FromSlash(file)
-		if err := copyNew(main, dest, name); err != nil {
-			return fmt.Errorf("copy %s listed in %s: %w", file, includeFile, err)
+		included[file] = true
+	}
+	links := map[string]string{}
+	var others []string
+	for _, file := range files {
+		if target := innerLink(checkout, included, file); target != "" {
+			links[file] = target
+		} else {
+			others = append(others, file)
 		}
 	}
-	return nil
+	if err := copyAll(main, dest, others); err != nil {
+		return err
+	}
+	return copyLinks(main, dest, links)
 }
 
 // mainCheckout is the repo's main worktree, or root itself where git names
@@ -170,16 +192,125 @@ func splitNul(out string) []string {
 	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 })
 }
 
-// behindSymlink reports whether a directory on file's path is a symlink in
-// dest. git check-ignore refuses such a path, and a copy would follow it.
-func behindSymlink(dest, file string) bool {
-	for dir := path.Dir(file); dir != "."; dir = path.Dir(dir) {
-		info, err := os.Lstat(filepath.Join(dest, filepath.FromSlash(dir)))
-		if err == nil && info.Mode()&fs.ModeSymlink != 0 {
-			return true
+// dropBlocked leaves out files whose path leads through a symlink, a plain
+// file or a submodule in dest: git check-ignore refuses its whole list over
+// one of them, and a copy would follow the symlink or find no directory.
+func (d *Driver) dropBlocked(dest string, files []string) ([]string, error) {
+	tracked, err := d.run(dest, "ls-files", "-z", "--stage")
+	if err != nil {
+		return nil, err
+	}
+	submodules := map[string]bool{}
+	for _, entry := range splitNul(tracked) {
+		if mode, name, _ := strings.Cut(entry, "\t"); strings.HasPrefix(mode, submoduleMode) {
+			submodules[name] = true
 		}
 	}
-	return false
+	return slices.DeleteFunc(files, func(file string) bool {
+		for dir := path.Dir(file); dir != "."; dir = path.Dir(dir) {
+			info, err := os.Lstat(filepath.Join(dest, filepath.FromSlash(dir)))
+			if submodules[dir] || (err == nil && !info.IsDir()) {
+				return true
+			}
+		}
+		return false
+	}), nil
+}
+
+// innerLink returns the target of a symlink that leads to something in the
+// checkout, and "" for any other file.
+func innerLink(checkout *os.Root, included map[string]bool, file string) string {
+	target, err := os.Readlink(filepath.Join(checkout.Name(), filepath.FromSlash(file)))
+	if err != nil {
+		return ""
+	}
+	// Another included file comes along by itself, wherever it leads.
+	if included[path.Join(path.Dir(file), filepath.ToSlash(target))] {
+		return target
+	}
+	// Unlike os.Stat, a Root follows no symlink out of the checkout.
+	if _, err := checkout.Stat(file); err != nil {
+		return ""
+	}
+	return target
+}
+
+// copyLinks makes each link again in dest once its target is there, and copies
+// the file it leads to where that never happens. node_modules needs the links:
+// a program started through one loads its files from beside the target.
+func copyLinks(main, dest string, links map[string]string) error {
+	worktree, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer worktree.Close()
+	for len(links) > 0 {
+		before := len(links)
+		var ends []string
+		for _, file := range slices.Sorted(maps.Keys(links)) {
+			target := links[file]
+			linked, err := linkNew(worktree, file, target)
+			if err != nil {
+				return fmt.Errorf("link %s listed in %s: %w", file, includeFile, err)
+			}
+			if linked {
+				delete(links, file)
+				continue
+			}
+			// A link to another listed link waits, since a copy can still take that one's place.
+			if _, waits := links[path.Join(path.Dir(file), filepath.ToSlash(target))]; !waits {
+				ends = append(ends, file)
+			}
+		}
+		// A new link can complete the path of one tried before it.
+		if len(links) < before {
+			continue
+		}
+		if err := copyAll(main, dest, ends); err != nil {
+			return err
+		}
+		for _, file := range ends {
+			if _, err := worktree.Lstat(file); err == nil {
+				delete(links, file)
+			}
+		}
+		// A copy can complete a path too. Without one, what is left leads to
+		// a missing directory or to each other, which copyNew reports.
+		if len(links) == before {
+			return copyAll(main, dest, slices.Sorted(maps.Keys(links)))
+		}
+	}
+	return nil
+}
+
+// linkNew makes one link in the worktree, and reports false when its target
+// is not there or the system refuses links, as Windows does to a user without
+// that right.
+func linkNew(worktree *os.Root, file, target string) (bool, error) {
+	dir := filepath.Dir(file)
+	if _, err := worktree.Stat(filepath.Join(dir, target)); err != nil {
+		return false, nil
+	}
+	if err := worktree.MkdirAll(dir, 0o755); err != nil {
+		return false, err
+	}
+	if err := worktree.Symlink(target, file); err != nil {
+		return false, nil
+	}
+	// Join drops a ".." along with the symlink before it. The link follows both.
+	if _, err := worktree.Stat(file); err != nil {
+		return false, worktree.Remove(file)
+	}
+	return true, nil
+}
+
+func copyAll(main, dest string, files []string) error {
+	for _, file := range files {
+		if err := copyNew(main, dest, filepath.FromSlash(file)); err != nil {
+			return fmt.Errorf("copy %s listed in %s: %w", file, includeFile, err)
+		}
+	}
+	return nil
 }
 
 // copyNew copies one regular file. A file already in the worktree, such as

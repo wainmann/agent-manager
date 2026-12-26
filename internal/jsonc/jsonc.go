@@ -2,6 +2,8 @@
 // and trailing commas, into plain JSON.
 package jsonc
 
+import "errors"
+
 // StripComments blanks the // and /* */ comments, leaving strings and line
 // numbers as they were. A /* that never closes runs to the end, and closed is
 // false.
@@ -72,4 +74,15 @@ func StripTrailingCommas(data []byte) []byte {
 		}
 	}
 	return out
+}
+
+// Plain takes out the comments and trailing commas that CLIs accept in their
+// configs. A comment that never closes is refused, since callers write the
+// result back without it.
+func Plain(data []byte) ([]byte, error) {
+	plain, closed := StripComments(data)
+	if !closed {
+		return nil, errors.New("a /* comment never closes")
+	}
+	return StripTrailingCommas(plain), nil
 }

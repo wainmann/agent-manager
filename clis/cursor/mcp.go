@@ -49,7 +49,7 @@ func register(ctx context.Context, exe string) error {
 	case err != nil:
 		return err
 	default:
-		plain, err := plainJSON(data)
+		plain, err := jsonc.Plain(data)
 		if err != nil {
 			return fmt.Errorf("cursor mcp %s: %w", path, err)
 		}
@@ -95,16 +95,6 @@ func register(ctx context.Context, exe string) error {
 	}
 	// Enable on every launch so a server the user turned off comes back.
 	return enableServer(ctx)
-}
-
-// plainJSON accepts the comments and trailing commas in Cursor's mcp.json. An
-// unclosed comment is refused, since register writes the file back without it.
-func plainJSON(data []byte) ([]byte, error) {
-	plain, closed := jsonc.StripComments(data)
-	if !closed {
-		return nil, errors.New("a /* comment never closes")
-	}
-	return jsonc.StripTrailingCommas(plain), nil
 }
 
 func enableServer(ctx context.Context) error {

@@ -321,13 +321,13 @@ func (m *Model) choiceEnv() string {
 
 // followChoiceEnv looks again once the environment moved, whatever moved it:
 // a key, a click, another group, or the group's default edited elsewhere. It
-// also looks again when its profile is edited or removed, and when a choice
-// started for a connection comes back to this machine, whose remembered pick
-// that choice left out.
+// also looks again when its profile is edited or removed, and when the target
+// moves onto a connection or off one, since only a choice for this machine
+// starts on the pick remembered here.
 func (m *Model) followChoiceEnv() tea.Cmd {
 	env := m.choiceEnv()
-	cameBack := m.ledger.spawner.ChoiceRemote && m.spawnHost().ChoiceRemoteHost() == ""
-	if env == m.ledger.spawner.ChoiceEnv && m.workspace.envStamps[env] == m.ledger.spawner.ChoiceEnvStamp && !cameBack {
+	remote := m.spawnHost().ChoiceRemoteHost() != ""
+	if env == m.ledger.spawner.ChoiceEnv && m.workspace.envStamps[env] == m.ledger.spawner.ChoiceEnvStamp && remote == m.ledger.spawner.ChoiceRemote {
 		return nil
 	}
 	if m.form() != nil {

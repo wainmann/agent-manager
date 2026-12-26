@@ -24,7 +24,7 @@ default_status = "idle"
 activity_cutoff = "(?m)^❯"
 turn_end = "^[✻✳✶✽✢·✦✧+*] \\S+ for \\d.*$"
 # the effort badge sits right-aligned above the composer while a prompt is typed
-chrome_line = "^\\s*[─q]{4,}.*$|^[\\s─q]*$|^\\s*✔ Update installed · .*$|^\\s*new task\\? /clear to save .*$|^\\s*(?:[○◐●◉◈]|effort:) \\S+ · /effort$|^\\s*(?:✦|effort:) ultracode · "
+chrome_line = "^\\s*[─q]{4,}.*$|^[\\s─q]*$|^\\s*✔ Update installed · .*$|^\\s*tmux focus-events off · .*$|^\\s*new task\\? /clear to save .*$|^\\s*(?:[○◐●◉◈]|effort:) \\S+ · /effort$|^\\s*(?:✦|effort:) ultracode · "
 # a prompt echo or queued message owns its wrapped rows and the send-now
 # hint; the spinner owns the tip, effort badge and notices drawn under it;
 # the welcome logo owns the version, model and directory beside it

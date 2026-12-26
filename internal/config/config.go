@@ -189,7 +189,8 @@ type CLI struct {
 	ProfileArgs string `toml:"profile_args"`
 	// ModelEnv carries the model in the environment instead, as NAME=VALUE
 	// with {model} written as a JSON string, for a CLI whose interactive
-	// command takes no model flag.
+	// command takes no model flag. VALUE is a JSON object, which a launch
+	// merges into the one the user keeps in NAME.
 	ModelEnv string `toml:"model_env"`
 	// Env is the environment WithChoice gives every launch line.
 	Env map[string]string `toml:"-"`

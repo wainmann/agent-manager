@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -34,10 +35,17 @@ func runFake(name string, fakes map[string]func() error) error {
 // profile starts a process that fails.
 func Models(t *testing.T, read catalog.Reader, fake string, args ...string) (catalog.Catalog, error) {
 	t.Helper()
+	return ModelsUnder(t, read, fake, nil, args...)
+}
+
+// ModelsUnder is Models under a profile that also sets vars.
+func ModelsUnder(t *testing.T, read catalog.Reader, fake string, vars map[string]string, args ...string) (catalog.Catalog, error) {
+	t.Helper()
 	testdata, err := filepath.Abs(filepath.Join("testdata", "models"))
 	testenv.Must(t, err)
 	t.Setenv(fakeVar, "no profile")
 	profile := map[string]string{fakeVar: fake, testdataVar: testdata}
+	maps.Copy(profile, vars)
 	return catalog.Fetch(context.Background(), read, strings.Join(append([]string{os.Args[0]}, args...), " "), t.TempDir(), profile)
 }
 

@@ -182,7 +182,10 @@ func (r *runtime) resumable(req resumeRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	env := agentsession.Env(launch.Variables(profile, req.tool))
+	env, err := launch.Variables(profile, req.tool)
+	if err != nil {
+		return "", err
+	}
 	saved, err := req.tool.HasSaved(req.toolName, resume, agentsession.Launch{Cwd: req.dir, Env: env, Profile: req.profile})
 	if errors.Is(err, agentsession.ErrNoStore) {
 		return resume, nil

@@ -1,8 +1,10 @@
 package opencode
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -19,6 +21,14 @@ var fakes = map[string]func() error{
 			return err
 		}
 		os.Exit(1)
+		return nil
+	},
+	"opencode-config": func() error {
+		for _, row := range [][2]string{{"file/", configFileVar}, {"inline/", configContentVar}} {
+			if value := os.Getenv(row[1]); value != "" {
+				fmt.Println(row[0] + value)
+			}
+		}
 		return nil
 	},
 	"opencode-settling": func() error {
@@ -60,6 +70,32 @@ func TestOpencodeIsAskedAgainWhileItsServerSettles(t *testing.T) {
 	cat, err := clitest.Models(t, readModels, "opencode-settling")
 	if err != nil || len(cat.Models) != 10 {
 		t.Fatalf("Fetch = %d models, %v; want the list from the second ask", len(cat.Models), err)
+	}
+}
+
+// A launch exports a config into its session. A list asked for from inside
+// that session is for another one, which starts with what the user's shell has.
+func TestOpencodeIsAskedWithoutTheCallersOwnSessionConfig(t *testing.T) {
+	const both = "OPENCODE_CONFIG OPENCODE_CONFIG_CONTENT"
+	t.Setenv("OPENCODE_CONFIG", "mine")
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "mine")
+	t.Setenv("AGENT_MANAGER_USER_OPENCODE_CONFIG_CONTENT", "")
+	for _, tc := range []struct {
+		name, exported, shells string
+		profile                map[string]string
+		want                   []catalog.Model
+	}{
+		{"from a shell", "", "", nil, []catalog.Model{{ID: "file/mine"}, {ID: "inline/mine"}}},
+		{"from a session", both, "", nil, nil},
+		{"from a session, with a file in the shell", both, "theirs", nil, []catalog.Model{{ID: "file/theirs"}}},
+		{"from a session, under a profile", both, "theirs", map[string]string{"OPENCODE_CONFIG": "work"}, []catalog.Model{{ID: "file/work"}}},
+	} {
+		t.Setenv("AGENT_MANAGER_ENV_KEYS", tc.exported)
+		t.Setenv("AGENT_MANAGER_USER_OPENCODE_CONFIG", tc.shells)
+		cat, err := clitest.ModelsUnder(t, readModels, "opencode-config", tc.profile)
+		if err != nil || !reflect.DeepEqual(cat.Models, tc.want) {
+			t.Errorf("%s: %+v, %v; want %+v", tc.name, cat.Models, err, tc.want)
+		}
 	}
 }
 
