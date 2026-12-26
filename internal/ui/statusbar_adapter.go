@@ -2,7 +2,9 @@ package ui
 
 import (
 	"strings"
+	"time"
 
+	"github.com/YoanWai/agent-manager/internal/config"
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
 	uistatusbar "github.com/YoanWai/agent-manager/internal/ui/statusbar"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
@@ -10,13 +12,19 @@ import (
 )
 
 // errBar is what the manager last put on the status bar: the text, the run
-// that named it an outcome or a warning, and the poll baseline that ages it
-// out. Only reportDone and reportWarn set those runs; any later text alone
-// leaves them behind, so a message says it worked or reads as a failure.
+// that named it an outcome or a warning, and when a refresh first found it
+// there, which ages it out. Only reportDone and reportWarn set those runs;
+// any later text alone leaves them behind, so a message says it worked or
+// reads as a failure.
 type errBar struct {
 	text, done, warn, shown string
-	age                     int
+	shownAt                 time.Time
 }
+
+// statusLineLife is measured in time, not refreshes: every finished effect
+// asks for a pass, so an action that queues saves beside its report would
+// clear the line in milliseconds (#1118).
+const statusLineLife = 2 * config.PollInterval
 
 func (e errBar) kind() uistatusbar.Kind {
 	switch {
@@ -46,20 +54,18 @@ func (m *Model) reportWarn(text string) { m.errBar = errBar{text: text, warn: te
 
 type errMsg struct{ err error }
 
-// ageError counts one poll against the message. Text that just changed
-// starts over, and text that survived two ticks clears, so a transient
-// message self-dismisses without a timer per callsite.
+// ageError runs on every refresh. Text that just changed starts over, and
+// text clears on the first refresh once it has been up statusLineLife, so a
+// transient message self-dismisses without a timer per callsite.
 func (m *Model) ageError() {
 	e := &m.errBar
 	switch {
 	case e.text == "":
 		*e = errBar{}
 	case e.text != e.shown:
-		e.shown, e.age = e.text, 0
-	default:
-		if e.age++; e.age >= 2 {
-			*e = errBar{}
-		}
+		e.shown, e.shownAt = e.text, m.services.now()
+	case m.services.now().Sub(e.shownAt) >= statusLineLife:
+		*e = errBar{}
 	}
 }
 
