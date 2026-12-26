@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/config"
@@ -28,6 +29,7 @@ type Session struct {
 	Branch         string `json:"branch,omitempty" jsonschema:"branch of the worktree Agent Manager created for this session, when it has one"`
 	Environment    string `json:"environment,omitempty" jsonschema:"environment profile the session launches under, when it has one"`
 	AgentSessionID string `json:"agent_session_id,omitempty" jsonschema:"the agent CLI's own id for the conversation this session holds, once known"`
+	CreatedAt      string `json:"created_at" jsonschema:"RFC3339 time the session was created"`
 	SpawnedBy      string `json:"spawned_by,omitempty" jsonschema:"id of the session that created this Manager session, when recorded"`
 	Self           bool   `json:"self" jsonschema:"whether this row is the calling session itself"`
 	Warning        string `json:"warning,omitempty" jsonschema:"set when the session started without the agent-manager tools because registering them timed out; it registers again on the next launch"`
@@ -123,6 +125,7 @@ func sessionRow(sess store.Session, running, self bool, path string) Session {
 		Branch:         sess.WorktreeBranch,
 		Environment:    sess.Environment,
 		AgentSessionID: sess.AgentSessionID,
+		CreatedAt:      sess.CreatedAt.Format(time.RFC3339),
 		SpawnedBy:      sess.SpawnedBy,
 		Self:           self,
 	}
