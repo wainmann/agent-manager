@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/atomicfile"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -159,9 +161,7 @@ func TestCheckFetchesStableCatalogAndFindsLatest(t *testing.T) {
 	defer swapReleasesURL(server.URL)()
 
 	result, err := Check(context.Background(), t.TempDir(), "v0.8.0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if result.Latest != "v0.11.0" || len(result.Releases) != 2 {
 		t.Fatalf("unexpected result: %+v", result)
 	}
@@ -416,9 +416,7 @@ func TestCatalogFromAnotherParserIsRefetchedWithoutItsETag(t *testing.T) {
 		Pages:     []releasePage{{URL: server.URL, ETag: `"other-parser"`, Releases: other}},
 		Releases:  other,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	seedFile(t, dir, cacheFile, string(stale))
 	if got := Cached(dir, "v0.39.0"); got.Latest != "v0.40.0" {
 		t.Fatalf("another parser's releases still paint: %+v", got)
@@ -558,17 +556,13 @@ func seedCache(t *testing.T, dir string, value cache) {
 	t.Helper()
 	value.Parser = catalogParser
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	seedFile(t, dir, cacheFile, string(raw))
 }
 
 func seedFile(t *testing.T, dir, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 }
 
 const legacyCatalogJSON = `{
@@ -753,9 +747,7 @@ func TestCatalogCarriesHighlightsThroughTheCache(t *testing.T) {
 	wantHighlights := []Highlight{{Text: "The list can take the whole terminal"}}
 	wantThanks := []Thanks{{Handle: "@pandysp", Group: ThanksBuilt, Text: "asked for full screen in #357"}}
 	fetched, err := Check(context.Background(), dir, "v0.33.0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got := fetched.Releases[0].Highlights; !slices.Equal(got, wantHighlights) {
 		t.Fatalf("fetched highlights = %+v, want %+v", got, wantHighlights)
 	}
@@ -925,9 +917,7 @@ func TestCatalogFileWinsOverTheLegacyFile(t *testing.T) {
 	seedCache(t, dir, cache{CheckedAt: time.Now(), Releases: []Release{testRelease("v0.41.0", "from the catalog")}})
 	seedFile(t, dir, legacyCacheFile, legacyCatalogJSON)
 	catalogBytes, err := os.ReadFile(filepath.Join(dir, cacheFile))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 
 	if got := Cached(dir, "v0.39.0"); got.Latest != "v0.41.0" || len(got.Releases) != 1 {
 		t.Fatalf("Cached read the legacy file: %+v", got)

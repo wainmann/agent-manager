@@ -19,6 +19,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSessionLayoutDefaultsToSplit(t *testing.T) {
@@ -27,9 +29,7 @@ func TestSessionLayoutDefaultsToSplit(t *testing.T) {
 	if m.prefs.fullLayout {
 		t.Fatal("split should be the default sessions layout")
 	}
-	if err := m.services.store.SetSetting(uisettings.SessionLayoutSetting, "full"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(uisettings.SessionLayoutSetting, "full"))
 	if !storedFlag(t, m, uisettings.SessionLayoutSetting) {
 		t.Fatal("stored full choice should turn the full layout on")
 	}
@@ -41,11 +41,9 @@ func TestSettingsTogglesSessionLayout(t *testing.T) {
 	if m.settingsCard().State().FullLayout {
 		t.Fatal("settings should open on split by default")
 	}
-	for m.settingsCard().State().Field != uisettings.FieldSessionLayout {
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
-	}
+	m.walkToSetting(t, uisettings.FieldSessionLayout)
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 	if chosen, err := m.services.store.Setting(uisettings.SessionLayoutSetting); err != nil || chosen != "full" {
 		t.Fatalf("want stored full, got %q err %v", chosen, err)
@@ -71,15 +69,12 @@ func TestSettingsToggleChromeIndependently(t *testing.T) {
 			if m.settingsCard().State().HideHeader || m.settingsCard().State().HideStats {
 				t.Fatal("header and stats should show by default")
 			}
+			m.walkToSetting(t, tc.field)
 			settings := ansi.Strip(m.viewSettings())
 			for _, want := range []string{"header", "computer stats"} {
 				if !strings.Contains(settings, want) {
 					t.Fatalf("settings missing %q:\n%s", want, settings)
 				}
-			}
-
-			for m.settingsCard().State().Field != tc.field {
-				m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
 			}
 			m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
 			settings = ansi.Strip(m.viewSettings())
@@ -111,7 +106,7 @@ func TestSettingsToggleChromeIndependently(t *testing.T) {
 					t.Fatalf("settings missing %s row:\n%s", row.label, settings)
 				}
 			}
-			m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+			m.escSettings()
 			m.drainEffects(t)
 
 			if m.prefs.hideHeader != tc.hideHeader || m.prefs.hideStats != tc.hideStats {

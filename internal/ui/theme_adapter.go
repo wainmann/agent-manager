@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os"
+	"slices"
 	"strconv"
 
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -14,13 +15,12 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// hostPalette is the host terminal's 16 standard colors, read once at
-// startup before the TUI owns the terminal.
+// hostPalette is the latest immutable snapshot of the host terminal colors.
 var hostPalette []string
 
 // SetHostPalette records the host terminal's 16 standard colors for every
 // pane theme published after it.
-func SetHostPalette(palette []string) { hostPalette = palette }
+func SetHostPalette(palette []string) { hostPalette = slices.Clone(palette) }
 
 // paneTheme is the backdrop and text color an agent pane sits on: the
 // theme's own, the same colors the terminal is set to and the capture is
@@ -112,7 +112,7 @@ func padRight(s string, width int) string {
 // inboxBadge marks a session another agent has messages waiting for, in
 // the manager's own accent so it cannot be read as a state the agent is in.
 func inboxBadge(g presentation.GlyphSet, count int) string {
-	return uitheme.InboxBadgeStyle().Render(g.InboxGlyph + strconv.Itoa(count))
+	return uitheme.InboxBadgeStyle().Render(g.InboxGlyph + " " + strconv.Itoa(count))
 }
 
 // afterTurnGlyph makes a requested archive or kill visible while the agent
@@ -147,6 +147,8 @@ func (m *Model) glyphs() presentation.GlyphSet {
 
 type preferences struct {
 	glyphMode presentation.GlyphMode
+	// agentIcons mirrors the persisted agent icons row.
+	agentIcons bool
 	// focusOnEnter mirrors the persisted focus-key setting; the footer
 	// reads it every frame, so it lives here instead of the store.
 	focusOnEnter bool

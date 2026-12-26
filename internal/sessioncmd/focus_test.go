@@ -5,6 +5,8 @@ import (
 	"net"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // fakeFocusManager answers one request on the harness server's endpoint
@@ -12,9 +14,7 @@ import (
 func fakeFocusManager(t *testing.T, h *sessionHarness, reply focusAnswer) <-chan FocusRequest {
 	t.Helper()
 	listener, err := net.Listen("unix", h.driver.FocusEndpoint()+".4242")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { listener.Close() })
 	requests := make(chan FocusRequest, 1)
 	go func() {

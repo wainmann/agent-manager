@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func message(body string, at time.Time) InboxMessage {
@@ -462,32 +464,24 @@ func TestClaimPollerHoldsForOneManagerAtATime(t *testing.T) {
 	const first, second = "/tmp/first/agentmgr", "/tmp/second/agentmgr"
 
 	holder, err := st.ClaimPoller(first, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if holder != first {
 		t.Fatalf("holder of an unclaimed store = %q, want %q", holder, first)
 	}
 
 	holder, err = st.ClaimPoller(second, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if holder != first {
 		t.Fatalf("holder = %q, want the awake %q to keep it", holder, first)
 	}
 
 	holder, err = st.ClaimPoller(second, now.Add(2*PollerHeartbeatStale))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if holder != second {
 		t.Fatalf("holder = %q, want %q once the first stopped stamping", holder, second)
 	}
 	stamp, err := st.Setting(PollerHeartbeatKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stamp == "" {
 		t.Fatal("a claim should stamp the heartbeat its readers wait on")
 	}
@@ -499,14 +493,10 @@ func TestClaimPollerHoldsForOneManagerAtATime(t *testing.T) {
 func TestClaimPollerSettlesOneHolderUnderARace(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "race.db")
 	first, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer first.Close()
 	second, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer second.Close()
 
 	now := time.Now()
@@ -528,18 +518,14 @@ func TestClaimPollerSettlesOneHolderUnderARace(t *testing.T) {
 
 	seen := make([]string, 0, 2)
 	for range 2 {
-		if err := <-errs; err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, <-errs)
 		seen = append(seen, <-holders)
 	}
 	if seen[0] != seen[1] {
 		t.Fatalf("the two managers came away with different holders: %q and %q", seen[0], seen[1])
 	}
 	stored, err := first.Setting(PollerSocketKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stored != seen[0] {
 		t.Fatalf("stored holder = %q, want the one both managers read, %q", stored, seen[0])
 	}

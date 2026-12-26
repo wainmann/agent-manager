@@ -6,6 +6,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/ui/rail"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestRowLegendReadsTheRowRootPasses(t *testing.T) {
@@ -125,9 +127,7 @@ func TestRemoteLegendOffersCopyOnAgentsAndShells(t *testing.T) {
 func TestRemoteLegendOffersMoveOnAnAgentOnly(t *testing.T) {
 	model := rail.New(nil)
 	remapped, err := keybind.Parse("M")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for key, keys := range map[string]keybind.Table{
 		"m": keybind.DefaultList(),
 		"M": keybind.DefaultList().With(keybind.Move, keybind.Keys(remapped)),

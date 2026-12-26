@@ -33,12 +33,8 @@ func TestFocusWatchForwardDistinguishesUnavailableFromAdmitted(t *testing.T) {
 	}
 	t.Cleanup(func() { driver.Kill(id) })
 	watch.SetFocus(id)
-	deadline := time.Now().Add(5 * time.Second)
-	for !watch.Serving(id) {
-		if time.Now().After(deadline) {
-			t.Fatal("control client never served the session")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return watch.Serving(id) }) {
+		t.Fatal("control client never served the session")
 	}
 
 	command := `display-message -p -t ` + tmux.PaneTarget(id) + ` "#{session_name}"`
@@ -288,9 +284,7 @@ func TestFocusWatchEchoesRepeatedInputBeforeTheFrameBudget(t *testing.T) {
 			if stream {
 				background = `while :; do printf "\033[s\033[1;1H%05d\033[u" "$((++i))"; sleep 0.004; done & `
 			}
-			if err := driver.SendText(id, `bash -c '`+background+heldEchoPane+`'`); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, driver.SendText(id, `bash -c '`+background+heldEchoPane+`'`))
 			previous := waitFocusArrival(t, arrivals, "42ready")
 			var longest []time.Duration
 			for attempt := range 12 {
@@ -398,10 +392,8 @@ func TestFocusWatchIgnoresInputForOtherPanesAndPolledMode(t *testing.T) {
 func TestFocusWatchForwardsInputAndCapturesReplyDuringOutput(t *testing.T) {
 	driver, id, arrivals, watch := startFocusArrivalWatch(t)
 	waitFocusArrival(t, arrivals, "")
-	if err := driver.SendText(id, `stty -echo; (i=1; while [ "$i" -le 20 ]; do printf '%s-stream-%s\n' "$((6*7))" "$i"; i=$((i+1)); sleep 0.1; done) & `+
-		`IFS= read -r key; printf '%s-reply-%s\n' "$((6*7))" "$key"; wait`); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, driver.SendText(id, `stty -echo; (i=1; while [ "$i" -le 20 ]; do printf '%s-stream-%s\n' "$((6*7))" "$i"; i=$((i+1)); sleep 0.1; done) & `+
+		`IFS= read -r key; printf '%s-reply-%s\n' "$((6*7))" "$key"; wait`))
 	waitFocusArrival(t, arrivals, "42-stream-1")
 	if available, err := watch.Forward("send-keys -t " + tmux.PaneTarget(id) + " -- a Enter"); !available || err != nil {
 		t.Fatalf("forwarded key = available %v, err %v", available, err)
@@ -412,9 +404,7 @@ func TestFocusWatchForwardsInputAndCapturesReplyDuringOutput(t *testing.T) {
 
 func TestFocusWatchWaitsForPaneOutputAfterInput(t *testing.T) {
 	driver, id, arrivals, watch := startFocusArrivalWatch(t)
-	if err := driver.SendText(id, `stty -echo; echo $((6*7))ready; exec sleep 10`); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, driver.SendText(id, `stty -echo; echo $((6*7))ready; exec sleep 10`))
 	waitFocusArrival(t, arrivals, "42ready")
 	time.Sleep(2 * frameBudget)
 	for len(arrivals) > 0 {
@@ -557,14 +547,8 @@ func TestFocusWatchBacksOffAfterFailure(t *testing.T) {
 	// The session does not exist, so the attach fails and the watcher
 	// releases its claim, marking the id failed.
 	watch.SetFocus(id)
-	deadline := time.After(5 * time.Second)
-	for watch.Watching() == id {
-		select {
-		case <-deadline:
-			t.Fatal("failed watcher never released its claim")
-		default:
-			time.Sleep(5 * time.Millisecond)
-		}
+	if !testenv.WaitFor(5*time.Second, func() bool { return watch.Watching() != id }) {
+		t.Fatal("failed watcher never released its claim")
 	}
 
 	// The next selection sync must not reopen inside the backoff window.
@@ -585,14 +569,8 @@ func TestFocusWatchBacksOffAfterFailure(t *testing.T) {
 	// race-free evidence the attach was attempted.
 	watch.RetryNow()
 	watch.SetFocus(id)
-	deadline = time.After(5 * time.Second)
-	for !failedAt().After(firstFailure) {
-		select {
-		case <-deadline:
-			t.Fatal("retryNow did not lift the backoff")
-		default:
-			time.Sleep(5 * time.Millisecond)
-		}
+	if !testenv.WaitFor(5*time.Second, func() bool { return failedAt().After(firstFailure) }) {
+		t.Fatal("retryNow did not lift the backoff")
 	}
 }
 
@@ -864,12 +842,8 @@ func TestFocusWatchPassesTheWatchedSessionsClipboard(t *testing.T) {
 		t.Cleanup(func() { driver.Kill(id) })
 	}
 	watch.SetFocus(focused)
-	deadline := time.Now().Add(5 * time.Second)
-	for !watch.Serving(focused) {
-		if time.Now().After(deadline) {
-			t.Fatal("control client never served the session")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return watch.Serving(focused) }) {
+		t.Fatal("control client never served the session")
 	}
 	copyText := func(id, text string) {
 		t.Helper()
@@ -922,12 +896,8 @@ func TestFocusWatchPassesTheWatchedSessionsClipboard(t *testing.T) {
 		t.Fatalf("set-clipboard on: %v: %s", err, out)
 	}
 	watch.SetFocus(background)
-	deadline = time.Now().Add(5 * time.Second)
-	for !watch.Serving(background) {
-		if time.Now().After(deadline) {
-			t.Fatal("control client never served the new session")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return watch.Serving(background) }) {
+		t.Fatal("control client never served the new session")
 	}
 	copyText(focused, "oldfocus")
 	copyText(background, "newfocus")
@@ -1051,9 +1021,7 @@ func TestFocusWatchReadsWithoutNotifyingOtherControlClients(t *testing.T) {
 	session, _, _ := strings.Cut(tmux.PaneTarget(id), ":")
 	observer := tmuxCmd("-C", "attach-session", "-t", session)
 	stdin, err := observer.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	heard := &heardLines{}
 	observer.Stdout = heard
 	if err := observer.Start(); err != nil {
@@ -1065,12 +1033,8 @@ func TestFocusWatchReadsWithoutNotifyingOtherControlClients(t *testing.T) {
 	})
 	waitHeard := func(what string, times int) {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for strings.Count(heard.String(), what) < times {
-			if time.Now().After(deadline) {
-				t.Fatalf("the observing client never heard %q; it heard %q", what, heard.String())
-			}
-			time.Sleep(10 * time.Millisecond)
+		if !testenv.WaitFor(5*time.Second, func() bool { return strings.Count(heard.String(), what) >= times }) {
+			t.Fatalf("the observing client never heard %q; it heard %q", what, heard.String())
 		}
 	}
 	waitHeard("%session-changed", 1)

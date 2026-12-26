@@ -15,6 +15,7 @@ import (
 	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	uirailpersist "github.com/YoanWai/agent-manager/internal/ui/rail/persist"
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
@@ -244,6 +245,7 @@ func (m *Model) prepareRailFrame(width, height int) {
 	}
 	ctx := uirail.RenderContext{
 		GlyphMode:       m.prefs.glyphMode,
+		AgentIcons:      m.agentIcons(),
 		Width:           width,
 		Height:          max(height, 0),
 		TerminalWidth:   m.layout.width,
@@ -260,7 +262,20 @@ func (m *Model) prepareRailFrame(width, height int) {
 		Rename:          rename,
 		Foot:            foot,
 	}
-	m.layout.displayedRail = m.rail.Render(ctx, m.layout.displayedRail)
+	m.layout.displayedRail = m.layout.railCache.Render(m.rail, ctx, m.layout.displayedRail)
+}
+
+// agentIcons maps each CLI to its icon, or is nil when rows paint none: the
+// icons exist only in Nerd Fonts.
+func (m *Model) agentIcons() map[string]string {
+	if !m.prefs.agentIcons || m.prefs.glyphMode != presentation.GlyphModeNerd {
+		return nil
+	}
+	icons := make(map[string]string, len(m.services.cfg.CLIs))
+	for name, cli := range m.services.cfg.CLIs {
+		icons[name] = cli.Icon
+	}
+	return icons
 }
 
 func (m *Model) railTheme() uirail.Theme { return uitheme.Current() }
@@ -324,7 +339,7 @@ func (m *Model) legendReference() [][]legendSection {
 	session, group := ctx, ctx
 	session.RowOK, group.RowOK = true, true
 	session.Row = uirail.Selection{Kind: uirail.SessionRow}
-	session.Session = uirail.Session{Status: "finished", AfterTurn: store.AfterTurnArchive}
+	session.Session = uirail.Session{Status: "idle", AfterTurn: store.AfterTurnArchive}
 	group.Row = uirail.Selection{Kind: uirail.GroupRow, Group: "reference"}
 	groupTier := legendOf(m.rail.RowLegendInView(group, false))
 	groupTier.Pairs = slices.Clone(groupTier.Pairs)
@@ -610,6 +625,8 @@ func (m *Model) applyRailEffect(result uirailpersist.Result, request uirailpersi
 		case uirail.SwapGroup:
 			m.materializeGroupsLocal(mutation.GroupSiblings)
 			m.swapGroupInventory(mutation.Path, mutation.TargetPath)
+		case uirail.SwapConnection:
+			m.ssh.AdoptOrder(result.Connections)
 		case uirail.MoveGroup:
 			m.renameGroupLocally(mutation.Path, result.NewPath, request.Dir, request.Worktree, request.Base, request.Env)
 		}
@@ -630,10 +647,30 @@ func (m *Model) applyRailEffect(result uirailpersist.Result, request uirailpersi
 		}
 		m.effects.Main.Pending = pending
 	}
-	follow := m.rail.ApplyMutation(mutation, err)
+	var follow uirail.Decision
+	if err == nil && mutation.Kind == uirail.SwapConnection {
+		follow = m.rail.ApplyConnectionOrder(mutation, m.ssh.RailHosts())
+	} else {
+		follow = m.rail.ApplyMutation(mutation, err)
+	}
 	m.queueRail(follow.Mutations, chain, true)
 	follow.Mutations = nil
+	// The deferred undo joins the lift's chain as a follow-up before any
+	// dispatch below can quit, so a quit asked for meanwhile still waits
+	// for it instead of refusing it as new work.
+	var cancel uirail.Decision
+	settledCancel := false
+	if !m.railMutationPending() {
+		if cancel, settledCancel = m.rail.SettleCancel(); settledCancel {
+			m.queueRail(cancel.Mutations, chain, true)
+			cancel.Mutations = nil
+		}
+	}
 	_, cmd := m.applyRailDecision(follow)
+	if settledCancel {
+		_, settled := m.applyRailDecision(cancel)
+		cmd = tea.Batch(cmd, settled)
+	}
 	if result.Warning != nil {
 		m.reportErr(result.Warning.Error())
 	}

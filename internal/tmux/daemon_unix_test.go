@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestProcessArgsReadsTheArgumentsApart(t *testing.T) {
@@ -22,25 +24,19 @@ func TestProcessArgsReadsTheArgumentsApart(t *testing.T) {
 // walk ends there, whether or not the process was reaped yet.
 func TestProcessArgsReportsAnExitedProcess(t *testing.T) {
 	cmd := exec.Command("true")
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, cmd.Start())
 	pid := strconv.Itoa(cmd.Process.Pid)
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		state, _ := exec.Command("ps", "-o", "stat=", "-p", pid).Output()
-		if strings.HasPrefix(strings.TrimSpace(string(state)), "Z") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("true never became a zombie: state %q", state)
-		}
+	var state []byte
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		state, _ = exec.Command("ps", "-o", "stat=", "-p", pid).Output()
+		return strings.HasPrefix(strings.TrimSpace(string(state)), "Z")
+	}) {
+		t.Fatalf("true never became a zombie: state %q", state)
 	}
 	if _, alive := processArgs(cmd.Process.Pid); alive {
 		t.Fatal("processArgs(unreaped) is alive, want exited")
 	}
-	if err := cmd.Wait(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, cmd.Wait())
 	if _, alive := processArgs(cmd.Process.Pid); alive {
 		t.Fatal("processArgs(reaped) is alive, want exited")
 	}

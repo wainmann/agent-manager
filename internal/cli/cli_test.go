@@ -17,11 +17,14 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/YoanWai/agent-manager/internal/update"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // fakeSessions records what a subcommand asked the layer for, so the tests
 // exercise argument parsing and output without a tmux socket or a store.
 type fakeSessions struct {
+	resume    string
 	callerID  string
 	targetID  string
 	message   string
@@ -139,6 +142,11 @@ func (f *fakeSessions) Delete(sessionID, targetID string) (sessioncmd.Deletion, 
 func (f *fakeSessions) Revive(sessionID, targetID string) (sessioncmd.Session, error) {
 	f.callerID, f.targetID = sessionID, targetID
 	return f.session, f.failWith
+}
+
+func (f *fakeSessions) ReviveConversation(sessionID, targetID, resume string) (sessioncmd.Session, error) {
+	f.resume = resume
+	return f.Revive(sessionID, targetID)
 }
 
 // The row an archive returns carries the state it landed in, which is what
@@ -382,6 +390,7 @@ func TestFocusJSONReportsARefusalAsAnObject(t *testing.T) {
 func TestJSONFlagPrintsTheRecord(t *testing.T) {
 	out := &bytes.Buffer{}
 	fake := &fakeSessions{session: sampleSession()}
+	fake.session.SpawnedBy = "a123"
 	if err := runSessions(out, fake, []string{"--json"}, "cafe0001"); err != nil {
 		t.Fatalf("sessions --json: %v", err)
 	}
@@ -389,7 +398,7 @@ func TestJSONFlagPrintsTheRecord(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &listed); err != nil {
 		t.Fatalf("sessions --json is not JSON: %v (%q)", err, out.String())
 	}
-	if len(listed) != 1 || listed[0].ID != "beef1234" || listed[0].Tool != "claude" {
+	if len(listed) != 1 || listed[0].ID != "beef1234" || listed[0].Tool != "claude" || listed[0].SpawnedBy != "a123" {
 		t.Fatalf("sessions --json = %+v", listed)
 	}
 
@@ -651,9 +660,7 @@ func TestHelpCarriesTheCoordinationMode(t *testing.T) {
 
 func TestBoundReviewCommandsRejectClosedBackend(t *testing.T) {
 	backend := sessioncmd.OpenBackend(t.TempDir())
-	if err := backend.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, backend.Close())
 	commands := CommandsWithBackend("test", sampleSpecs, backend)
 	for _, tc := range []struct {
 		name string
@@ -679,18 +686,12 @@ func TestBoundReviewCommandsRejectClosedBackend(t *testing.T) {
 func TestBoundMailboxCommandsIgnoreAlternateProfile(t *testing.T) {
 	dir, alternate := t.TempDir(), t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	backend, err := sessioncmd.BorrowBackend(sessioncmd.Runtime{Store: st, Driver: new(tmux.Driver), Hooks: hooks.NewManager(dir), Snapshot: st.SetSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	const comment = "0123456789abcdef"
-	if err := st.SetReviewState("cafe", "/repo", store.ReviewState{Comments: []store.ReviewComment{{ID: comment, Round: 1, Point: 1, Text: "fix"}}}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetReviewState("cafe", "/repo", store.ReviewState{Comments: []store.ReviewComment{{ID: comment, Round: 1, Point: 1, Text: "fix"}}}))
 	repo := initRepo(t)
 	t.Chdir(repo)
 	commands := CommandsWithBackend("test", sampleSpecs, backend)

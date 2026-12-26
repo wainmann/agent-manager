@@ -168,14 +168,10 @@ func tmuxThroughWrapper(t *testing.T, m *Model, first string) string {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "invocations")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + tmux.ShellQuote(log) + "\n" + first + "\nexec " + tmux.ShellQuote(realTmux) + " \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	logged, err := tmux.NewWithSocket(m.services.tmux.SocketName())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	direct := m.services.tmux
 	m.services.tmux = logged
 	t.Cleanup(func() { m.services.tmux = direct })

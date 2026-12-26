@@ -20,21 +20,34 @@ stty raw -echo
 printf '\033[?2004h'
 show "$2"
 pasted=0
+pasting=0
+sequence='0 0 0 0 0 0'
 while :; do
-	keys=$(dd bs=65536 count=1 2>/dev/null | od -An -v -c | tr -d ' \n')
-	case $keys in
-	*201~*)
-		pasted=1
-		show composer-draft-end
-		;;
-	'\r')
-		[ "$pasted" = 1 ] || continue
-		pasted=0
-		show composer-empty
-		;;
-	025)
-		pasted=0
-		show composer-empty
-		;;
-	esac
+	keys=$(dd bs=65536 count=1 2>/dev/null | od -An -v -tu1)
+	[ -n "$keys" ] || break
+	for key in $keys; do
+		sequence="${sequence#* } $key"
+		case $sequence in
+		'27 91 50 48 48 126')
+			pasting=1
+			;;
+		'27 91 50 48 49 126')
+			pasting=0
+			pasted=1
+			show composer-draft-end
+			;;
+		esac
+		[ "$pasting" = 0 ] || continue
+		case $key in
+		13)
+			[ "$pasted" = 1 ] || continue
+			pasted=0
+			show composer-empty
+			;;
+		21)
+			pasted=0
+			show composer-empty
+			;;
+		esac
+	done
 done

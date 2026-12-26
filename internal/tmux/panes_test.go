@@ -30,32 +30,28 @@ func TestPanesFollowsTheAgentIntoANewDirectory(t *testing.T) {
 	driver := requireTmux(t)
 	id := "cwd" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
 	moved := filepath.Join(t.TempDir(), "moved dir")
-	if err := os.Mkdir(moved, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(moved, 0o755))
 	moved, err := filepath.EvalSymlinks(moved)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if err := driver.Create(id, "/tmp", "sh -c "+ShellQuote("cd "+ShellQuote(moved)+" && exec sleep 30"), nil, 0, 0); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	t.Cleanup(func() { driver.Kill(id) })
-	var got string
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+	var got, tty string
+	if !testenv.WaitFor(3*time.Second, func() bool {
 		panes, err := driver.Panes()
 		if err != nil {
 			t.Fatalf("Panes: %v", err)
 		}
-		if got = panes[id].Path; got == moved {
-			// the tty rides just ahead of the path, which holds a space
-			if tty := panes[id].TTY; !strings.HasPrefix(tty, "/dev/") {
-				t.Fatalf("Panes tty = %q, want a /dev/ device", tty)
-			}
-			return
-		}
+		got, tty = panes[id].Path, panes[id].TTY
+		return got == moved
+	}) {
+		t.Fatalf("Panes path = %q, want %q", got, moved)
 	}
-	t.Fatalf("Panes path = %q, want %q", got, moved)
+	// the tty rides just ahead of the path, which holds a space
+	if !strings.HasPrefix(tty, "/dev/") {
+		t.Fatalf("Panes tty = %q, want a /dev/ device", tty)
+	}
 }
 
 // An agent is free to split its own window and leave the new pane focused,
@@ -100,19 +96,14 @@ func TestManagerStaysOnTheAgentPaneAfterASplit(t *testing.T) {
 	if err := driver.SendText(id, "hello world"); err != nil {
 		t.Fatalf("SendText: %v", err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
 	var pane string
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(2*time.Second, func() bool {
 		pane, err = driver.CapturePane(id)
 		if err != nil {
 			t.Fatalf("CapturePane: %v", err)
 		}
-		if strings.Contains(pane, "hello world") {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !strings.Contains(pane, "hello world") {
+		return strings.Contains(pane, "hello world")
+	}) {
 		t.Fatalf("message should reach the agent pane, pane: %q", pane)
 	}
 	if strings.Contains(pane, "teammate-pane") {

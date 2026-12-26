@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestRefreshRevalidatesLaterReleasePages(t *testing.T) {
@@ -143,14 +145,10 @@ func TestReleasePageFailureKeepsCompleteCatalog(t *testing.T) {
 			defer swapReleasesURL(server.URL)()
 			dir := t.TempDir()
 			original, err := Refresh(context.Background(), dir, "v0.9.0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			path := filepath.Join(dir, cacheFile)
 			before, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			fail.Store(true)
 			result, err := Refresh(context.Background(), dir, "v0.9.0")
 			if err == nil || !reflect.DeepEqual(result, original) {
@@ -198,9 +196,7 @@ func TestPagedCatalogKeepsPreviousReaderShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, cacheFile))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var previous struct {
 		CheckedAt time.Time `json:"checked_at"`
 		Parser    int       `json:"parser"`
@@ -213,9 +209,7 @@ func TestPagedCatalogKeepsPreviousReaderShape(t *testing.T) {
 			} `json:"changes"`
 		} `json:"releases"`
 	}
-	if err := json.Unmarshal(data, &previous); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(data, &previous))
 	if previous.Parser <= 4 || previous.ETag != "" || len(previous.Releases) != 2 || previous.Releases[0].Version != "v1.0.0" || previous.Releases[0].Changes[0].Text != "Shared notes" {
 		t.Fatalf("previous reader catalog = %+v", previous)
 	}
@@ -233,9 +227,7 @@ func TestNightlyCapLineMarksTruncatedChanges(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var raw []githubRelease
-			if err := json.Unmarshal([]byte(`[{`+nightly+`,"body":"`+test.body+`"}]`), &raw); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, json.Unmarshal([]byte(`[{`+nightly+`,"body":"`+test.body+`"}]`), &raw))
 			releases := parseReleasePage(raw)
 			if len(releases) != 1 || releases[0].ChangesTruncated != test.truncated {
 				t.Fatalf("releases = %+v, want truncated=%v", releases, test.truncated)

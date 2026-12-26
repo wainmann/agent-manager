@@ -9,15 +9,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSaveImageWindowsUsesPowerShellFallbackAndQuotesTheTempPath(t *testing.T) {
 	defer restore()()
 	goos = "windows"
 	dir := filepath.Join(t.TempDir(), "User's Temp")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(dir, 0o700))
 	t.Setenv("TMP", dir)
 	t.Setenv("TMPDIR", dir)
 	wantDir := filepath.Join(dir, "agent-manager-pastes")
@@ -93,9 +93,7 @@ func TestSaveImageWindowsDiscardsIncompleteOutput(t *testing.T) {
 				if err != nil || len(entries) != 1 {
 					t.Fatalf("pastes directory before PowerShell: %v, %v", entries, err)
 				}
-				if err := os.WriteFile(filepath.Join(pastesDir(), entries[0].Name()), []byte("partial image"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, os.WriteFile(filepath.Join(pastesDir(), entries[0].Name()), []byte("partial image"), 0o600))
 				return nil, errors.New("PowerShell failed saving the image")
 			}
 

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestAnnounceUpgradeRecordsTheFirstStartAndReportsLaterUpgrades(t *testing.T) {
@@ -29,9 +31,7 @@ func TestAnnounceUpgradeRecordsTheFirstStartAndReportsLaterUpgrades(t *testing.T
 	}
 	for _, step := range steps {
 		rec.Reset()
-		if err := AnnounceUpgrade(st, rec, step.version); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, AnnounceUpgrade(st, rec, step.version))
 		var got []UpdateInfo
 		for _, ev := range rec.Events() {
 			if ev.Name != EventUpgraded || ev.Session.ID != "" {
@@ -48,13 +48,9 @@ func TestAnnounceUpgradeRecordsTheFirstStartAndReportsLaterUpgrades(t *testing.T
 func TestAnnounceUpgradeReportsOnceAcrossManagers(t *testing.T) {
 	st := openStore(t)
 	rec := &Recorder{}
-	if err := AnnounceUpgrade(st, rec, "v0.52.0"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, AnnounceUpgrade(st, rec, "v0.52.0"))
 	for range 3 {
-		if err := AnnounceUpgrade(st, rec, "v0.53.0"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, AnnounceUpgrade(st, rec, "v0.53.0"))
 	}
 	if got := rec.Events(); len(got) != 1 {
 		t.Fatalf("events = %+v", got)
@@ -65,9 +61,7 @@ func TestAnnounceUpgradeCountsNightlyAndChannelMovesAsUpgrades(t *testing.T) {
 	st := openStore(t)
 	rec := &Recorder{}
 	for _, version := range []string{"v0.52.0", "nightly-0a1b2c3d", "nightly-1a2b3c4d", "v0.53.0"} {
-		if err := AnnounceUpgrade(st, rec, version); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, AnnounceUpgrade(st, rec, version))
 	}
 	var got []string
 	for _, ev := range rec.Events() {
@@ -84,9 +78,7 @@ func TestAnnounceUpdateAvailableReportsEachLatestOnce(t *testing.T) {
 	rec := &Recorder{}
 	calls := [][2]string{{"", ""}, {"v0.53.0", "https://github.com/x/y/releases/tag/v0.53.0"}, {"v0.53.0", "u"}, {"", ""}, {"v0.53.0", "u"}, {"v0.54.0", "u2"}}
 	for _, call := range calls {
-		if err := AnnounceUpdateAvailable(st, rec, "v0.52.0", call[0], call[1]); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, AnnounceUpdateAvailable(st, rec, "v0.52.0", call[0], call[1]))
 	}
 	got := rec.Events()
 	if len(got) != 2 || got[0].Name != EventUpdateAvailable || got[1].Name != EventUpdateAvailable {
@@ -100,9 +92,7 @@ func TestAnnounceUpdateAvailableReportsEachLatestOnce(t *testing.T) {
 func TestUpdateEventsCarryEmptySessionFieldsAndTheVersions(t *testing.T) {
 	ev := Event{Name: EventUpdateAvailable, Update: &UpdateInfo{Current: "v0.52.0", Latest: "v0.53.0", URL: "https://github.com/x/y/releases/tag/v0.53.0"}}
 	var payload envelope
-	if err := json.Unmarshal(Line(ev, "v0.52.0"), &payload); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(Line(ev, "v0.52.0"), &payload))
 	if payload.V != EnvelopeVersion || payload.Event != EventUpdateAvailable || payload.Session != (sessionJSON{}) {
 		t.Fatalf("payload = %+v", payload)
 	}
@@ -135,9 +125,7 @@ cat >> `+quote(out)+`.tmp && mv `+quote(out)+`.tmp `+quote(out)+"\n")
 	writeHooks(t, dir, EventUpgraded, []string{hook}, "")
 	d, st := openDispatcher(t, dir)
 	for _, version := range []string{"v0.52.0", "v0.53.0"} {
-		if err := AnnounceUpgrade(st, d, version); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, AnnounceUpgrade(st, d, version))
 	}
 	waitUntil(t, func() bool { return readFile(t, out) != "" })
 	closeDispatcher(d, 3*time.Second)
@@ -151,9 +139,7 @@ func TestAnnounceUpdateAvailableKeepsStableAndNightlyMarkersApart(t *testing.T) 
 	st := openStore(t)
 	rec := &Recorder{}
 	for _, latest := range []string{"v0.53.0", "nightly-0a1b2c3d", "v0.53.0", "nightly-0a1b2c3d", "nightly-1a2b3c4d", "v0.54.0"} {
-		if err := AnnounceUpdateAvailable(st, rec, "v0.52.0", latest, ""); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, AnnounceUpdateAvailable(st, rec, "v0.52.0", latest, ""))
 	}
 	var got []string
 	for _, ev := range rec.Events() {
@@ -198,17 +184,13 @@ func TestAnnounceUpdateAvailableGivesTheClaimBackWhenTheDispatcherIsShutDown(t *
 	st := openStore(t)
 	stopped, _ := openDispatcher(t, t.TempDir())
 	closeDispatcher(stopped, 3*time.Second)
-	if err := AnnounceUpdateAvailable(st, stopped, "v0.52.0", "v0.53.0", "u"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, AnnounceUpdateAvailable(st, stopped, "v0.52.0", "v0.53.0", "u"))
 	if marker, err := st.Setting(updateNotifiedKey); err != nil || marker != "" {
 		t.Fatalf("marker after a refused event = %q, %v", marker, err)
 	}
 	rec := &Recorder{}
 	for range 2 {
-		if err := AnnounceUpdateAvailable(st, rec, "v0.52.0", "v0.53.0", "u"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, AnnounceUpdateAvailable(st, rec, "v0.52.0", "v0.53.0", "u"))
 	}
 	if got := rec.Events(); len(got) != 1 || got[0].Update.Latest != "v0.53.0" {
 		t.Fatalf("later check announced %+v", got)
@@ -219,12 +201,8 @@ func TestAnnounceUpdateAvailableGivesBackOnlyItsOwnClaim(t *testing.T) {
 	st := openStore(t)
 	stopped, _ := openDispatcher(t, t.TempDir())
 	closeDispatcher(stopped, 3*time.Second)
-	if err := st.SetSetting(updateNotifiedKey, "v0.52.0"); err != nil {
-		t.Fatal(err)
-	}
-	if err := AnnounceUpdateAvailable(st, stopped, "v0.51.0", "v0.53.0", "u"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(updateNotifiedKey, "v0.52.0"))
+	testenv.Must(t, AnnounceUpdateAvailable(st, stopped, "v0.51.0", "v0.53.0", "u"))
 	if marker, err := st.Setting(updateNotifiedKey); err != nil || marker != "v0.52.0" {
 		t.Fatalf("rollback left marker %q, %v", marker, err)
 	}

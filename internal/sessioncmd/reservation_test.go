@@ -11,6 +11,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/google/uuid"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestReservationsSurfaceOverlapWithoutBlockingIt(t *testing.T) {
@@ -220,9 +222,7 @@ func TestADirectoryNamedLikeAGlobIsMatchedLiterally(t *testing.T) {
 			parent := t.TempDir()
 			add := func(id, dir string) string {
 				cwd := filepath.Join(parent, dir)
-				if err := os.MkdirAll(cwd, 0o755); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, os.MkdirAll(cwd, 0o755))
 				if err := h.store.CreateSession(store.Session{
 					ID: id, Name: id, Tool: h.caller.Tool, Cwd: cwd, Status: status.Idle,
 				}); err != nil {

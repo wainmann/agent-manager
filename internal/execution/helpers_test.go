@@ -1,16 +1,20 @@
 package execution
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/hooks"
@@ -53,6 +57,12 @@ func runTests(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	removeHome, err := testenv.IsolateAgentHome()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer removeHome()
 	cleanup, err := testfixture.Prepare(testSocket)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -100,21 +110,23 @@ func buildModel(t *testing.T) *harness {
 	if _, err := exec.LookPath(tmux.Binary); err != nil {
 		t.Skip(tmux.Binary + " not installed")
 	}
+	builtin := builtinCLIs(t)
 	cfg := config.Config{
-		Tools: map[string]config.Tool{
-			"claude": {Command: "cat", DefaultStatus: status.Idle},
+		CLIs: map[string]config.CLI{
+			"claude": {Adapter: config.Adapter{MCP: builtin["claude"].MCP}, Command: "cat", DefaultStatus: status.Idle},
 			// Parks the terminal cursor below its footer and paints the
 			// composer's caret itself, so the arrow step reads the
 			// placeholder instead of the cursor cell.
 			"command-code": {
+				Adapter:             config.Adapter{MCP: builtin["command-code"].MCP},
 				Command:             "cat",
 				DefaultStatus:       status.Idle,
 				ActivityCutoff:      "(?m)^❯",
 				ComposerPlaceholder: "Ask your question...",
 			},
 			"claude-hooked": {
+				Adapter:        config.Adapter{StatusHooks: builtin["claude"].StatusHooks},
 				Command:        `sh -c 'exec cat' --`,
-				StatusSource:   "claude-hooks",
 				DefaultStatus:  status.Idle,
 				ActivityCutoff: "(?m)^❯",
 				TurnEnd:        `^[✻✳✶✽✢·✦✧+*] \S+ for \d.*$`,
@@ -125,13 +137,6 @@ func buildModel(t *testing.T) *harness {
 					{State: status.Waiting, Pattern: "Enter to confirm"},
 					{State: status.Errored, Pattern: `(?im)^\s*error:`},
 				},
-			},
-			// The terminal tab, carrying no command and the shell flag, the
-			// way the generated config ships it.
-			"terminal": {
-				Shell:         true,
-				DefaultStatus: status.Idle,
-				InputPrefix:   `(?m)^\s*(?:(?:\S+\s+){0,3}[❯>$#›»→%➜]|PS [^\n>]*>)\s`,
 			},
 			// Shows every control character it is sent as ^X, with the tty
 			// flow and line-editing keys turned off so ctrl+q and ctrl+r
@@ -244,39 +249,40 @@ func buildModel(t *testing.T) *harness {
 			"claude-slow-hook": fakeClaudeHooked(t, 2),
 			"claude-fast-hook": fakeClaudeHooked(t, 0),
 		},
+		// The terminal tab, carrying no command, the way the binary ships it.
+		Tools: map[string]config.Tool{
+			"terminal": {
+				DefaultStatus: status.Idle,
+				InputPrefix:   `(?m)^\s*(?:(?:\S+\s+){0,3}[❯>$#›»→%➜]|PS [^\n>]*>)\s`,
+			},
+		},
 	}
-	for _, frames := range composerFrames {
+	for _, frames := range composerFrames(t) {
 		for _, start := range []string{"composer-empty", "composer-draft-start"} {
-			cfg.Tools[frames.replay(start)] = replayComposer(t, frames, start)
+			cfg.CLIs[frames.replay(start)] = replayComposer(t, frames, start)
 		}
 	}
 	for _, start := range []string{"composer-empty-no-color", "composer-draft-start-no-color"} {
-		cfg.Tools[claudeNoColor.replay(start)] = replayComposer(t, claudeNoColor, start)
+		cfg.CLIs[claudeNoColor.replay(start)] = replayComposer(t, claudeNoColor, start)
 	}
 	// Windows has no cat or sh: the tools run the test binary's stand-ins.
 	if runtime.GOOS == "windows" {
 		for _, name := range testfixture.Tools() {
-			tool, ok := cfg.Tools[name]
+			tool, ok := cfg.CLIs[name]
 			if !ok {
 				continue
 			}
 			tool.Command = testfixture.Command(name)
-			cfg.Tools[name] = tool
+			cfg.CLIs[name] = tool
 		}
 	}
 	dbPath := filepath.Join(t.TempDir(), "state.db")
 	st, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	driver, err := tmux.NewWithSocket(testSocket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	engine, err := status.NewEngine(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	hooks := hooks.NewManager(t.TempDir())
 	gitDriver, _ := git.New()
 	h := &harness{cfg: cfg, store: st, dbPath: dbPath, tmux: driver, hooks: hooks, gitDrv: gitDriver}
@@ -298,6 +304,18 @@ func buildModel(t *testing.T) *harness {
 	})
 	return h
 }
+func builtinCLIs(t *testing.T) map[string]config.CLI {
+	t.Helper()
+	cfg, err := clis.Default()
+	testenv.Must(t, err)
+	return cfg.CLIs
+}
+func reportThroughHooks(t *testing.T, h *harness, toolName string) {
+	t.Helper()
+	tool := h.poller.clis[toolName]
+	tool.StatusHooks = builtinCLIs(t)["claude"].StatusHooks
+	h.poller.clis[toolName] = tool
+}
 func (h *harness) refreshCmd() func() any {
 	return func() any { h.poller.SetInput(h.showArchived, ""); return testPollMessage(h.poller.Step()) }
 }
@@ -316,7 +334,7 @@ func (h *harness) applyCmd(t *testing.T, cmd func() any) {
 }
 func (h *harness) sessionRows() []store.Session { return h.sessions }
 func (h *harness) spawnSession(toolName, name, dir, group, prompt string, autoNamed, worktree bool) error {
-	tool := h.cfg.Tools[toolName]
+	tool := h.cfg.CLIs[toolName]
 	id := uuid.NewString()[:8]
 	repo, branch := "", ""
 	if worktree {
@@ -330,7 +348,7 @@ func (h *harness) spawnSession(toolName, name, dir, group, prompt string, autoNa
 			return err
 		}
 	}
-	plan := launch.Assemble(toolName, tool, prompt, autoNamed, false)
+	plan := launch.Assemble(tool, prompt, autoNamed, false)
 	command, env, _, err := launch.Environment(h.hooks, toolName, tool, plan.Command, id, dir, time.Time{}, nil)
 	if err != nil {
 		return err
@@ -348,23 +366,17 @@ func (h *harness) spawnSession(toolName, name, dir, group, prompt string, autoNa
 }
 func createSession(t *testing.T, h *harness, name, dir, group string) {
 	t.Helper()
-	if err := h.spawnSession("claude", name, dir, group, "", false, false); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.spawnSession("claude", name, dir, group, "", false, false))
 	h.applyCmd(t, nil)
 }
 func createSessionOn(t *testing.T, h *harness, name, tool, dir string) {
 	t.Helper()
-	if err := h.spawnSession(tool, name, dir, "", "", false, false); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.spawnSession(tool, name, dir, "", "", false, false))
 	h.applyCmd(t, nil)
 }
 func createWorktreeSession(t *testing.T, h *harness, name, repo string) store.Session {
 	t.Helper()
-	if err := h.spawnSession("claude", name, repo, "", "", false, true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.spawnSession("claude", name, repo, "", "", false, true))
 	h.applyCmd(t, nil)
 	for _, s := range h.sessions {
 		if s.Name == name {
@@ -376,16 +388,10 @@ func createWorktreeSession(t *testing.T, h *harness, name, repo string) store.Se
 }
 func seedRepo(t *testing.T) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "seed.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "seed.txt"), []byte("x"), 0o644))
 	for _, args := range [][]string{
 		{"init", "-b", "main"},
 		{"config", "user.email", "test@test"},
@@ -407,20 +413,20 @@ func seedRepo(t *testing.T) string {
 // forks, before the child has exec'd the program it was asked for.
 func waitForPaneChild(t *testing.T, m *harness, sessID, name string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
 	var children []string
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(10*time.Second, func() bool {
 		if pid, err := m.tmux.PanePID(sessID); err == nil {
 			children = sysstat.Trees([]int{pid})[pid].Children
 			for _, child := range children {
 				if filepath.Base(child) == name {
-					return
+					return true
 				}
 			}
 		}
-		time.Sleep(50 * time.Millisecond)
+		return false
+	}) {
+		t.Fatalf("pane never ran %s; children = %v", name, children)
 	}
-	t.Fatalf("pane never ran %s; children = %v", name, children)
 }
 
 func assertPaneStayedOnSpawnPath(t *testing.T, m *harness, id, want string) {
@@ -467,9 +473,7 @@ func sessionHasPendingInput(t *testing.T, m *harness, id, want string) bool {
 func sessionPendingInputs(t *testing.T, h *harness, id string) []string {
 	t.Helper()
 	s, err := h.store.Get(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return s.PendingInputs
 }
 
@@ -494,16 +498,13 @@ func waitForPane(t *testing.T, m *harness, id, marker string) {
 	if err := m.tmux.SendText(id, marker); err != nil {
 		t.Fatalf("send text: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.tmux.CapturePane(id)
-		if err == nil && strings.Contains(pane, marker) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane never showed %q, last capture: %q", marker, pane)
-		}
-		time.Sleep(100 * time.Millisecond)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		pane, err = m.tmux.CapturePane(id)
+		return err == nil && strings.Contains(pane, marker)
+	}) {
+		t.Fatalf("pane never showed %q, last capture: %q", marker, pane)
 	}
 }
 
@@ -516,21 +517,14 @@ func settledPane(t *testing.T, m *harness, sessionID string, markers ...string) 
 	// requiring the markers and the quiet in the same capture can burn
 	// the whole deadline on a loaded runner: first wait for every marker
 	// to have rendered, then for the pane to stop changing.
-	deadline := time.Now().Add(60 * time.Second)
 	var previous string
-	for {
+	if !testenv.WaitFor(60*time.Second, func() bool {
 		pane, err := m.tmux.CapturePane(sessionID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		previous = pane
-		if containsAll(pane, markers) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane never showed %v:\n%s", markers, previous)
-		}
-		time.Sleep(20 * time.Millisecond)
+		return containsAll(pane, markers)
+	}) {
+		t.Fatalf("pane never showed %v:\n%s", markers, previous)
 	}
 	// The quiet run gets its own budget: markers rendering can eat most
 	// of the first deadline on a loaded runner, and the few captures the
@@ -539,9 +533,7 @@ func settledPane(t *testing.T, m *harness, sessionID string, markers ...string) 
 	repeats := 0
 	for time.Now().Before(settleDeadline) {
 		pane, err := m.tmux.CapturePane(sessionID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		if pane == previous {
 			repeats++
 		} else {
@@ -601,7 +593,7 @@ func settle() {
 // built-in claude pane rules. submit is the Enter after a paste that submits
 // it, 0 for none; every other Enter leaves the paste in the composer with
 // the caret at its start.
-func fakeClaude(t *testing.T, layout string, submit int) config.Tool {
+func fakeClaude(t *testing.T, layout string, submit int) config.CLI {
 	t.Helper()
 	return claudeStandIn(t, "2.1.332", fmt.Sprintf("%s %d", layout, submit))
 }
@@ -611,34 +603,29 @@ func fakeClaude(t *testing.T, layout string, submit int) config.Tool {
 // seconds and blocks one carrying the word BLOCKME, and reports status
 // through the hooks the manager generates for the session, as Claude Code
 // does.
-func fakeClaudeHooked(t *testing.T, delay int) config.Tool {
+func fakeClaudeHooked(t *testing.T, delay int) config.CLI {
 	t.Helper()
 	tool := claudeStandIn(t, "2.1.335", fmt.Sprint(delay))
-	tool.StatusSource = hooks.StatusSourceClaude
+	tool.StatusHooks = builtinCLIs(t)["claude"].StatusHooks
 	return tool
 }
 
 // claudeStandIn runs a release's fake-claude.sh under the built-in claude
 // pane rules.
-func claudeStandIn(t *testing.T, release, args string) config.Tool {
+func claudeStandIn(t *testing.T, release, args string) config.CLI {
 	t.Helper()
-	defaults, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
-	frames, err := filepath.Abs(filepath.Join("testdata", "claude", release))
-	if err != nil {
-		t.Fatal(err)
-	}
+	frames, err := filepath.Abs(composerDir("claude", release))
+	testenv.Must(t, err)
 	command := fmt.Sprintf("sh %s %s %s", tmux.ShellQuote(filepath.Join(frames, "fake-claude.sh")), tmux.ShellQuote(frames), args)
-	return paneRules(defaults.Tools["claude"], command)
+	return paneRules(builtinCLIs(t)["claude"], command)
 }
 
 // paneRules is a built-in tool's pane rules under a stand-in command. The
 // whole tool would bring its hooks, session id flags and MCP launch
 // arguments, which no stand-in takes.
-func paneRules(tool config.Tool, command string) config.Tool {
-	return config.Tool{
+func paneRules(tool config.CLI, command string) config.CLI {
+	return config.CLI{
+		Adapter:          config.Adapter{Screen: tool.Screen},
 		Command:          command,
 		DefaultStatus:    tool.DefaultStatus,
 		ActivityCutoff:   tool.ActivityCutoff,
@@ -654,29 +641,36 @@ func paneRules(tool config.Tool, command string) config.Tool {
 		BusyFooter:       tool.BusyFooter,
 		LimitLine:        tool.LimitLine,
 		MessageStart:     tool.MessageStart,
-		BlinkingMarker:   tool.BlinkingMarker,
 		ToolResult:       tool.ToolResult,
 		UserEcho:         tool.UserEcho,
-		Scrollbar:        tool.Scrollbar,
 		InputPlaceholder: tool.InputPlaceholder,
 		Rules:            tool.Rules,
 	}
 }
 
 // composerFrame names the composer frames captured from one release of a
-// built-in tool, under testdata/<tool>/<version>.
+// built-in tool, under clis/<tool>/testdata/composer/<version>.
 type composerFrame struct {
 	tool, version string
 }
 
-var composerFrames = []composerFrame{
-	{"claude", "2.1.335"},
-	{"codex", "0.167.0"},
-	{"gemini", "0.67.0"},
-	{"opencode", "2.2.5"},
-	{"antigravity", "1.5.22"},
-	{"pi", "1.8.0"},
-	{"copilot", "1.0.119"},
+func composerDir(tool, version string) string {
+	return filepath.Join("..", "..", "clis", tool, "testdata", "composer", version)
+}
+
+func composerFrames(t *testing.T) []composerFrame {
+	t.Helper()
+	captured, err := filepath.Glob(filepath.Join(composerDir("*", "*"), "carets"))
+	testenv.Must(t, err)
+	if len(captured) < 7 {
+		t.Fatalf("composers to replay = %q, want the seven captured so far", captured)
+	}
+	frames := make([]composerFrame, len(captured))
+	for i, carets := range captured {
+		release := filepath.Dir(carets)
+		frames[i] = composerFrame{tool: filepath.Base(filepath.Join(release, "..", "..", "..")), version: filepath.Base(release)}
+	}
+	return frames
 }
 
 // claudeNoColor holds Claude Code's composer as it draws it under NO_COLOR,
@@ -690,19 +684,39 @@ func (f composerFrame) replay(start string) string {
 
 // replayComposer replays a tool's captured composer under its built-in pane
 // rules, starting on the frame start.
-func replayComposer(t *testing.T, frames composerFrame, start string) config.Tool {
+func replayComposer(t *testing.T, frames composerFrame, start string) config.CLI {
 	t.Helper()
-	defaults, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, err := filepath.Abs(filepath.Join("testdata", frames.tool, frames.version))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir, err := filepath.Abs(composerDir(frames.tool, frames.version))
+	testenv.Must(t, err)
 	script, err := filepath.Abs(filepath.Join("testdata", "replay-composer.sh"))
-	if err != nil {
-		t.Fatal(err)
+	testenv.Must(t, err)
+	return paneRules(builtinCLIs(t)[frames.tool], fmt.Sprintf("sh %s %s %s", tmux.ShellQuote(script), tmux.ShellQuote(dir), start))
+}
+
+func TestReplayComposerReadsAByteStream(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	dd, err := exec.LookPath("dd")
+	testenv.Must(t, err)
+	for _, size := range []int{65536, 1} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			dir := t.TempDir()
+			command := "#!/bin/sh\nexec " + tmux.ShellQuote(dd) + " bs=" + strconv.Itoa(size) + " count=1\n"
+			testenv.Must(t, os.WriteFile(filepath.Join(dir, "dd"), []byte(command), 0o755))
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "sh", "testdata/replay-composer.sh", composerDir("pi", "1.8.0"), "composer-empty")
+			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			cmd.Stdin = strings.NewReader("\x1b[200~hello\rworld\x1b[201~\r\r")
+			var output, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &output, &stderr
+			cmd.WaitDelay = time.Second
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("replay: %v\n%s\n%s", err, stderr.String(), output.String())
+			}
+			frames := strings.Split(output.String(), "\x1b[2J\x1b[H")
+			if len(frames) != 4 || !strings.Contains(frames[2], capturedDraft) || strings.Contains(frames[3], capturedDraft) {
+				t.Fatalf("want empty, pasted, submitted frames, got:\n%s", output.String())
+			}
+		})
 	}
-	return paneRules(defaults.Tools[frames.tool], fmt.Sprintf("sh %s %s %s", tmux.ShellQuote(script), tmux.ShellQuote(dir), start))
 }

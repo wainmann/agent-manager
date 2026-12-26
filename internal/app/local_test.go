@@ -19,6 +19,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/google/uuid"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestStopHooksKillsARunningHookAndKeepsTheStoreOpen(t *testing.T) {
@@ -33,9 +35,7 @@ func TestStopHooksKillsARunningHookAndKeepsTheStoreOpen(t *testing.T) {
 	pidFile := filepath.Join(dir, "pid")
 	command := []string{"sh", "-c", "echo $$ > " + pidFile + "; exec sleep 30"}
 	hooks := "schema_version = 1\n\n[[hooks.session_start]]\ncommand = [\"sh\", \"-c\", \"echo $$ > " + pidFile + "; exec sleep 30\"]\ntimeout = \"30s\"\n"
-	if err := os.WriteFile(filepath.Join(dir, lifecyclehook.HooksFile), []byte(hooks), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, lifecyclehook.HooksFile), []byte(hooks), 0o600))
 	local, err := OpenLocal(dir, "test", driver)
 	if err != nil {
 		t.Fatalf("OpenLocal: %v", err)
@@ -46,15 +46,13 @@ func TestStopHooksKillsARunningHookAndKeepsTheStoreOpen(t *testing.T) {
 	}
 	local.Runtime.Events.Emit(lifecyclehook.Event{Name: lifecyclehook.EventSessionStart, Session: store.Session{ID: "s1", Tool: "claude"}})
 	var pid int
-	deadline := time.Now().Add(10 * time.Second)
-	for pid == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the hook never started")
-		}
+	if !testenv.WaitFor(10*time.Second, func() bool {
 		if raw, err := os.ReadFile(pidFile); err == nil {
 			pid, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
 		}
-		time.Sleep(20 * time.Millisecond)
+		return pid != 0
+	}) {
+		t.Fatal("the hook never started")
 	}
 	started := time.Now()
 	local.StopHooks()
@@ -102,9 +100,7 @@ func TestCloseSaysItWaitsForARunningHook(t *testing.T) {
 	release := filepath.Join(dir, "release")
 	command := []string{"sh", "-c", "while [ ! -f " + release + " ]; do sleep 0.02; done"}
 	hooks := "schema_version = 1\n\n[[hooks.session_start]]\ncommand = [\"sh\", \"-c\", " + strconv.Quote(command[2]) + "]\ntimeout = \"30s\"\n"
-	if err := os.WriteFile(filepath.Join(dir, lifecyclehook.HooksFile), []byte(hooks), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, lifecyclehook.HooksFile), []byte(hooks), 0o600))
 	out := &releasingWriter{release: release}
 	defer func(after time.Duration, previous io.Writer) { drainNoticeAfter, drainNoticeOut = after, previous }(drainNoticeAfter, drainNoticeOut)
 	drainNoticeAfter, drainNoticeOut = 10*time.Millisecond, out
@@ -116,9 +112,7 @@ func TestCloseSaysItWaitsForARunningHook(t *testing.T) {
 		t.Fatal(err)
 	}
 	local.Runtime.Events.Emit(lifecyclehook.Event{Name: lifecyclehook.EventSessionStart, Session: store.Session{ID: "s1", Tool: "claude"}})
-	if err := local.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, local.Close())
 	if got, want := out.String(), "Waiting up to 30s for running hooks to finish.\n"; got != want {
 		t.Fatalf("notice = %q, want %q", got, want)
 	}
@@ -139,9 +133,7 @@ func TestOpenLocalRunsTheUpgradedHookOnceAfterTheVersionChanges(t *testing.T) {
 	out := filepath.Join(dir, "out")
 	command := []string{"sh", "-c", `echo "$AM_EVENT $AM_VERSION_PREVIOUS $AM_VERSION_CURRENT" >> ` + tmux.ShellQuote(out)}
 	hooks := "schema_version = 1\n\n[[hooks.upgraded]]\ncommand = [\"sh\", \"-c\", " + strconv.Quote(command[2]) + "]\n"
-	if err := os.WriteFile(filepath.Join(dir, lifecyclehook.HooksFile), []byte(hooks), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, lifecyclehook.HooksFile), []byte(hooks), 0o600))
 	for _, version := range []string{"v0.52.0", "v0.53.0", "v0.53.0"} {
 		local, err := OpenLocal(dir, version, driver)
 		if err != nil {
@@ -150,9 +142,7 @@ func TestOpenLocalRunsTheUpgradedHookOnceAfterTheVersionChanges(t *testing.T) {
 		if _, err := local.Runtime.Store.ClaimHookShown(lifecyclehook.Fingerprint(lifecyclehook.EventUpgraded, command)); err != nil {
 			t.Fatal(err)
 		}
-		if err := local.Close(); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, local.Close())
 	}
 	// The first open claims the banner for the hook, and Close waits for
 	// the hook, so the log is complete here.

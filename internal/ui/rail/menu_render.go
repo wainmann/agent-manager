@@ -145,9 +145,11 @@ func (r renderer) menuGlyph(item menuItem) string {
 		binding = keybind.Settings
 	case CancelEnd:
 		binding = keybind.CancelEnd
+	case MarkIdle:
+		binding = keybind.MarkIdle
 	}
 	if binding == "" {
 		return ""
 	}
-	return presentation.KeyLabel(r.ctx.GlyphMode, r.ctx.ListKeys.Binding(binding).Text("/", r.ctx.GlyphMode.Effective() == presentation.GlyphModeAdvanced))
+	return presentation.KeyLabel(r.ctx.GlyphMode, r.ctx.ListKeys.Binding(binding).Text("/", r.ctx.GlyphMode.Effective() != presentation.GlyphModeBasic))
 }

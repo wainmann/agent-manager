@@ -20,7 +20,7 @@ import (
 // tool that mints its own conversation id.
 func (p *Runner) idMinting(sess store.Session, panes map[string]tmux.Pane) bool {
 	return !sess.Archived && panes[sess.ID].PID != 0 && sess.AgentSessionID == "" &&
-		p.sessionStores[sess.Tool] != ""
+		p.clis[sess.Tool].Conversations != nil
 }
 
 func (p *Runner) isHeld(id string) bool {
@@ -116,7 +116,7 @@ func (p *Runner) captureAgentSessionIDs(sessions []store.Session, panes map[stri
 		if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
 			cwd = resolved
 		}
-		return p.sessionStores[sess.Tool] + "\x00" + cwd
+		return sess.Tool + "\x00" + cwd
 	}
 	recaptureCounts := map[string]int{}
 	for _, i := range pending {
@@ -157,13 +157,14 @@ cands:
 		// A resumed session cannot use the earliest-write tie-break: in a
 		// shared cwd it would bind the wrong conversation, so only one
 		// exact candidate counts.
+		launch := agentsession.Launch{Cwd: sess.Cwd, Profile: sess.Choice.Profile}
 		var agentID string
 		var ok bool
 		if sess.AgentLaunchedAt.IsZero() && sess.RelaunchSnapshot == nil {
 			if heldDirs[recaptureScope(sess)] {
 				continue
 			}
-			agentID, ok = agentsession.Capture(p.sessionStores[sess.Tool], sess.Cwd, sess.LaunchTime(), claimed, panes[sess.ID].TTY, sess.Choice.Profile)
+			agentID, ok = p.clis[sess.Tool].Conversations.Capture(launch, sess.LaunchTime(), claimed, panes[sess.ID].TTY)
 		} else {
 			if recaptureCounts[recaptureScope(sess)] > 1 {
 				p.clearRecaptureSeen(sess.ID)
@@ -174,7 +175,7 @@ cands:
 				// capture; recapture refuses rather than guess.
 				continue
 			}
-			agentID, ok = agentsession.Recapture(p.sessionStores[sess.Tool], sess.Cwd, sess.Choice.Profile, sess.RelaunchSnapshot, claimed)
+			agentID, ok = agentsession.Recapture(p.clis[sess.Tool].Conversations, launch, sess.RelaunchSnapshot, claimed)
 			if ok && !p.stableRecapture(sess.ID, sess.AgentLaunchedAt, agentID) {
 				// First sighting: bind once the next pass sees it again, so
 				// a picker still settling is not mistaken for the resumed

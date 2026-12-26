@@ -20,12 +20,13 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // runRemoteCmd runs what an action returned and every effect it queued.
@@ -79,9 +80,7 @@ func TestRemoteActionsBuildTheirRemoteCall(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeSSH{}
 			m := connectedModel(t, fake)
-			if err := m.services.store.SetRemoteTerminalOpener("box", "t1", "cafe"); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.services.store.SetRemoteTerminalOpener("box", "t1", "cafe"))
 			m.rail.Focus(tc.target)
 			_, cmd := m.runRailIntent(uirail.Intent{Kind: tc.kind, Target: tc.target})
 			m.runRemoteCmd(t, m.answerRemote(t, fake, cmd, "y"))
@@ -527,7 +526,7 @@ func TestQuickBarChoiceReachesARemoteSpawn(t *testing.T) {
 	m.rail.Focus(boxGroup)
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	ctrl := func(key tea.KeyType) { m.handleQuickKey(tea.KeyMsg{Type: key}) }
 	ctrl(tea.KeyCtrlL)
 	if m.quick().Picking() != uiquick.PickModel {
@@ -576,7 +575,9 @@ func TestRemoteSpawnLeavesThisMachinesChoiceAlone(t *testing.T) {
 	if got := m.settings.Cache.Value("choice.claude"); got != kept {
 		t.Fatalf("a pick for the host was kept as this machine's: %s", got)
 	}
-	m.quick().RestartChoice(m.spawnHost())
+	m.closeQuick()
+	m.openQuickMode()
+	setQuickTool(m, slices.Index(quickTools(m), "claude"))
 	m.quick().Input.SetValue("build it")
 	_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyEnter})
 	m.runRemoteCmd(t, cmd)
@@ -589,9 +590,7 @@ func TestRemoteSpawnLeavesThisMachinesChoiceAlone(t *testing.T) {
 func TestRemoteSpawnLeavesThisMachinesDefaultToolAlone(t *testing.T) {
 	fake := &fakeSSH{}
 	m := connectedModel(t, fake)
-	if err := m.services.store.SetDefaultTool("ready-tool"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetDefaultTool("ready-tool"))
 	m.settings.Cache.ApplyValues([]uisettings.Value{{Key: uisettings.DefaultToolSetting, Value: "ready-tool"}})
 	m.rail.Focus(boxGroup)
 	m.openQuickMode()
@@ -851,9 +850,7 @@ func TestNewConnectionKeyOpensTheDialogAndSavesToTheStore(t *testing.T) {
 func TestAFailedConnectionSaveTakesEnterAgain(t *testing.T) {
 	m := buildModel(t)
 	m.ssh = uilink.New(testRemoteClient(t), nil)
-	if err := m.services.store.AddConnection(store.Connection{Name: "box", Destination: "me@elsewhere"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.AddConnection(store.Connection{Name: "box", Destination: "me@elsewhere"}))
 	m.applyTestMsg(t, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("C")})
 	typeConnection(m, "box", "me@box")
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -985,7 +982,7 @@ func hostState(m *Model, host string) uiconnections.Host {
 func testRemoteClient(t *testing.T, opts ...remote.Option) *remote.Client {
 	t.Helper()
 	profile := t.TempDir()
-	t.Cleanup(func() { os.RemoveAll(remote.ControlDir(profile)) })
+	testenv.RemoveIfNew(t, remote.ControlDir(profile))
 	return remote.New(profile, opts...)
 }
 

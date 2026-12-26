@@ -61,7 +61,7 @@ func (p *Runner) visibleRow(sess store.Session, pane string) visibleRow {
 }
 
 func (p *Runner) readsTranscript(sess store.Session) bool {
-	return agentsession.KeepsTranscript(p.reportStyles[sess.Tool]) && sess.AgentSessionID != ""
+	return p.clis[sess.Tool].Transcript != nil && sess.AgentSessionID != ""
 }
 
 func (p *Runner) wantsHistory(sess store.Session, row visibleRow) bool {
@@ -122,8 +122,8 @@ func (p *Runner) rowLines(ctx context.Context, sess store.Session, pane, dir str
 // a session that changes directory, so dir, where the agent sits now, is
 // tried before the launch directory.
 func (p *Runner) transcriptTail(sess store.Session, dir string) (prompt, reply string) {
-	style := p.reportStyles[sess.Tool]
-	source, err := resolveTranscript(style, dir, sess.Cwd, sess.AgentSessionID)
+	transcript := p.clis[sess.Tool].Transcript
+	source, err := resolveTranscript(transcript, dir, sess.Cwd, sess.AgentSessionID)
 	if err != nil {
 		return "", ""
 	}
@@ -138,7 +138,7 @@ func (p *Runner) transcriptTail(sess store.Session, dir string) (prompt, reply s
 		}
 		return cleaned
 	}
-	tailPrompt, tailReply, ok := agentsession.TranscriptTail(style, path, cleanUser)
+	tailPrompt, tailReply, ok := transcript.Tail(path, cleanUser)
 	if !ok {
 		return "", ""
 	}
@@ -185,17 +185,14 @@ type transcriptSource struct {
 	info os.FileInfo
 }
 
-func resolveTranscript(style, liveDir, launchDir, sessionID string) (transcriptSource, error) {
+func resolveTranscript(transcript *agentsession.Transcript, liveDir, launchDir, sessionID string) (transcriptSource, error) {
 	for _, directory := range []string{liveDir, launchDir} {
 		if directory == "" {
 			continue
 		}
-		path, err := agentsession.TranscriptPath(style, directory, sessionID)
+		path, err := transcript.Path(directory, sessionID)
 		if err != nil {
-			// A missing file is tried in the other directory. A style this
-			// package does not read is not that: rowLines only calls here
-			// after KeepsTranscript, so returning the error keeps a caller
-			// that skipped the check from looking like an empty transcript.
+			// A missing file is tried in the other directory.
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}

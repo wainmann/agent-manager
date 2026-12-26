@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	multiClickWindow = 400 * time.Millisecond
+	MultiClickWindow = 400 * time.Millisecond
 	autoscrollEvery  = 90 * time.Millisecond
 )
 
@@ -78,7 +78,7 @@ func (m *Model) mousePress(msg tea.MouseMsg, frame Frame, ctx MouseContext) Deci
 		now = time.Now()
 	}
 	key := selection.key()
-	double := !m.listClickAt.IsZero() && m.listClickKey == key && now.Sub(m.listClickAt) < multiClickWindow
+	double := !m.listClickAt.IsZero() && m.listClickKey == key && now.Sub(m.listClickAt) < MultiClickWindow
 	m.listClickAt, m.listClickKey = now, key
 	localY := msg.Y - ctx.BodyOriginY
 	if m.onHandle(msg.X, localY, selection, frame) {
@@ -218,6 +218,9 @@ func (m Model) menuItemAt(x, y int, frame Frame) (int, bool) {
 }
 
 func (m *Model) reorderMouse(msg tea.MouseMsg, frame Frame, ctx MouseContext) Decision {
+	if m.reorder.cancelling {
+		return Decision{Consumed: true}
+	}
 	if tea.MouseEvent(msg).IsWheel() {
 		if step := presentation.WheelStep(msg); step != 0 {
 			return m.stepLifted(step)

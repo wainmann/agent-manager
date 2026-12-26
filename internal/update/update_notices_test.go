@@ -16,6 +16,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/update"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type noticeRoot struct{ testing *testing.T }
@@ -28,13 +30,9 @@ func (r noticeRoot) Quit() tea.Cmd                    { return nil }
 
 func TestNightlyNoticePath(t *testing.T) {
 	raw, err := os.ReadFile("testdata/nightly-releases.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var fixtures []json.RawMessage
-	if err := json.Unmarshal(raw, &fixtures); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(raw, &fixtures))
 	originalURL, originalDetect := *update.TestReleasesURL, releaseui.DetectManager
 	t.Cleanup(func() { *update.TestReleasesURL, releaseui.DetectManager = originalURL, originalDetect })
 	releaseui.DetectManager = func(string) update.Manager { return update.Manager{} }
@@ -55,24 +53,18 @@ func TestNightlyNoticePath(t *testing.T) {
 			body := raw
 			if test.first {
 				body, err = json.Marshal(fixtures[3:])
-				if err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, err)
 			}
 			if test.capped {
 				var releases []map[string]any
-				if err := json.Unmarshal(body, &releases); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, json.Unmarshal(body, &releases))
 				for _, release := range releases {
 					if release["tag_name"] == "nightly-1234abcd" {
 						release["body"] = strings.Replace(release["body"].(string), "\n\n## Verify", "\n\nShowing the latest 100 first-parent commits.\n\n## Verify", 1)
 					}
 				}
 				body, err = json.Marshal(releases)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 				if request.Method != http.MethodGet {
@@ -86,13 +78,9 @@ func TestNightlyNoticePath(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv("AGENT_MANAGER_CONFIG_DIR", dir)
 			settings, err := store.Open(filepath.Join(dir, "state.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			defer settings.Close()
-			if err := settings.SetSetting(releaseui.LastSeenSetting, test.current); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, settings.SetSetting(releaseui.LastSeenSetting, test.current))
 			state := releaseui.New(settings, test.current)
 			state.Route(noticeRoot{t}, state.Check()())
 			state.Route(noticeRoot{t}, state.CheckStartupFeed()())
@@ -114,9 +102,7 @@ func TestNightlyNoticePath(t *testing.T) {
 			}
 
 			if test.first {
-				if err := settings.SetSetting(releaseui.LastSeenSetting, "v0.50.0"); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, settings.SetSetting(releaseui.LastSeenSetting, "v0.50.0"))
 			}
 			installed := releaseui.New(settings, "nightly-1234abcd")
 			installed.UseCached(dir)
@@ -190,9 +176,7 @@ func checkNightlyNotice(t *testing.T, panel *notices.Panel, active []notices.Not
 
 func TestUnlistedNightlyWaitsForTheListToAnswer(t *testing.T) {
 	raw, err := os.ReadFile("testdata/nightly-releases.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	originalURL, originalDetect := *update.TestReleasesURL, releaseui.DetectManager
 	t.Cleanup(func() { *update.TestReleasesURL, releaseui.DetectManager = originalURL, originalDetect })
 	releaseui.DetectManager = func(string) update.Manager { return update.Manager{} }
@@ -210,9 +194,7 @@ func TestUnlistedNightlyWaitsForTheListToAnswer(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("AGENT_MANAGER_CONFIG_DIR", dir)
 	settings, err := store.Open(filepath.Join(dir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer settings.Close()
 
 	listed := releaseui.New(settings, "nightly-1234abcd")

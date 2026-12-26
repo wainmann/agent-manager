@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"github.com/YoanWai/agent-manager/internal/feed"
 	"go/ast"
 	"os"
 	"os/exec"
@@ -15,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/feed"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
@@ -40,6 +42,8 @@ import (
 	uisurface "github.com/YoanWai/agent-manager/internal/ui/surface"
 	uiterminal "github.com/YoanWai/agent-manager/internal/ui/terminal"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A bare Model must default to mouse reporting on: mouseDisabled is named
@@ -1665,7 +1669,7 @@ func TestMessagesLegendOpensNoticesByMouseAndKey(t *testing.T) {
 				m := buildModel(t)
 				m.layout.width, m.layout.height, m.prefs.fullLayout = width, 34, full
 				m.prefs.hideStats = true
-				m.services.listKeys = m.services.listKeys.With(keybind.Messages, bindingOf(t, binding))
+				m.services.listKeys = m.services.listKeys.With(keybind.Messages, keybindtest.Binding(t, binding))
 				x, y := messagesCell(t, m)
 				if _, ok := m.layout.keyHits.At(x, y); !ok {
 					t.Fatalf("full=%v width=%d binding=%s: painted messages entry misses its hit box %+v", full, width, binding, m.layout.keyHits)
@@ -1734,7 +1738,9 @@ func TestMessagesLegendClickOnlyOpensFromTheList(t *testing.T) {
 		{"search", func(m *Model) { m.rail.SetSearch(m.rail.Search(), true) }, func(m *Model) bool { return m.rail.Searching() }},
 		{"quick prompt", func(m *Model) { m.openQuickMode() }, func(m *Model) bool { return (m.quick() != nil) }},
 		{"resize", func(m *Model) { m.enterResizeMode() }, func(m *Model) bool { return m.layout.split.ResizeMode }},
-		{"messages key off", func(m *Model) { m.services.listKeys = m.services.listKeys.With(keybind.Messages, bindingOf(t)) }, func(*Model) bool { return true }},
+		{"messages key off", func(m *Model) {
+			m.services.listKeys = m.services.listKeys.With(keybind.Messages, keybindtest.Binding(t))
+		}, func(*Model) bool { return true }},
 		{"settings", func(m *Model) { m.openSettings() }, func(m *Model) bool { return m.settingsOpen() }},
 		{"short terminal", func(m *Model) { m.layout.height = 2 }, func(*Model) bool { return true }},
 	} {
@@ -1978,6 +1984,10 @@ func TestBackdropClickClosesACardTheWayEscDoes(t *testing.T) {
 		{"help", func(m *Model) { m.openHelp() }},
 		{"messages", func(m *Model) { m.openNotices("") }},
 		{"settings", func(m *Model) { m.applyCmd(t, m.openSettings()) }},
+		{"settings section", func(m *Model) {
+			m.applyCmd(t, m.openSettings())
+			m.settingsCard().State().Show(uisettings.FieldLayout)
+		}},
 		{"confirm", func(m *Model) {
 			m.openConfirm(confirmTarget{prompt: uidialogs.Confirm{Action: uidialogs.ConfirmKill, Label: "kill alpha? frees its RAM."}, lifecycle: uilifecycle.Target{Action: uilifecycle.Action(uidialogs.ConfirmKill)}})
 		}},
@@ -1996,6 +2006,26 @@ func TestBackdropClickClosesACardTheWayEscDoes(t *testing.T) {
 		}
 		if confirmOpen(m) {
 			t.Errorf("%s: a backdrop click on a confirm is its cancel, target = %+v", tc.name, pendingConfirm(m))
+		}
+	}
+}
+
+// A picker takes the click as its own esc, so its section stays open under it.
+func TestBackdropClickOverAPickerReturnsToItsSection(t *testing.T) {
+	t.Parallel()
+	for _, field := range []int{uisettings.FieldKeybindings, uisettings.FieldCLIs} {
+		m := settingsModel(t)
+		m.settingsCard().State().Show(field)
+		pressSettings(m, key("enter"))
+		if d := m.settingsCard().State(); !d.KeyPicker && !d.CLIPicker {
+			t.Fatalf("test setup: enter on field %d opened no picker", field)
+		}
+		m = clickBackdrop(t, m)
+		if !m.settingsOpen() {
+			t.Fatalf("a backdrop click over field %d's picker closed Settings", field)
+		}
+		if d := m.settingsCard().State(); d.KeyPicker || d.CLIPicker || !d.SectionOpen || d.Field != field {
+			t.Errorf("field %d: key picker %v CLI picker %v section open %v on field %d", field, d.KeyPicker, d.CLIPicker, d.SectionOpen, d.Field)
 		}
 	}
 }
@@ -2063,6 +2093,72 @@ func TestBackdropClickKeepsASavedPromptDraft(t *testing.T) {
 	}
 	if m = clickBackdrop(t, m); !m.settingsOpen() || !m.settingsCard().State().Prompts.Editing() {
 		t.Fatalf("a stray click should keep the prompt being typed, screen = %v", m.screenID())
+	}
+}
+
+// The second click of a double click lands on the page the first one opened,
+// so it leaves every row there alone. A click after the double click acts.
+func TestDoubleClickOnlyOpensASettingsPage(t *testing.T) {
+	for _, tc := range []struct {
+		click string
+		setup func(*uisettings.State)
+	}{
+		{"Theme / appearance", func(*uisettings.State) {}},
+		{"Review", func(*uisettings.State) {}},
+		{"Input", func(*uisettings.State) {}},
+		{"Sessions", func(*uisettings.State) {}},
+		// The footer's hint, with About / help under the cursor.
+		{"↵ open", func(d *uisettings.State) { d.Section = 5 }},
+		{"keybindings", func(d *uisettings.State) { d.Show(uisettings.FieldKeybindings) }},
+		{"CLIs", func(d *uisettings.State) { d.Show(uisettings.FieldCLIs) }},
+		{"saved prompts", func(d *uisettings.State) { d.Show(uisettings.FieldPrompts) }},
+	} {
+		for gap, acts := range map[time.Duration]bool{uirail.MultiClickWindow - time.Millisecond: false, uirail.MultiClickWindow: true} {
+			m := settingsModel(t)
+			clock := time.Now()
+			m.services.now = func() time.Time { return clock }
+			for i := range 9 {
+				savePrompt(t, m, fmt.Sprintf("Role %d", i), "text")
+			}
+			m.settingsCard().State().Explain = true
+			tc.setup(m.settingsCard().State())
+			x, y := bodyCell(t, m, tc.click)
+			click := func() string {
+				_, cmd := leftClickCmd(m, x, y)
+				m.runBatch(t, cmd)
+				return ansi.Strip(preparedView(m))
+			}
+			before := ansi.Strip(m.View())
+			opened := click()
+			if opened == before {
+				t.Fatalf("test setup: a click on %q opened nothing", tc.click)
+			}
+			clock = clock.Add(gap)
+			if got := click(); (got != opened) != acts {
+				t.Errorf("a click %v after the one on %q acted %v, want %v:\n%s", gap, tc.click, !acts, acts, got)
+			}
+		}
+	}
+}
+
+// A quick click on another row, or on the same spot once a key was pressed,
+// is no second half of a double click, so it acts.
+func TestQuickClickOnAnOpenedSettingsPageActs(t *testing.T) {
+	m := settingsModel(t)
+	m, _ = clickBody(t, m, "Sessions")
+	m, _ = clickBody(t, m, "spawn in worktree")
+	if d := m.settingsCard().State(); d.Field != uisettings.FieldWorktree {
+		t.Fatalf("a click on another row moved to field %d, want %d", d.Field, uisettings.FieldWorktree)
+	}
+
+	m = settingsModel(t)
+	x, y := bodyCell(t, m, "Sessions")
+	m = leftClick(m, x, y)
+	pressSettings(m, key("esc"))
+	pressSettings(m, key("enter"))
+	first := m.settingsCard().State().Field
+	if m = leftClick(m, x, y); m.settingsCard().State().Field == first {
+		t.Fatal("a click after the page was closed and opened by the keys did nothing")
 	}
 }
 
@@ -2215,9 +2311,7 @@ func surfaceName(s uisurface.Surface) string {
 func declaredSurfaces(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	dirs := []string{"."}
 	for _, entry := range entries {
 		if entry.IsDir() && entry.Name() != "testdata" {
@@ -2274,11 +2368,34 @@ func TestSettingsWheelReachesSymbolsAndDocsInShortWindows(t *testing.T) {
 			m := buildModel(t)
 			m.layout.width, m.layout.height = size[0], size[1]
 			m.runBatch(t, m.openSettings())
-			if paints(m, "symbols") {
-				t.Fatal("symbols should start below this viewport")
+			toAbout := func() {
+				t.Helper()
+				for range 5 {
+					m = wheelOnCard(m, tea.MouseButtonWheelDown)
+				}
+				if !paints(m, "About / help") {
+					t.Fatal("wheel did not reveal the last section")
+				}
 			}
-			for range uisettings.FieldGlyphs {
+			if paints(m, "About / help") {
+				t.Fatal("the last section should start below this viewport")
+			}
+			toAbout()
+			for range 5 {
+				m = wheelOnCard(m, tea.MouseButtonWheelUp)
+			}
+			m, _ = clickBody(t, m, "Theme / appearance")
+			if paints(m, "computer stats") {
+				t.Fatal("computer stats should start below this viewport")
+			}
+			for range 7 {
 				m = wheelOnCard(m, tea.MouseButtonWheelDown)
+			}
+			if m.settingsCard().State().Field != uisettings.FieldStats || !paints(m, "computer stats") || paints(m, "symbols") {
+				t.Fatal("wheel did not scroll to computer stats")
+			}
+			for range 5 {
+				m = wheelOnCard(m, tea.MouseButtonWheelUp)
 			}
 			if m.settingsCard().State().Field != uisettings.FieldGlyphs || !paints(m, "symbols") {
 				t.Fatal("wheel did not reveal symbols")
@@ -2286,10 +2403,19 @@ func TestSettingsWheelReachesSymbolsAndDocsInShortWindows(t *testing.T) {
 			if m, _ = clickBody(t, m, "symbols"); m.prefs.glyphMode != presentation.GlyphModeBasic {
 				t.Fatal("revealed symbols row was not clickable")
 			}
-			// The environments row between them waits for a profile.
-			for range uisettings.FieldDocs - uisettings.FieldGlyphs - 1 {
+			for range 3 {
 				m = wheelOnCard(m, tea.MouseButtonWheelDown)
 			}
+			for range 3 {
+				m = wheelOnCard(m, tea.MouseButtonWheelUp)
+			}
+			if m.settingsCard().State().Field != uisettings.FieldGlyphs || !paints(m, "symbols") {
+				t.Fatal("wheel up did not return to symbols")
+			}
+			m.handleSettingsKey(key("esc"))
+			toAbout()
+			m, _ = clickBody(t, m, "About / help")
+			m = wheelOnCard(m, tea.MouseButtonWheelDown)
 			if m.settingsCard().State().Field != uisettings.FieldDocs || !paints(m, "docs") {
 				t.Fatal("wheel did not reveal docs")
 			}
@@ -2300,13 +2426,6 @@ func TestSettingsWheelReachesSymbolsAndDocsInShortWindows(t *testing.T) {
 			m.runBatch(t, docs)
 			if opened != docsURL {
 				t.Fatal("docs click did not follow the scrolled row")
-			}
-			// The environments row between them waits for a profile.
-			for range uisettings.FieldDocs - uisettings.FieldGlyphs - 1 {
-				m = wheelOnCard(m, tea.MouseButtonWheelUp)
-			}
-			if m.settingsCard().State().Field != uisettings.FieldGlyphs || !paints(m, "symbols") {
-				t.Fatal("wheel up did not return to symbols")
 			}
 		})
 	}
@@ -2319,13 +2438,13 @@ func TestSettingsWheelLeavesSubpanelsAlone(t *testing.T) {
 			m.runBatch(t, m.openSettings())
 			switch panel {
 			case "CLIs":
-				m.settingsCard().State().Field = uisettings.FieldCLIs
+				m.settingsCard().State().Show(uisettings.FieldCLIs)
 				m.handleSettingsKey(key("enter"))
 			case "keys":
-				m.settingsCard().State().Field = uisettings.FieldKeybindings
+				m.settingsCard().State().Show(uisettings.FieldKeybindings)
 				m.handleSettingsKey(key("enter"))
 			case "editor":
-				m.settingsCard().State().Field = uisettings.FieldEditor
+				m.settingsCard().State().Show(uisettings.FieldEditor)
 				m.settingsCard().State().Editor = uisettings.NewEditorRow("custom --test", nil)
 				m.handleSettingsKey(key("enter"))
 			}
@@ -2443,8 +2562,7 @@ func stopMouseTracking(t *testing.T, driver *tmux.Driver, sessID string) {
 
 func waitForMouseFlag(t *testing.T, driver *tmux.Driver, sessID, want string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		cmd := exec.Command(tmux.Binary, "-L", driver.SocketName(),
 			"display-message", "-p", "-t", tmux.PaneTarget(sessID), "#{mouse_any_flag}")
 		if runtime.GOOS == "windows" {
@@ -2453,24 +2571,18 @@ func waitForMouseFlag(t *testing.T, driver *tmux.Driver, sessID, want string) {
 			cmd.Env = append(os.Environ(), "PSMUX_NO_WARM=1")
 		}
 		out, err := cmd.Output()
-		if err == nil && strings.TrimSpace(string(out)) == want {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+		return err == nil && strings.TrimSpace(string(out)) == want
+	}) {
+		t.Fatalf("mouse_any_flag never reached %q", want)
 	}
-	t.Fatalf("mouse_any_flag never reached %q", want)
 }
 
 func paneGains(t *testing.T, driver *tmux.Driver, sessID, want string) bool {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if pane, err := driver.CapturePane(sessID); err == nil && strings.Contains(pane, want) {
-			return true
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	return false
+	return testenv.WaitFor(2*time.Second, func() bool {
+		pane, err := driver.CapturePane(sessID)
+		return err == nil && strings.Contains(pane, want)
+	})
 }
 
 func TestClickOnListFooterGroupKeyOpensTheCard(t *testing.T) {
@@ -2921,9 +3033,7 @@ func TestPreviewPressFocusesOnlyALiveSession(t *testing.T) {
 		{"full screen", func(m *Model) { m.prefs.fullLayout = true }},
 	} {
 		m := buildModel(t)
-		if err := m.services.store.CreateGroup("work", ""); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateGroup("work", ""))
 		m.applyCmd(t, m.refreshCmd())
 		createSession(t, m, "alpha", t.TempDir(), "work")
 		m.selectSessionRow(t, "alpha")
