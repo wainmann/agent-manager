@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -2463,5 +2465,168 @@ func TestEmptyReflowStillExecutesGroupWork(t *testing.T) {
 	testenv.Must(t, runner.ReflowSessions(nil, func() { ran = true }))
 	if !ran {
 		t.Fatal("empty group work was skipped")
+	}
+}
+
+func TestBlockedSubscriberDoesNotNestQuietDeliveryErr(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	runner := New(Dependencies{}, Options{Interval: time.Hour})
+	started := make(chan struct{})
+	steps := make(chan Result)
+	results := runner.run(ctx, func() Result {
+		select {
+		case started <- struct{}{}:
+		case <-ctx.Done():
+			return Result{}
+		}
+		select {
+		case result := <-steps:
+			return result
+		case <-ctx.Done():
+			return Result{}
+		}
+	})
+	defer func() {
+		cancel()
+		for range results {
+		}
+	}()
+	orig := errors.New("delivery failed once")
+	for _, result := range []Result{
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 1}, DeliveryErr: orig}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 2}}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 3}}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 4}}},
+	} {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("runtime stopped stepping")
+		}
+		steps <- result
+		runner.RequestRefresh()
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("runtime stopped stepping")
+	}
+	result := <-results
+	if result.Snapshot.Agents.Count != 4 {
+		t.Fatalf("snapshot count = %d, want newest snapshot (4)", result.Snapshot.Agents.Count)
+	}
+	if result.Snapshot.DeliveryErr != orig {
+		t.Fatalf("DeliveryErr = %#v, want original unwrapped error %#v", result.Snapshot.DeliveryErr, orig)
+	}
+}
+
+func TestDeliveryFailureContinuesWithoutStaleReadAhead(t *testing.T) {
+	m := buildModel(t)
+	if err := m.spawnSession("collapsing-tool", "bravo", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn bravo: %v", err)
+	}
+	bravo, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	settledPane(t, m, bravo.ID, "❯")
+	for _, pending := range bravo.PendingInputs {
+		_, err = m.store.ClaimPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+		_, err = m.store.ConsumeClaimedPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+	}
+	msgID := queueMessage(t, m, bravo.ID, "stale task")
+	claimed, err := m.store.ClaimMessage(msgID, time.Now().Add(-inboxClaimGrace-time.Second))
+	testenv.Must(t, err)
+	if !claimed {
+		t.Fatal("failed to claim test message")
+	}
+	if err := m.spawnSession("quietchat", "charlie", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn charlie: %v", err)
+	}
+	var charlie store.Session
+	for _, s := range m.sessionRows() {
+		if s.ID != bravo.ID {
+			charlie = s
+			break
+		}
+	}
+	if charlie.ID == "" {
+		t.Fatal("charlie session not found")
+	}
+	// Clear charlie's default pending inputs so fresh capture depends solely on
+	// bravo's failed delivery invalidating readAhead.
+	for _, pending := range charlie.PendingInputs {
+		_, err = m.store.ClaimPendingInput(charlie.ID, pending)
+		testenv.Must(t, err)
+		_, err = m.store.ConsumeClaimedPendingInput(charlie.ID, pending)
+		testenv.Must(t, err)
+	}
+	const marker = "typed-after-delivery-failure"
+	prev := followDuringPoll
+	t.Cleanup(func() { followDuringPoll = prev })
+	followDuringPoll = func(p *Runner, row *store.Session, agentAlive, paneGone bool) error {
+		if row.ID == charlie.ID {
+			waitForPane(t, m, charlie.ID, marker)
+		}
+		return nil
+	}
+
+	result := m.poller.Step()
+	if result.Err != nil {
+		t.Fatalf("Step returned fatal err: %v", result.Err)
+	}
+	if len(result.Snapshot.Sessions) < 2 || result.Snapshot.Sessions[0].ID != bravo.ID {
+		t.Fatalf("pass order = %+v, want bravo (%s) before charlie (%s)", result.Snapshot.Sessions, bravo.ID, charlie.ID)
+	}
+	if result.Snapshot.DeliveryErr == nil || !strings.Contains(result.Snapshot.DeliveryErr.Error(), "dropped an unconfirmed message") {
+		t.Fatalf("DeliveryErr = %v, want dropped unconfirmed message error", result.Snapshot.DeliveryErr)
+	}
+	if !strings.Contains(result.Snapshot.PaneLines[charlie.ID], marker) {
+		t.Fatalf("charlie PaneLines = %q, want fresh capture containing %q after bravo delivery failure", result.Snapshot.PaneLines[charlie.ID], marker)
+	}
+}
+
+func TestSuccessfulInboxDeliveryInvalidatesAfterTurnObservation(t *testing.T) {
+	m := buildModel(t)
+	if err := m.spawnSession("collapsing-tool", "worker", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn worker: %v", err)
+	}
+	worker, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	settledPane(t, m, worker.ID, "❯")
+	for _, pending := range worker.PendingInputs {
+		_, err = m.store.ClaimPendingInput(worker.ID, pending)
+		testenv.Must(t, err)
+		_, err = m.store.ConsumeClaimedPendingInput(worker.ID, pending)
+		testenv.Must(t, err)
+	}
+	grace := quietEndGrace
+	quietEndGrace = 0
+	t.Cleanup(func() { quietEndGrace = grace })
+	if initRes := m.poller.Step(); initRes.Err != nil {
+		t.Fatalf("initial Step: %v", initRes.Err)
+	}
+	testenv.Must(t, m.store.RequestAfterTurn(worker.ID, store.AfterTurnArchive, time.Now()))
+	queueMessage(t, m, worker.ID, "keep working")
+
+	result := m.poller.Step()
+	if result.Err != nil {
+		t.Fatalf("Step returned fatal err: %v", result.Err)
+	}
+	if result.Snapshot.DeliveryErr != nil {
+		t.Fatalf("DeliveryErr = %v, want nil", result.Snapshot.DeliveryErr)
+	}
+	queued, err := m.store.QueuedCount(worker.ID)
+	testenv.Must(t, err)
+	if queued != 0 {
+		t.Fatalf("queued messages = %d, want 0 after delivery", queued)
+	}
+	stored, err := m.store.Get(worker.ID)
+	testenv.Must(t, err)
+	if stored.Status != status.Working || result.Snapshot.Sessions[0].Status != status.Working {
+		t.Fatalf("status = stored %q / snapshot %q, want working", stored.Status, result.Snapshot.Sessions[0].Status)
+	}
+	if slices.Contains(result.Snapshot.TurnsEnded, worker.ID) {
+		t.Fatalf("TurnsEnded = %v, want successful inbox delivery to suppress after-turn end", result.Snapshot.TurnsEnded)
 	}
 }

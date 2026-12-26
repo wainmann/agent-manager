@@ -39,7 +39,7 @@ type Adapter struct {
 	// mints its own id.
 	Conversations agentsession.Store
 	// Saved reports whether the CLI holds a conversation, for one without
-	// Conversations.
+	// Conversations or whose listing can leave it out.
 	Saved func(id string, launch agentsession.Launch) (bool, error)
 	// Follow reads which conversation a running agent is on, for a CLI that
 	// reports no switch itself.
@@ -69,10 +69,10 @@ type Adapter struct {
 // launch starts it.
 func (cli CLI) HasSaved(name, id string, launch agentsession.Launch) (bool, error) {
 	switch {
-	case cli.Conversations != nil:
-		return agentsession.SavedIn(cli.Conversations, name, id, launch)
 	case cli.Saved != nil:
 		return cli.Saved(id, launch)
+	case cli.Conversations != nil:
+		return agentsession.SavedIn(cli.Conversations, name, id, launch)
 	}
 	return false, agentsession.ErrNoStore
 }

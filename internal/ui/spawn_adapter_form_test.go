@@ -584,6 +584,21 @@ func TestFormLongPromptWrapsAcrossRows(t *testing.T) {
 	}
 }
 
+func TestFormLongPasteReportsLimitAndNeverSilentlyTruncates(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openForm()
+	focusFormPrompt(t, m)
+	long := strings.Repeat("b", composer.DefaultCharLimit+250)
+	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(long), Paste: true})
+	if got := len([]rune(m.formPromptFor().Input.Value())); got != composer.DefaultCharLimit {
+		t.Fatalf("form prompt rune count = %d, want %d", got, composer.DefaultCharLimit)
+	}
+	if !strings.Contains(m.errBar.text, "truncated") {
+		t.Fatalf("errBar = %q, want truncation warning", m.errBar.text)
+	}
+}
+
 func TestFormTypesWordsNamedLikeKeys(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
@@ -830,9 +845,12 @@ func TestSendModeReconcilesAmbiguousDeliveryWithoutResending(t *testing.T) {
 	m.poller = newPoller(m.services.store, m.services.tmux, m.services.engine, m.services.hooks, m.services.gitDrv,
 		old.options.CLIs, old.options.ShellTools, old.options.Binaries, old.options.Interval)
 	msg := m.poller.refreshOnce()
-	gotErr, ok := msg.(errMsg)
-	if !ok || !strings.Contains(gotErr.err.Error(), "ambiguous pending input") {
-		t.Fatalf("refresh result = %#v, want ambiguous-delivery error", msg)
+	gotRefresh, ok := msg.(refreshMsg)
+	if !ok || gotRefresh.deliveryErr == nil || !strings.Contains(gotRefresh.deliveryErr.Error(), "ambiguous pending input") {
+		t.Fatalf("refresh result = %#v, want refreshMsg with ambiguous-delivery error", msg)
+	}
+	if len(gotRefresh.sessions) != 1 || gotRefresh.sessions[0].LastPrompt != "" {
+		t.Fatalf("retired ambiguous input wrote LastPrompt: %+v", gotRefresh.sessions)
 	}
 	if inputs := sessionPendingInputs(t, m, sess.ID); len(inputs) != 0 {
 		t.Fatalf("ambiguous input was not reconciled: %q", inputs)
@@ -1078,5 +1096,63 @@ func TestFormUpDownMoveTheCaretBetweenPromptRows(t *testing.T) {
 	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyDown})
 	if m.form().Focused() == spawn.FieldPrompt {
 		t.Fatal("down from the last row should leave the prompt field")
+	}
+}
+
+func TestFormSubmitWaitsForNearFullProbe(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openForm()
+	focusFormPrompt(t, m)
+	m.form().SetName("half-pasted")
+	m.form().SetDir(t.TempDir())
+	q := m.formPromptFor()
+	nearFull := strings.Repeat("c", composer.DefaultCharLimit-11)
+	q.Input.SetValue(nearFull)
+	q.Input.CursorEnd()
+
+	_, cmd := m.handleFormKey(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if cmd == nil || !q.Pasting() {
+		t.Fatal("near-full ctrl+v should start a tracked probe")
+	}
+	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.errBar.text != "still reading the pasted image - try again in a moment" {
+		t.Fatalf("errBar = %q, want the pending-paste refusal", m.errBar.text)
+	}
+	if !formOpen(m) || len(m.sessionRows()) != 0 {
+		t.Fatalf("pending probe let the form submit: open=%v sessions=%d", formOpen(m), len(m.sessionRows()))
+	}
+
+	updated, textCmd := m.Update(composer.PasteImageMsg{Target: composer.Form, Gen: q.Gen, ID: 0, NoImage: true})
+	m = updated.(*Model)
+	if textCmd == nil || m.formPromptFor().Pasting() {
+		t.Fatal("NoImage reply should resolve the probe and start the text fallback")
+	}
+}
+
+func TestFormFullPromptEditingShortcutsStayUsable(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openForm()
+	focusFormPrompt(t, m)
+	q := m.formPromptFor()
+	full := strings.Repeat("word ", 399) + "abcde"
+	q.Input.SetValue(full)
+	q.Input.CursorEnd()
+	end := len([]rune(full))
+
+	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}, Alt: true})
+	if m.errBar.text != "" {
+		t.Fatalf("alt+b at the limit reported %q", m.errBar.text)
+	}
+	if q.CursorOffset() >= end || q.Input.Value() != full {
+		t.Fatalf("alt+b caret=%d changed=%v", q.CursorOffset(), q.Input.Value() != full)
+	}
+	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'<'}, Alt: true})
+	if m.errBar.text != "" {
+		t.Fatalf("alt+< at the limit reported %q", m.errBar.text)
+	}
+	if q.CursorOffset() != 0 {
+		t.Fatalf("alt+< caret=%d, want 0", q.CursorOffset())
 	}
 }

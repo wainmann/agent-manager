@@ -13,6 +13,7 @@ import (
 func TestOpencodeDefaults(t *testing.T) {
 	cli, err := CLI()
 	testenv.Must(t, err)
+	clitest.WantField(t, "minimum_version", cli.MinimumVersion, "2.0.4")
 	clitest.WantField(t, "prompt_flag", cli.PromptFlag, "--prompt")
 	clitest.WantField(t, "session_id_flag", cli.SessionIDFlag, "")
 	clitest.WantField(t, "resume_by_id_command", cli.ResumeByIDCommand, "opencode --standalone --session {id}")

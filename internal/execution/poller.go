@@ -283,6 +283,12 @@ func (p *Runner) run(ctx context.Context, step func() Result) <-chan Result {
 				case unread := <-results:
 					if unread.Err != nil {
 						result = unread
+					} else if unread.Snapshot.DeliveryErr != nil {
+						if result.Snapshot.DeliveryErr == nil {
+							result.Snapshot.DeliveryErr = unread.Snapshot.DeliveryErr
+						} else {
+							result.Snapshot.DeliveryErr = errors.Join(unread.Snapshot.DeliveryErr, result.Snapshot.DeliveryErr)
+						}
 					}
 				default:
 				}
@@ -455,6 +461,7 @@ func (p *Runner) step(ctx context.Context) Result {
 	paneLastLines := make(map[string]string, len(sessions))
 	panePrompts := make(map[string]string, len(sessions))
 	followFailures := make(map[string]error, len(sessions))
+	var deliveryErrs []error
 	var turnsEnded []string
 	for i, sess := range sessions {
 		if sess.Archived || held[sess.ID] {
@@ -564,23 +571,31 @@ func (p *Runner) step(ctx context.Context) Result {
 				if launching && !paneBooted(pane) {
 					newStatus = status.Starting
 				}
+				deliveryFailed := false
 				sent, err := p.maybeSendPendingInputWhenReady(sess, pane, newStatus, agentAlive)
 				if err != nil {
-					return Result{Err: err}
+					deliveryErrs = append(deliveryErrs, err)
+					observed = false
+					deliveryFailed = true
 				}
 				if sent {
-					if prompt := launch.DeliveredPrompt(sess.PendingInputs[0]); prompt != "" {
-						if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, prompt)); err != nil {
-							return Result{Err: err}
+					if err == nil {
+						if prompt := launch.DeliveredPrompt(sess.PendingInputs[0]); prompt != "" {
+							if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, prompt)); err != nil {
+								deliveryErrs = append(deliveryErrs, err)
+							} else {
+								sessions[i].LastPrompt = prompt
+							}
 						}
-						sessions[i].LastPrompt = prompt
 					}
 					sessions[i].PendingInputs = sessions[i].PendingInputs[1:]
 				}
 				if launching && launchPromptOutstanding(sessions[i]) {
 					newStatus = p.holdLaunch(sessions[i], pane, panePrompts[sess.ID], newStatus, sent)
 				}
-				observed = !sent
+				if err == nil {
+					observed = !sent
+				}
 				// Launch inputs open the conversation, so they go first; a
 				// message from another agent waits its turn behind them.
 				// A launch input sent this tick leaves pane and derived
@@ -590,11 +605,14 @@ func (p *Runner) step(ctx context.Context) Result {
 				if fresh && !sent && len(sessions[i].PendingInputs) == 0 {
 					delivered, err = p.maybeDeliverInbox(sess, pane, derived, agentAlive)
 					if err != nil {
-						return Result{Err: err}
+						deliveryErrs = append(deliveryErrs, err)
+						observed = false
+						deliveryFailed = true
 					}
 					// Typing it in starts a turn only the next capture can show.
 					if delivered {
 						newStatus = status.Working
+						observed = false
 					}
 				}
 				// Any real transition re-arms the finished alert and ends a flag,
@@ -608,7 +626,7 @@ func (p *Runner) step(ctx context.Context) Result {
 				if sess.ID == selectedID {
 					preview = pane
 				}
-				if sent || delivered {
+				if sent || delivered || deliveryFailed {
 					readAhead, histories = false, nil
 				}
 			}
@@ -750,6 +768,7 @@ func (p *Runner) step(ctx context.Context) Result {
 		Panes:          panes,
 		TurnsEnded:     turnsEnded,
 		FollowWarning:  followWarning,
+		DeliveryErr:    errors.Join(deliveryErrs...),
 	}
 	if p.takeFocus != nil {
 		if id, ok := p.takeFocus(); ok {

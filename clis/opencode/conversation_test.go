@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -133,65 +134,170 @@ func TestRecaptureOpencodeRefusesTwoThatOutranTheSnapshot(t *testing.T) {
 	}
 }
 
-func TestSavedOpencodeSessionList(t *testing.T) {
-	cli := clitest.Load(t, CLI)
+type reply struct {
+	stdout, stderr string
+	exit           int
+}
+
+func sessionGetJSON(id, dir string) string {
+	return `{"data":{"id":` + testenv.JSONString(id) + `,"projectID":"global","location":{"directory":` + testenv.JSONString(dir) + `}}}`
+}
+
+func scriptEnv(t *testing.T, get reply) agentsession.Env {
+	t.Helper()
+	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
+	script := fmt.Sprintf(`#!/bin/sh
+case "$*" in
+'api --standalone session.get --param sessionID=ses_saved')
+printf '%%s\n' %s
+printf '%%s\n' %s >&2
+exit %d
+;;
+*)
+printf 'unexpected args: %%s\n' "$*" >&2
+exit 99
+;;
+esac
+`, quote(get.stdout), quote(get.stderr), get.exit)
+	bin := t.TempDir()
+	path := filepath.Join(bin, "opencode")
+	testenv.Must(t, os.WriteFile(path, []byte(script), 0o755))
+	return agentsession.Env{"PATH": bin}
+}
+
+func TestSavedOpencodeSessionGetByID(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	cwd := agentsession.ResolvePath(t.TempDir())
+	link := filepath.Join(t.TempDir(), "cwd-link")
+	testenv.Must(t, os.Symlink(cwd, link))
+	for _, tc := range []struct {
+		name      string
+		cwd       string
+		get       reply
+		wantSaved bool
+	}{
+		{
+			name:      "hit",
+			cwd:       cwd,
+			get:       reply{stdout: sessionGetJSON("ses_saved", cwd)},
+			wantSaved: true,
+		},
+		{
+			name:      "hit through symlinked cwd",
+			cwd:       link,
+			get:       reply{stdout: sessionGetJSON("ses_saved", cwd)},
+			wantSaved: true,
+		},
+		{
+			name:      "hit with stderr warning",
+			cwd:       cwd,
+			get:       reply{stdout: sessionGetJSON("ses_saved", cwd), stderr: "warning from wrapper"},
+			wantSaved: true,
+		},
+		{
+			name: "id mismatch",
+			cwd:  cwd,
+			get:  reply{stdout: sessionGetJSON("ses_other", cwd)},
+		},
+		{
+			name: "directory mismatch",
+			cwd:  cwd,
+			get:  reply{stdout: sessionGetJSON("ses_saved", t.TempDir())},
+		},
+		{
+			name: "session not found",
+			cwd:  cwd,
+			get: reply{
+				stdout: `{"_tag":"SessionNotFoundError","sessionID":"ses_saved","message":"Session not found: ses_saved"}`,
+				stderr: "HTTP 404 Not Found", exit: 1,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := scriptEnv(t, tc.get)
+			saved, err := clitest.Load(t, CLI).HasSaved("opencode", "ses_saved", agentsession.Launch{Cwd: tc.cwd, Env: env})
+			if saved != tc.wantSaved || err != nil {
+				t.Fatalf("Saved = %v, %v, want %v, nil", saved, err, tc.wantSaved)
+			}
+		})
+	}
+}
+
+func TestSavedOpencodeSessionGetFailures(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	cwd := agentsession.ResolvePath(t.TempDir())
 	for _, tc := range []struct {
-		name, stdout, stderr string
-		exit                 int
-		wantSaved            bool
-		wantError            []string
-		omit                 []string
+		name      string
+		get       reply
+		wantError []string
+		omit      []string
 	}{
 		{
-			name: "missing proxy", exit: 2,
-			stderr:    "missing proxy environment\n  HTTPS_PROXY is required\n",
+			name:      "missing proxy",
+			get:       reply{stderr: "missing proxy environment\n  HTTPS_PROXY is required\n", exit: 2},
 			wantError: []string{"exit status 2", "missing proxy environment HTTPS_PROXY is required"},
 		},
 		{
-			name: "redacted stderr", exit: 2,
-			stderr:    "missing proxy token=token-secret password: password-secret https://user:pass@host/",
+			name:      "404 without structured tag",
+			get:       reply{stderr: "HTTP 404 Not Found\n", exit: 1},
+			wantError: []string{"exit status 1", "HTTP 404 Not Found"},
+		},
+		{
+			name:      "redacted stderr",
+			get:       reply{stderr: "missing proxy token=token-secret password: password-secret https://user:pass@host/", exit: 2},
 			wantError: []string{"exit status 2", "missing proxy", "[REDACTED]"},
 			omit:      []string{"token-secret", "password-secret", "user:pass"},
 		},
 		{
-			name: "stderr tail", exit: 2,
-			stderr:    "START-OF-OUTPUT" + strings.Repeat("noise ", 200) + "END-OF-OUTPUT\n",
+			name:      "stderr tail",
+			get:       reply{stderr: "START-OF-OUTPUT" + strings.Repeat("noise ", 200) + "END-OF-OUTPUT\n", exit: 2},
 			wantError: []string{"exit status 2", "END-OF-OUTPUT"}, omit: []string{"START-OF-OUTPUT"},
 		},
 		{
-			name: "stdout fallback", exit: 2, stdout: "missing proxy on stdout",
+			name:      "stdout fallback",
+			get:       reply{stdout: "missing proxy on stdout", exit: 2},
 			wantError: []string{"exit status 2", "missing proxy on stdout"},
 		},
 		{
 			name:      "invalid JSON",
-			stdout:    "START-OF-OUTPUT" + strings.Repeat("noise ", 200) + "token=json-secret END-OF-OUTPUT",
+			get:       reply{stdout: "START-OF-OUTPUT" + strings.Repeat("noise ", 200) + "token=json-secret END-OF-OUTPUT"},
 			wantError: []string{"invalid character", "END-OF-OUTPUT", "[REDACTED]"},
 			omit:      []string{"START-OF-OUTPUT", "json-secret"},
 		},
 		{
-			name: "saved with stderr warning", stderr: "warning from wrapper",
-			stdout: `[{"id":"ses_saved","directory":` + testenv.JSONString(cwd) + `,"updated":123}]`, wantSaved: true,
+			name:      "unknown error tag",
+			get:       reply{stdout: `{"_tag":"UnknownError","message":"boom"}`, exit: 1},
+			wantError: []string{"exit status 1", "UnknownError"},
 		},
-		{name: "missing id", stdout: `[{"id":"ses_other","directory":` + testenv.JSONString(cwd) + `}]`},
-		{name: "other directory", stdout: `[{"id":"ses_saved","directory":` + testenv.JSONString(t.TempDir()) + `}]`},
-		{name: "empty list", stdout: `[]`},
-		{name: "null list", stdout: `null`},
+		{
+			name:      "missing data",
+			get:       reply{stdout: `{}`},
+			wantError: []string{"unexpected response"},
+		},
+		{
+			name:      "missing id",
+			get:       reply{stdout: `{"data":{"location":{"directory":` + testenv.JSONString(cwd) + `}}}`},
+			wantError: []string{"unexpected response"},
+		},
+		{
+			name:      "missing location",
+			get:       reply{stdout: `{"data":{"id":"ses_saved"}}`},
+			wantError: []string{"unexpected response"},
+		},
+		{
+			name:      "missing directory",
+			get:       reply{stdout: `{"data":{"id":"ses_saved","location":{}}}`},
+			wantError: []string{"unexpected response"},
+		},
+		{
+			name:      "not found tag on success",
+			get:       reply{stdout: `{"_tag":"SessionNotFoundError"}`},
+			wantError: []string{"unexpected response"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			bin := t.TempDir()
-			quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
-			script := fmt.Sprintf("#!/bin/sh\n[ \"$*\" = 'session list --format json --standalone' ] || exit 99\nprintf '%%s\\n' %s\nprintf '%%s\\n' %s >&2\nexit %d\n", quote(tc.stdout), quote(tc.stderr), tc.exit)
-			path := filepath.Join(bin, "opencode")
-			testenv.Must(t, os.WriteFile(path, []byte(script), 0o755))
-			saved, err := cli.HasSaved("opencode", "ses_saved", agentsession.Launch{Cwd: cwd, Env: agentsession.Env{"PATH": bin}})
-			if len(tc.wantError) == 0 {
-				if saved != tc.wantSaved || err != nil {
-					t.Fatalf("Saved = %v, %v, want %v, nil", saved, err, tc.wantSaved)
-				}
-				return
-			}
+			env := scriptEnv(t, tc.get)
+			saved, err := clitest.Load(t, CLI).HasSaved("opencode", "ses_saved", agentsession.Launch{Cwd: cwd, Env: env})
 			if saved || err == nil {
 				t.Fatalf("Saved = %v, %v, want false and an error", saved, err)
 			}
@@ -210,6 +316,24 @@ func TestSavedOpencodeSessionList(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSavedOpencodeSessionGetTimeout(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	cwd := agentsession.ResolvePath(t.TempDir())
+	previous := sessionGet
+	sessionGet = func(string, agentsession.Env, string) ([]byte, error) {
+		return nil, context.DeadlineExceeded
+	}
+	t.Cleanup(func() { sessionGet = previous })
+	env := scriptEnv(t, reply{})
+	saved, err := clitest.Load(t, CLI).HasSaved("opencode", "ses_saved", agentsession.Launch{Cwd: cwd, Env: env})
+	if saved || err == nil {
+		t.Fatalf("Saved = %v, %v, want false and an error", saved, err)
+	}
+	if !strings.HasPrefix(err.Error(), "cannot read the conversations opencode saved:") || !strings.Contains(err.Error(), "context deadline exceeded") {
+		t.Fatalf("error = %v, want the timed-out query diagnostic with its prefix", err)
 	}
 }
 

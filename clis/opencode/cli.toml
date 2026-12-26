@@ -4,6 +4,9 @@ label = "OpenCode"
 # private server
 command = "opencode --standalone"
 icon = "\U000F0A14"
+# 2.0.4 is the first release whose API names session.get and session.fork
+# without the earlier v2. prefix
+minimum_version = "2.0.4"
 # opencode mints its own session id; capture it after launch and resume it
 resume_by_id_command = "opencode --standalone --session {id}"
 # the interactive command cannot fork; the copy is made through opencode's

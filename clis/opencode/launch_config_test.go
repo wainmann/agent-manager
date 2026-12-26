@@ -32,6 +32,8 @@ func launchOpencode(t *testing.T, profile map[string]string, model string) (env 
 	t.Helper()
 	manager := hooks.NewManager(t.TempDir())
 	tool := clitest.Load(t, CLI).WithChoice(config.Choice{Model: model})
+	// The version check would run a real opencode.
+	tool.MinimumVersion = ""
 	var err error
 	_, env, _, err = launch.Environment(manager, "opencode", tool, "cat", "abcd1234", t.TempDir(), time.Time{}, profile)
 	testenv.Must(t, err)

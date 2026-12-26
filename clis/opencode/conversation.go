@@ -3,7 +3,9 @@ package opencode
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -136,6 +138,57 @@ func (store) Snapshot(env agentsession.Env, cwd, _ string) (map[string]int64, er
 
 func (store) Recapture(cwd string, snapshot map[string]int64, claimed map[string]bool) (string, bool) {
 	return agentsession.Only(recapture(cwd, snapshot, claimed))
+}
+
+// A package variable so tests can substitute a timeout.
+var sessionGet = func(cwd string, env agentsession.Env, id string) ([]byte, error) {
+	return run(cwd, env, "api", "--standalone", "session.get", "--param", "sessionID="+id)
+}
+
+// saved asks for the conversation by id, since the list leaves out those of
+// other projects and the global one.
+func saved(id string, launch agentsession.Launch) (bool, error) {
+	found, err := savedIn(launch.Cwd, launch.Env, id)
+	if err != nil {
+		return false, fmt.Errorf("cannot read the conversations opencode saved: %w", err)
+	}
+	return found, nil
+}
+
+func savedIn(cwd string, env agentsession.Env, id string) (bool, error) {
+	out, err := sessionGet(cwd, env, id)
+	if err != nil {
+		if sessionNotFound(err, out) {
+			return false, nil
+		}
+		return false, agentsession.ListError(err, out)
+	}
+	var answer struct {
+		Data *struct {
+			ID       string `json:"id"`
+			Location *struct {
+				Directory string `json:"directory"`
+			} `json:"location"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &answer); err != nil {
+		return false, agentsession.ListError(err, out)
+	}
+	if answer.Data == nil || answer.Data.ID == "" || answer.Data.Location == nil || answer.Data.Location.Directory == "" {
+		return false, agentsession.ListError(errors.New("session.get returned an unexpected response"), nil)
+	}
+	return answer.Data.ID == id && agentsession.ResolvePath(answer.Data.Location.Directory) == agentsession.ResolvePath(cwd), nil
+}
+
+func sessionNotFound(err error, out []byte) bool {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	var answer struct {
+		Tag string `json:"_tag"`
+	}
+	return json.Unmarshal(out, &answer) == nil && answer.Tag == "SessionNotFoundError"
 }
 
 // fork copies a conversation through opencode's API, since its interactive

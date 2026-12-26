@@ -13,6 +13,7 @@ var definition string
 func CLI() (config.CLI, error) {
 	return config.ReadCLI(definition, config.Adapter{
 		Conversations: store{},
+		Saved:         saved,
 		Fork:          fork,
 		Models:        readModels,
 		MCP:           addMCP,
