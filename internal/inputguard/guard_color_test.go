@@ -181,7 +181,7 @@ func TestBubbleTeaColorBurstDeliversKeysWithoutMoreInput(t *testing.T) {
 	g := New(read)
 	rec := &msgRecorder{msgs: make(chan tea.Msg, 64), started: make(chan struct{})}
 	p := tea.NewProgram(rec, tea.WithInput(g), tea.WithoutRenderer())
-	t.Cleanup(p.Kill)
+	stopAtCleanup(t, p)
 	go func() { _, _ = p.Run() }()
 	select {
 	case <-rec.started:
