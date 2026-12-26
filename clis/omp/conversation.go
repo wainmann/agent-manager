@@ -164,3 +164,19 @@ func conversations(q agentsession.Query) ([]agentsession.Candidate, error) {
 func transcriptPath(cwd, id string) (string, error) {
 	return pi.SessionFile(sessionsDir(agentsession.ManagerEnv), cwd, id)
 }
+
+func transcriptTail(path string, cleanUser func(string) string) (prompt, reply string, ok bool) {
+	return pi.TranscriptTail(path, cleanUser, injected)
+}
+
+// injected reports a user message omp wrote itself: the steering it attributes
+// to the agent, and synthetic ones.
+func injected(record []byte) bool {
+	var entry struct {
+		Message struct {
+			Attribution string `json:"attribution"`
+			Synthetic   bool   `json:"synthetic"`
+		} `json:"message"`
+	}
+	return json.Unmarshal(record, &entry) == nil && (entry.Message.Attribution == "agent" || entry.Message.Synthetic)
+}

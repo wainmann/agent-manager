@@ -59,20 +59,22 @@ func SessionFile(root, cwd, sessionID string) (string, error) {
 }
 
 // fileEntry is one record of the session file pi and omp share: messages
-// carry a role and a content list. omp files the steering it injects as
-// user messages attributed to the agent, and synthetic ones, which are not
-// the prompt anyone typed.
+// carry a role and a content list.
 type fileEntry struct {
 	Type    string `json:"type"`
 	Message struct {
-		Role        string          `json:"role"`
-		Attribution string          `json:"attribution"`
-		Synthetic   bool            `json:"synthetic"`
-		Content     json.RawMessage `json:"content"`
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 }
 
-func TranscriptTail(path string, cleanUser func(string) string) (prompt, reply string, ok bool) {
+func transcriptTail(path string, cleanUser func(string) string) (prompt, reply string, ok bool) {
+	return TranscriptTail(path, cleanUser, func([]byte) bool { return false })
+}
+
+// TranscriptTail reads the newest prompt and reply, for pi and the CLIs built
+// on it. untyped picks out the user records nobody typed.
+func TranscriptTail(path string, cleanUser func(string) string, untyped func(record []byte) bool) (prompt, reply string, ok bool) {
 	lines, ok := agentsession.TailLines(path)
 	if !ok {
 		return "", "", false
@@ -88,7 +90,7 @@ func TranscriptTail(path string, cleanUser func(string) string) (prompt, reply s
 		}
 		switch entry.Message.Role {
 		case "user":
-			if entry.Message.Attribution == "agent" || entry.Message.Synthetic {
+			if untyped([]byte(line)) {
 				continue
 			}
 			if cleaned := cleanUser(text); cleaned != "" {

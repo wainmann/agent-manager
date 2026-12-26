@@ -15,7 +15,7 @@ var definition string
 func CLI() (config.CLI, error) {
 	return config.ReadCLI(definition, config.Adapter{
 		Conversations: store{conversations},
-		Transcript:    &agentsession.Transcript{Path: transcriptPath, Tail: pi.TranscriptTail},
+		Transcript:    &agentsession.Transcript{Path: transcriptPath, Tail: transcriptTail},
 		Models:        pi.ReadModels,
 		Report:        addExtension,
 	})

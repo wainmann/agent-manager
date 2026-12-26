@@ -214,3 +214,24 @@ func TestOmpTranscriptPathAndTail(t *testing.T) {
 	encoded := strings.NewReplacer("/", "-", `\`, "-", ":", "-").Replace(strings.TrimLeft(agentsession.ResolvePath(cwd), `/\`))
 	clitest.WantTranscript(t, CLI, cwd, "01a12b27-3455-75b7-80ac-db738fedb8b6", filepath.Join(agentDir, "sessions", "--"+encoded+"--"))
 }
+
+// omp files the steering it injects as user messages attributed to the
+// agent, and marks synthetic ones; neither is a prompt anyone typed.
+func TestOmpTranscriptTailSkipsAgentAuthoredUserMessages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	lines := []string{
+		`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"typed prompt"}]}}`,
+		`{"type":"message","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"the reply"}]}}`,
+		`{"type":"message","message":{"role":"user","attribution":"agent","content":[{"type":"text","text":"steering"}]}}`,
+		`{"type":"message","message":{"role":"user","synthetic":true,"content":[{"type":"text","text":"synthetic"}]}}`,
+		`{"type":"custom","customType":"x","data":{}}`,
+	}
+	testenv.Must(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644))
+	prompt, reply, ok := transcriptTail(path, func(text string) string { return text })
+	if !ok || prompt != "typed prompt" || reply != "the reply" {
+		t.Fatalf("tail = %q / %q ok=%v", prompt, reply, ok)
+	}
+	if _, _, ok := transcriptTail(filepath.Join(t.TempDir(), "missing.jsonl"), func(text string) string { return text }); ok {
+		t.Fatal("a missing file should not read ok")
+	}
+}
