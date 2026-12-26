@@ -1,6 +1,7 @@
 package frame
 
 import (
+	"math"
 	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
@@ -15,7 +16,7 @@ import (
 func CardChrome(width int, hint [][2]string, cap Cap, status string) int {
 	inner, statusRows := CardInnerWidth(width), 0
 	if status != "" {
-		statusRows = len(presentation.WrapStatus(status, inner))
+		statusRows = len(presentation.WrapStatus(status, inner, math.MaxInt))
 	}
 	return ChromeRows(strings.Count(LegendInline(hint, inner, cap), "\n")+1, statusRows)
 }

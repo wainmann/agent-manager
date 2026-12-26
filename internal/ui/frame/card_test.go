@@ -74,6 +74,23 @@ func TestCardWrapsALongStatusIntoTheRowsItCounts(t *testing.T) {
 	}
 }
 
+func TestCardKeepsItsFootOnScreenUnderALongStatus(t *testing.T) {
+	hint := [][2]string{{"esc", "close"}}
+	paint := func(height int, status string) ([]string, KeyHits) {
+		return Box(Context{Width: 80, Height: height, Status: status}, testChrome(), 64, "title", "one\ntwo\nthree", hint, plainFill)
+	}
+	oneRow, _ := paint(40, "saved")
+	for height := len(oneRow); height <= 40; height++ {
+		lines, hits := paint(height, strings.Repeat("cannot read the store: ", 12)+"disk is full")
+		if len(lines) > height {
+			t.Fatalf("card paints %d rows on a %d-row terminal:\n%s", len(lines), height, strings.Join(lines, "\n"))
+		}
+		if len(hits) == 0 || !strings.Contains(lines[hits[0].Y], "close") {
+			t.Fatalf("height %d: the foot's key is not where it is painted: %+v", height, hits)
+		}
+	}
+}
+
 // A flex card is never narrower than the default and never wider than the
 // terminal, and it grows to fit a body line the default would clip.
 func TestFlexCardWidthGrowsOnlyWhenItHasTo(t *testing.T) {

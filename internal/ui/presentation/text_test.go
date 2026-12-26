@@ -2,6 +2,7 @@ package presentation
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -35,7 +36,7 @@ func TestWrapStatusKeepsFlagsWholeAndPaintsEveryRow(t *testing.T) {
 	status := "✕ update failed: close agent-manager, then run winget upgrade --id YoanWai.AgentManager -e. For a machine-wide install, run it in an elevated PowerShell."
 	for width := 24; width <= 180; width++ {
 		var shown []string
-		for _, row := range WrapStatus(tone.Render(status), width) {
+		for _, row := range WrapStatus(tone.Render(status), width, math.MaxInt) {
 			if ansi.StringWidth(row) > width || !strings.HasPrefix(row, open) {
 				t.Fatalf("width %d: row is too wide or lost its color: %q", width, row)
 			}
@@ -45,8 +46,24 @@ func TestWrapStatusKeepsFlagsWholeAndPaintsEveryRow(t *testing.T) {
 			t.Fatalf("width %d: status reads %q", width, got)
 		}
 	}
-	if got := strings.Join(WrapStatus(strings.Repeat("x", 50), 20), ""); strings.TrimSpace(got) != strings.Repeat("x", 50) {
+	if got := strings.Join(WrapStatus(strings.Repeat("x", 50), 20, math.MaxInt), ""); strings.TrimSpace(got) != strings.Repeat("x", 50) {
 		t.Fatalf("a word wider than the row was cut: %q", got)
+	}
+}
+
+func TestWrapStatusCutsPastItsLimit(t *testing.T) {
+	for _, status := range []string{strings.Repeat("cannot read the store ", 6), strings.Repeat("x", 130)} {
+		whole := WrapStatus(status, 30, math.MaxInt)
+		for limit := -1; limit <= len(whole)+1; limit++ {
+			rows := WrapStatus(status, 30, limit)
+			if want := min(max(limit, 1), len(whole)); len(rows) != want {
+				t.Fatalf("limit %d: %d rows, want %d:\n%s", limit, len(rows), want, strings.Join(rows, "\n"))
+			}
+			last := strings.TrimSpace(rows[len(rows)-1])
+			if cut := len(rows) < len(whole); strings.HasSuffix(last, "…") != cut || ansi.StringWidth(last) > 30 {
+				t.Fatalf("limit %d: last row is %q, cut is %v", limit, last, cut)
+			}
+		}
 	}
 }
 

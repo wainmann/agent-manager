@@ -80,27 +80,29 @@ func Box(ctx Context, chrome Chrome, width int, title, body string, hint [][2]st
 			lines = append(lines, row(line))
 		}
 	}
-	if ctx.Status != "" {
-		lines = append(lines, row(""))
-		for _, line := range presentation.WrapStatus(ctx.Status, inner) {
-			lines = append(lines, row(line))
-		}
-	}
+	var foot []string
 	if body != "" {
-		lines = append(lines, row(""))
+		foot = append(foot, row(""))
 	}
 	var hits KeyHits
 	if len(hint) > 0 {
-		lines = append(lines, rule("├", "┤"))
-		foot := PaintInline(hint, inner, chrome.Cap)
-		hits = foot.Hits.Moved(CardBodyColumn, len(lines))
-		for _, line := range strings.Split(foot.Text, "\n") {
-			lines = append(lines, row(line))
+		foot = append(foot, rule("├", "┤"))
+		keys := PaintInline(hint, inner, chrome.Cap)
+		hits = keys.Hits.Moved(CardBodyColumn, len(foot))
+		for _, line := range strings.Split(keys.Text, "\n") {
+			foot = append(foot, row(line))
 		}
 	}
 	g := presentation.ChromeFor(chrome.Mode)
-	lines = append(lines, rule(g.BottomLeftGlyph, g.BottomRightGlyph))
-	return lines, hits
+	foot = append(foot, rule(g.BottomLeftGlyph, g.BottomRightGlyph))
+	if ctx.Status != "" {
+		lines = append(lines, row(""))
+		// The status gives way before the foot does on a short terminal.
+		for _, line := range presentation.WrapStatus(ctx.Status, inner, ctx.Height-len(lines)-len(foot)) {
+			lines = append(lines, row(line))
+		}
+	}
+	return append(lines, foot...), hits.Moved(0, len(lines))
 }
 
 // titleRow sets the title into the top edge, so the frame names the dialog

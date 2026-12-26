@@ -101,6 +101,39 @@ func TestLongStatusWrapsInsideThePanelsHeight(t *testing.T) {
 	}
 }
 
+// Every terminal that shows the whole panel under a one-row status shows it
+// under a long one too, and still scrolls to the message's last line.
+func TestLongStatusNeverPushesThePanelsFootOff(t *testing.T) {
+	long := strings.Repeat("a long status line ", 12) + "to the end"
+	several := longNotice()
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		several = append(several, Notice{ID: id, Title: "notice " + id, Body: []string{"text"}})
+	}
+	for _, notices := range [][]Notice{nil, longNotice(), several} {
+		for _, width := range []int{40, 80, 124} {
+			for height := 6; height <= 40; height++ {
+				paint := func(status string) []string {
+					f := testFrame()
+					f.Width, f.Height, f.Status = width, height, status
+					p := NewPanel(nil, nil)
+					p.Key(key("end"), notices, f)
+					return plainRows(p.View(notices, f))
+				}
+				if len(paint("saved")) > height {
+					continue
+				}
+				view := paint(long)
+				if len(view) > height {
+					t.Fatalf("%d notices at %dx%d: panel paints %d rows:\n%s", len(notices), width, height, len(view), strings.Join(view, "\n"))
+				}
+				if len(notices) > 0 && !strings.Contains(strings.Join(view, "\n"), "line 30") {
+					t.Fatalf("%d notices at %dx%d: cannot scroll to the last line:\n%s", len(notices), width, height, strings.Join(view, "\n"))
+				}
+			}
+		}
+	}
+}
+
 func TestUpdateNoticeHighlightsPressU(t *testing.T) {
 	useTrueColor(t)
 	p := NewPanel(map[string]bool{}, map[string]bool{})
