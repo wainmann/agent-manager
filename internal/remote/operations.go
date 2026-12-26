@@ -322,7 +322,7 @@ func (c *Client) DeleteGroupWithSessions(ctx context.Context, host, path string,
 	var deletion sessioncmd.GroupDeletion
 	// --json goes first: a host that predates --with-sessions then names the
 	// flag it does not know, which is the answer reworded below.
-	err := c.decode(ctx, host, callTimeout, &deletion, "delete-group", "--json", "--with-sessions="+strings.Join(confirmed, ","), "--", path)
+	err := c.decode(ctx, host, hookCallTimeout, &deletion, "delete-group", "--json", "--with-sessions="+strings.Join(confirmed, ","), "--", path)
 	if err != nil && strings.Contains(err.Error(), "flag provided but not defined: -with-sessions") {
 		return deletion, &Error{Host: host, Err: errors.New("agent-manager there is too old to delete a group with its sessions; update agent-manager on that host")}
 	}

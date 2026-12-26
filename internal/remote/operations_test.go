@@ -371,6 +371,24 @@ func TestDeleteGroupWithSessionsOnAnOlderHostSaysToUpdateIt(t *testing.T) {
 	}
 }
 
+// The host deletes every session in the group and waits for their hooks
+// before it answers, like the single delete does.
+func TestDeleteGroupWithSessionsWaitsForTheHostsHookDrain(t *testing.T) {
+	var deadline time.Duration
+	c := newTestClient(t, func(ctx context.Context, _ []string) ([]byte, []byte, error) {
+		at, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("delete-group --with-sessions runs without a deadline")
+		}
+		deadline = time.Until(at)
+		return []byte(`{}`), nil, nil
+	})
+	c.DeleteGroupWithSessions(context.Background(), "gpu", "web", []string{"s1"})
+	if deadline <= hookCallTimeout-time.Second || deadline > hookCallTimeout {
+		t.Fatalf("delete-group --with-sessions deadline %v, want %v for the host's hook drain", deadline, hookCallTimeout)
+	}
+}
+
 // A command an older agent-manager does not know falls through to its
 // interactive manager, which fails without a terminal after printing escape
 // sequences.
