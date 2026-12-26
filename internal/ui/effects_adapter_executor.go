@@ -195,11 +195,6 @@ func (m *Model) captureServices() effectServices {
 		services.quickSessionExists = func(driver *tmux.Driver, id string) (bool, error) { return driver.SessionExists(id) }
 	}
 	services.quickSendText = m.services.quickSendText
-	if services.quickSendText == nil {
-		services.quickSendText = func(driver *tmux.Driver, id, text string) (tmux.SendResult, error) {
-			return driver.SendTextResult(id, text)
-		}
-	}
 	services.saveKeys = m.services.saveKeys
 	if services.saveKeys == nil {
 		services.saveKeys = m.services.store.SetKeys

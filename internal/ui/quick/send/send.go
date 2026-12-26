@@ -1,12 +1,14 @@
 package send
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/YoanWai/agent-manager/internal/ui/composer"
@@ -61,6 +63,7 @@ type Services struct {
 	Store         *store.Store
 	Config        config.Config
 	Driver        *tmux.Driver
+	Engine        *status.Engine
 	SessionExists func(*tmux.Driver, string) (bool, error)
 	SendText      func(*tmux.Driver, string, string) (tmux.SendResult, error)
 }
@@ -86,7 +89,13 @@ func RunSend(services Services, request SendRequest) (SendResult, error) {
 	if !exists {
 		return result, deadSessionError(services.Store, current)
 	}
-	sent, sendErr := services.SendText(services.Driver, current.ID, request.Text)
+	send := services.SendText
+	if send == nil {
+		send = func(driver *tmux.Driver, id, text string) (tmux.SendResult, error) {
+			return SubmitPrompt(driver, services.Engine, current.Tool, id, text)
+		}
+	}
+	sent, sendErr := send(services.Driver, current.ID, request.Text)
 	if sendErr != nil {
 		result.SendErr = sendErr
 		if sent.PasteMayHaveStarted() {
@@ -150,4 +159,27 @@ func deadSessionError(st *store.Store, sess store.Session) error {
 		return err
 	}
 	return uisession.DeadError(sess.Archived, keys)
+}
+
+// SubmitPrompt pastes a quick prompt and confirms its submit from the
+// session's composer, as automatic delivery does. A composer that already
+// holds text, or one that cannot be read, refuses the prompt before
+// anything is pasted, and that read's error is returned as it is. The read
+// before the paste runs under the pane send lock.
+func SubmitPrompt(driver *tmux.Driver, engine *status.Engine, tool, id, text string) (tmux.SendResult, error) {
+	if engine == nil {
+		return tmux.SendResult{}, errors.New("quick send has no status engine to read the composer")
+	}
+	drafted := func() (bool, error) { return composerHoldsDraft(driver, engine, tool, id) }
+	ctx, cancel := context.WithTimeout(context.Background(), tmux.CommandTimeout)
+	defer cancel()
+	return driver.SubmitCheckedTextContext(ctx, id, text, drafted, drafted)
+}
+
+func composerHoldsDraft(driver *tmux.Driver, engine *status.Engine, tool, id string) (bool, error) {
+	pane, _, caretY, err := driver.CaretFrame(id)
+	if err != nil {
+		return false, err
+	}
+	return status.ComposerHoldsDraft(engine, tool, pane, caretY), nil
 }
