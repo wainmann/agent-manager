@@ -15,7 +15,7 @@ import (
 func openFiles(pid int) ([]string, error) {
 	dir := filepath.Join("/proc", strconv.Itoa(pid), "fd")
 	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || !Alive(pid) {
 		return nil, nil
 	}
 	if err != nil {
