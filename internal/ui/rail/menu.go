@@ -128,8 +128,11 @@ func (m Model) rowMenuItems(row treeRow) []menuItem {
 		return menuSections(create, manage, append(end, remove))
 	}
 	var keep []menuItem
+	if label := markLabel(row.sess); label != "" {
+		keep = append(keep, menuItem{label: label, action: MarkIdle})
+	}
 	if row.sess.AfterTurn != "" {
-		keep = []menuItem{{label: "Cancel " + row.sess.AfterTurn, action: CancelEnd}}
+		keep = append(keep, menuItem{label: "Cancel " + row.sess.AfterTurn, action: CancelEnd})
 	}
 	if row.sess.Status == "dead" {
 		return menuSections(manage, copyEntry, keep, []menuItem{revive, m.archiveMenuItem(), remove})
@@ -243,6 +246,13 @@ func (menu rowMenu) nextItem(index, step int) int {
 	return index
 }
 
+func markLabel(sess Session) string {
+	if target := sess.markTarget(); target != "" {
+		return "Mark " + target
+	}
+	return ""
+}
+
 func (m *Model) runMenuItem(index int) Decision {
 	if index < 0 || index >= len(m.menu.items) || m.menu.items[index].label == "" {
 		return Decision{Consumed: true}
@@ -251,6 +261,11 @@ func (m *Model) runMenuItem(index int) Decision {
 	m.menu = rowMenu{}
 	rowIndex := m.rowIndex(menu.key)
 	if rowIndex < 0 {
+		return Decision{Consumed: true}
+	}
+	// The row can change under an open menu, and the action marks it by the
+	// status it has now.
+	if item.action == MarkIdle && item.label != markLabel(m.rows[rowIndex].sess) {
 		return Decision{Consumed: true}
 	}
 	if item.action == CopyMenu {
@@ -335,6 +350,8 @@ func actionKind(action string) ActionKind {
 		return OpenReview
 	case keybind.CancelEnd:
 		return CancelEnd
+	case keybind.MarkIdle:
+		return MarkIdle
 	default:
 		return NoAction
 	}

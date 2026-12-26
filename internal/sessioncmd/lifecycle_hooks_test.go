@@ -118,8 +118,13 @@ func TestLifecycleHooksCoverReviveRestartArchiveRestoreDeleteAndAfterTurn(t *tes
 	}
 
 	rec.Reset()
+	testenv.Must(t, h.store.UpdateStatus(sess.ID, status.Idle))
+	testenv.Must(t, h.store.Flag(sess.ID))
 	restarted, err := lifecycle.Restart(sess, PaneSize{Width: 80, Height: 24})
 	testenv.Must(t, err)
+	if restarted.Session.Flagged {
+		t.Fatalf("a restart returned the flag it cleared: %+v", restarted.Session)
+	}
 	got := rec.Events()
 	if len(got) != 3 || got[0].Reason != lifecyclehook.ReasonRestart || got[0].Name != lifecyclehook.EventSessionKill || got[1].Name != lifecyclehook.EventSessionState || got[2].Name != lifecyclehook.EventSessionStart || got[2].Reason != lifecyclehook.ReasonRestart {
 		t.Fatalf("restart events = %v", eventNames(got))

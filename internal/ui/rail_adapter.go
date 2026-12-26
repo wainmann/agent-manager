@@ -339,7 +339,7 @@ func (m *Model) legendReference() [][]legendSection {
 	session, group := ctx, ctx
 	session.RowOK, group.RowOK = true, true
 	session.Row = uirail.Selection{Kind: uirail.SessionRow}
-	session.Session = uirail.Session{Status: "finished", AfterTurn: store.AfterTurnArchive}
+	session.Session = uirail.Session{Status: "idle", AfterTurn: store.AfterTurnArchive}
 	group.Row = uirail.Selection{Kind: uirail.GroupRow, Group: "reference"}
 	groupTier := legendOf(m.rail.RowLegendInView(group, false))
 	groupTier.Pairs = slices.Clone(groupTier.Pairs)

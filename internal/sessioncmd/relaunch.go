@@ -154,6 +154,7 @@ func RelaunchInPane(driver *tmux.Driver, st *store.Store, hookManager *hooks.Man
 	if err := st.SetAcked(sess.ID, false); err != nil {
 		return store.Session{}, "", err
 	}
+	sess.Acked, sess.Flagged = false, false
 	if sess, err = override.adopt(st, sess, launchedAt); err != nil {
 		return store.Session{}, "", err
 	}

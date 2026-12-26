@@ -308,7 +308,7 @@ var listActions = []Action{
 	{Prompt, "quick prompt mode", keys("space")},
 	{CopyReply, "open the copy menu: the session's newest reply, name, id, directory, branch or conversation id", keys("y")},
 	{Review, "review the session's diff", keys("ctrl+r")},
-	{MarkIdle, "mark a finished or waiting session idle", keys(".")},
+	{MarkIdle, "mark a finished or waiting session idle, or an idle one waiting", keys(".")},
 	{Rename, "rename the session, edit the group", keys("r")},
 	{Move, "move the row to another group", keys("m")},
 	{Editor, "open the directory in your editor", keys("o")},

@@ -35,7 +35,7 @@ Tell your agent what you want to review in Agent Manager. Your agent will set up
 | `[…]` / right click | The row's actions |
 | click the list / mouse back | Focused: back to the list |
 | `A` | Attach session full screen (the `session keys` row in Settings > Input can swap it with `enter`) |
-| `.` | Mark a finished or waiting session idle without entering it |
+| `.` | Mark a finished or waiting session idle without entering it, or an idle one `waiting` to come back to |
 | `ctrl+q` / `ctrl+\` | Inside a session: back to the manager when the terminal and tmux leave the key available. `ctrl+r`, `F3`, `ctrl+]` and this pair move in the **keybindings** row of Settings > Input, and so does every key of the list itself (see [Key bindings](configuration.md#key-bindings)) |
 | tmux prefix, then `d` | Inside a full-screen attach: back to the manager when the prefix reaches the inner tmux |
 | `F3` | Inside a session: open its directory in your editor |
@@ -346,7 +346,7 @@ Delivery needs the manager running, since its poller is what types the message i
 
 ### Waiting and the shared task list
 
-`wait_for_session` parks a single tool call until a session reaches one of the states that mean it stopped working, so an agent that spawned work does not read screens in a loop while it waits. A timeout returns the session's current state with `reached` false, because a timeout is an answer rather than a failure; `outcome` separates that from the session dying before it ever reached one of the awaited states. The wait counts from the caller's own handoff. While a message it sent is still queued, the session's state describes the turn before, so the wait carries on until that message goes in and its turn ends. When a dialog or an error holds the message, the wait returns that state straight away. It is an ordinary tool call, which is what makes it work with every MCP client.
+`wait_for_session` parks a single tool call until a session reaches one of the states that mean it stopped working, so an agent that spawned work does not read screens in a loop while it waits. A timeout returns the session's current state with `reached` false, because a timeout is an answer rather than a failure; `outcome` separates that from the session dying before it ever reached one of the awaited states. The wait counts from the caller's own handoff. While a message it sent is still queued, the session's state describes the turn before, so the wait carries on until that message goes in and its turn ends. When a dialog or an error holds the message, the wait returns that state straight away. A session you marked `waiting` with `.` still counts as `idle` here. It is an ordinary tool call, which is what makes it work with every MCP client.
 
 The task list is the manager's shared to-do list, visible to every session, all of it behind the one `task` tool. `create` puts work on it, `claim` takes a piece (by id, or the oldest one nothing is blocking), and `finish` marks it done, which unblocks every task that depended on it. A claim is a single atomic write, so two agents racing for the same task cannot both win: the loser is told who holds it. A session that is deleted hands its claims back to the list rather than parking them forever.
 
@@ -475,12 +475,14 @@ Each session's tmux pane is polled (default every 2s) to derive a status:
 | Advanced | Compatible | Status | Meaning |
 |----------|------------|--------|---------|
 | `◐` | `*` | `working` | The agent is busy on a turn |
-| `◆` | `?` | `waiting` | Blocked on you: a dialog, a permission ask, or a plain-text question. `.` marks it idle until the screen changes |
+| `◆` | `?` | `waiting` | Blocked on you: a dialog, a permission ask, or a plain-text question. `.` marks it idle until the screen changes. Also an idle session you marked with `.` |
 | `●` | `+` | `finished` | Turn ended — an alert that clears to `idle` once you enter the session, or on `.` |
 | `!` | `!` | `errored` | The CLI reported an error |
 | `○` | `.` | `idle` | Nothing running |
 | `✕` | `x` | `dead` | The tmux session is gone |
 | `◌` | `~` | `starting` | The agent is launching, or has not started on its first prompt yet |
+
+`.` on an idle agent marks it `waiting`, a flag to come back to it. The flag survives opening the session and restarting the manager, and clears on another `.`, when a new turn starts, when the agent asks you something, or on a restart or revive. Setting it sends no notification, and messages queued for the session are still delivered. The row menu has the same action as `Mark waiting` and `Mark idle`. A terminal cannot be flagged.
 
 Every row carries its mark, and each state has its own color from the active theme, so a glance down the rail tells you who needs you. The key map (`?`) lists the marks under "the mark on a session row".
 
