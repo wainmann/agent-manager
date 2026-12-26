@@ -155,7 +155,7 @@ while :; do
   if ! cmp -s "$1" "$1.shown"; then cp "$1" "$1.shown"; printf '\033[H\033[2J'; cat "$1"; fi
   sleep 0.05
 done`)
-			m.cfg.Tools[tool] = config.Tool{Command: draw + " " + strconv.Quote(screen), DefaultStatus: status.Finished}
+			m.cfg.CLIs[tool] = config.CLI{Command: draw + " " + strconv.Quote(screen), DefaultStatus: status.Finished}
 			sess := spawnedSession(t, m, tool)
 			settledPane(t, m, sess.ID, "All checks passed.")
 			banners := &notifyRecorder{}
