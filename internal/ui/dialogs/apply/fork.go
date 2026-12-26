@@ -114,7 +114,7 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 			// typing them again would make the source fork a second time.
 			known, err := tool.Forks(request.Source.AgentSessionID, time.Time{})
 			if err != nil {
-				return result, fmt.Errorf("cannot read the forks %s recorded of %s", source.Tool, source.Name)
+				return result, fmt.Errorf("cannot read the forks %s recorded of %s: %w", source.Tool, source.Name, err)
 			}
 			if !slices.Contains(known, request.KnownForkID) {
 				return result, fmt.Errorf("the fork %s %s recorded is gone; fork again", request.KnownForkID, source.Name)
@@ -124,7 +124,7 @@ func Fork(s Sources, preflight Preflight, request ForkRequest) (ForkOutcome, err
 		} else {
 			earlier, err := tool.Forks(source.AgentSessionID, time.Time{})
 			if err != nil {
-				return result, fmt.Errorf("cannot read the forks %s recorded of %s", source.Tool, source.Name)
+				return result, fmt.Errorf("cannot read the forks %s recorded of %s: %w", source.Tool, source.Name, err)
 			}
 			since := time.Now()
 			if err := s.Runner.TypeForkKeys(source, tool.ForkKeys); err != nil {

@@ -761,7 +761,7 @@ func TestForkInSourceRefusesAnUnreadableStore(t *testing.T) {
 	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = updated.(*Model)
 	m.applyCmd(t, cmd)
-	if !strings.Contains(m.errBar.text, "cannot read the forks") {
+	if want := "cannot read the forks " + source.Tool + " recorded of " + source.Name + ": "; !strings.Contains(m.errBar.text, want) {
 		t.Fatalf("unreadable store error = %q", m.errBar.text)
 	}
 	pane, err := m.services.tmux.CapturePane(source.ID)
