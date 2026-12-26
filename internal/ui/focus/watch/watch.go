@@ -310,7 +310,11 @@ func (w *Watcher) ForwardBlocks(id, command string, blocks int) (available bool,
 	if control == nil || !serves || !control.CarriesWrites() {
 		return false, nil
 	}
-	return true, control.SendBlocks(command, blocks)
+	err = control.SendBlocks(command, blocks)
+	if errors.Is(err, tmux.ErrControlUnsent) {
+		return false, nil
+	}
+	return true, err
 }
 
 // Query runs one tmux command over the control pipe and returns its

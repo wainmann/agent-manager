@@ -1188,3 +1188,23 @@ func TestFocusWatchReadsWithoutNotifyingOtherControlClients(t *testing.T) {
 		t.Fatalf("reading the pane changed a paste buffer, which every control client is told about:\n%s", text)
 	}
 }
+
+// A client that closed before the command was written leaves the caller free to
+// send it another way, since it cannot have run.
+func TestForwardIsUnavailableOnceTheClientHasClosed(t *testing.T) {
+	skipControlMode(t)
+	driver := requireDriver(t)
+	watch := newTestWatcher(driver, func(any) {})
+	t.Cleanup(watch.Close)
+	id := "closed" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	testenv.Must(t, driver.Create(id, os.TempDir(), "", nil, 80, 24))
+	t.Cleanup(func() { driver.Kill(id) })
+	control, err := driver.OpenControl(id)
+	testenv.Must(t, err)
+	testenv.Must(t, control.Close())
+	watch.id, watch.control = id, control
+
+	if available, err := watch.Forward(id, "send-keys -t "+tmux.PaneTarget(id)+" a"); available || err != nil {
+		t.Fatalf("forward to a closed client = available %v, err %v", available, err)
+	}
+}

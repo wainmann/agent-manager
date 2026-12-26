@@ -99,6 +99,10 @@ func enterGateContext(ctx context.Context, socket string, exclusive bool) (relea
 // session with forked captures instead (pollsWhenControlFails).
 var ErrControlUnavailable = errors.New(Binary + " control client unavailable")
 
+// ErrControlUnsent reports a command that never reached the control client, so
+// sending it another way cannot run it twice.
+var ErrControlUnsent = errors.New("control command not sent")
+
 // OpenControl attaches a control-mode client to a live session. Gate
 // acquisition and the greeting are bounded by the same default as other tmux
 // commands. A failure on a platform that polls instead wraps
@@ -479,9 +483,9 @@ func (c *Control) submitContext(ctx context.Context, command string, blocks int)
 func (c *Control) submitWaiters(ctx context.Context, command string, blocks int) ([]chan reply, error) {
 	select {
 	case <-ctx.Done():
-		return nil, fmt.Errorf("control write: %w", ctx.Err())
+		return nil, fmt.Errorf("%w: %w", ErrControlUnsent, ctx.Err())
 	case <-c.done:
-		return nil, errors.New("control client exited")
+		return nil, fmt.Errorf("%w: control client exited", ErrControlUnsent)
 	case <-c.writeGate:
 	}
 	defer func() { c.writeGate <- struct{}{} }()
@@ -493,7 +497,7 @@ func (c *Control) submitWaiters(ctx context.Context, command string, blocks int)
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return nil, fmt.Errorf("control client closed")
+		return nil, fmt.Errorf("%w: control client closed", ErrControlUnsent)
 	}
 	c.pending = append(c.pending, waiters...)
 	c.mu.Unlock()
