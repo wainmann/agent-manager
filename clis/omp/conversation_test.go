@@ -74,20 +74,20 @@ func TestOmpCaptureReadsThePaneBreadcrumb(t *testing.T) {
 	firstFile := sessionPath(here, firstID, now)
 	writeBreadcrumb(t, "/dev/pts/3", cwd, firstFile, true, now)
 	writeBreadcrumb(t, "/dev/pts/4", cwd, secondFile, false, now.Add(2*time.Second))
-	if id, ok := store.Capture(cwd, now, nil, "/dev/pts/3"); ok {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, now, nil, "/dev/pts/3"); ok {
 		t.Fatalf("captured %q while this pane's session is unwritten", id)
 	}
-	if id, ok := store.Capture(cwd, now, nil, "/dev/pts/4"); !ok || id != secondID {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, now, nil, "/dev/pts/4"); !ok || id != secondID {
 		t.Fatalf("second pane Capture = %q, %v", id, ok)
 	}
 	if got := writeSession(t, here, firstID, cwd, now, now.Add(3*time.Second)); got != firstFile {
 		t.Fatalf("session file %q want %q", got, firstFile)
 	}
 	writeBreadcrumb(t, "/dev/pts/3", cwd, firstFile, false, now.Add(3*time.Second))
-	if id, ok := store.Capture(cwd, now, nil, "/dev/pts/3"); !ok || id != firstID {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, now, nil, "/dev/pts/3"); !ok || id != firstID {
 		t.Fatalf("first pane Capture = %q, %v", id, ok)
 	}
-	if id, ok := store.Capture(cwd, now, map[string]bool{firstID: true}, "/dev/pts/3"); ok {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, now, map[string]bool{firstID: true}, "/dev/pts/3"); ok {
 		t.Fatalf("captured claimed %q", id)
 	}
 }
@@ -109,12 +109,12 @@ func TestOmpCaptureRefusesAStaleOrForeignBreadcrumb(t *testing.T) {
 		{"another directory", "/dev/pts/6", t.TempDir(), now},
 	} {
 		writeBreadcrumb(t, tc.tty, tc.crumbCwd, file, false, tc.modified)
-		if got, ok := store.Capture(cwd, now, nil, tc.tty); ok {
+		if got, ok := store.Capture(agentsession.Launch{Cwd: cwd}, now, nil, tc.tty); ok {
 			t.Fatalf("%s: captured %q", tc.name, got)
 		}
 	}
 	for _, tty := range []string{"", "pts/7", "/dev/pts/8"} {
-		if got, ok := store.Capture(cwd, now, nil, tty); ok {
+		if got, ok := store.Capture(agentsession.Launch{Cwd: cwd}, now, nil, tty); ok {
 			t.Fatalf("tty %q without a breadcrumb: captured %q", tty, got)
 		}
 	}
@@ -129,7 +129,7 @@ func TestOmpCaptureAcceptsAnOlderSessionOpenedInThisLaunch(t *testing.T) {
 	const id = "01a0e200-0000-7000-8000-000000000007"
 	file := writeSession(t, filepath.Join(root, "-project"), id, cwd, now.Add(-24*time.Hour), now.Add(time.Second))
 	writeBreadcrumb(t, "/dev/pts/10", cwd, file, false, now.Add(time.Second))
-	if got, ok := store.Capture(cwd, now, nil, "/dev/pts/10"); !ok || got != id {
+	if got, ok := store.Capture(agentsession.Launch{Cwd: cwd}, now, nil, "/dev/pts/10"); !ok || got != id {
 		t.Fatalf("Capture = %q, %v", got, ok)
 	}
 }
@@ -145,7 +145,7 @@ func TestOmpCaptureResolvesSymlinkedCwd(t *testing.T) {
 	const id = "01a0e200-0000-7000-8000-00000000000a"
 	file := writeSession(t, filepath.Join(root, "-real"), id, agentsession.ResolvePath(real), now, now)
 	writeBreadcrumb(t, "/dev/pts/9", agentsession.ResolvePath(real), file, false, now)
-	if got, ok := store.Capture(link, now, nil, "/dev/pts/9"); !ok || got != id {
+	if got, ok := store.Capture(agentsession.Launch{Cwd: link}, now, nil, "/dev/pts/9"); !ok || got != id {
 		t.Fatalf("Capture via symlink = %q, %v", got, ok)
 	}
 }
@@ -169,16 +169,16 @@ func TestOmpSnapshotAndRecapture(t *testing.T) {
 	// a subagent log in a session's artifact directory shares the cwd
 	writeSession(t, filepath.Join(here, "2026-09-27T09-44-11-661Z_"+oldID), childID, cwd, now, now)
 	path := writeSession(t, here, firstID, cwd, now, now)
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, cwd, "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: cwd})
 	if err != nil || len(snapshot) != 2 {
 		t.Fatalf("Snapshot = %v, %v", snapshot, err)
 	}
-	if id, ok := agentsession.Recapture(store, cwd, snapshot, nil); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: cwd}, snapshot, nil); ok {
 		t.Fatalf("Recapture without new activity = %q", id)
 	}
 	later := now.Add(time.Minute)
 	testenv.Must(t, os.Chtimes(path, later, later))
-	if id, ok := agentsession.Recapture(store, cwd, snapshot, nil); !ok || id != firstID {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: cwd}, snapshot, nil); !ok || id != firstID {
 		t.Fatalf("Recapture = %q, %v", id, ok)
 	}
 }

@@ -150,14 +150,14 @@ func TestRecaptureHermesBindsTheConversationThatTurnedAgain(t *testing.T) {
 		sessionRow{id: "old", source: "cli", cwd: "/repo", started: base},
 	)
 	t.Setenv("HERMES_HOME", filepath.Dir(path))
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
-	if id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{}); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{}); ok {
 		t.Fatalf("an untouched conversation must not bind, got %q", id)
 	}
 	// The resumed session's first turn stamps the activity heartbeat.
 	setActivity(t, path, "old", base.Add(10*time.Second))
-	id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{})
+	id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{})
 	if !ok || id != "old" {
 		t.Fatalf("got id=%q ok=%v, want old true", id, ok)
 	}
@@ -171,12 +171,12 @@ func TestRecaptureHermesRefusesTwoThatTurnedAgain(t *testing.T) {
 		sessionRow{id: "second", source: "cli", cwd: "/repo", started: base},
 	)
 	t.Setenv("HERMES_HOME", filepath.Dir(path))
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
 	setActivity(t, path, "first", base.Add(10*time.Second))
 	setActivity(t, path, "second", base.Add(20*time.Second))
 
-	if id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{}); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{}); ok {
 		t.Fatalf("expected no match for two candidates, got %q", id)
 	}
 }
@@ -190,13 +190,13 @@ func TestRecaptureHermesBindsOnANewMessageWithoutAHeartbeat(t *testing.T) {
 		sessionRow{id: "old", source: "cli", cwd: "/repo", started: base},
 	)
 	t.Setenv("HERMES_HOME", filepath.Dir(path))
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
-	if id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{}); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{}); ok {
 		t.Fatalf("an untouched conversation must not bind, got %q", id)
 	}
 	addMessage(t, path, "old", base.Add(10*time.Second))
-	id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{})
+	id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{})
 	if !ok || id != "old" {
 		t.Fatalf("got id=%q ok=%v, want old true", id, ok)
 	}
@@ -211,15 +211,99 @@ func TestRecaptureHermesBindsOnANewerMessageAfterAHeartbeat(t *testing.T) {
 		sessionRow{id: "old", source: "cli", cwd: "/repo", started: base, activity: base.Add(time.Second)},
 	)
 	t.Setenv("HERMES_HOME", filepath.Dir(path))
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
-	if id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{}); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{}); ok {
 		t.Fatalf("an untouched conversation must not bind, got %q", id)
 	}
 	addMessage(t, path, "old", base.Add(10*time.Second))
-	id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{})
+	id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{})
 	if !ok || id != "old" {
 		t.Fatalf("got id=%q ok=%v, want old true", id, ok)
+	}
+}
+
+// hermes keeps one state.db per profile, so a session launched with
+// --profile saves its conversation under profiles/<p>, not the default home.
+func TestCaptureHermesReadsTheLaunchProfileStore(t *testing.T) {
+	store := clitest.Load(t, CLI).Conversations
+	home := t.TempDir()
+	t.Setenv("HERMES_HOME", home)
+	launchedAt := time.Now()
+	writeStateDBAt(t, filepath.Join(home, "state.db"),
+		sessionRow{id: "default-conv", source: "cli", cwd: "/repo", started: launchedAt.Add(time.Second)})
+	writeStateDBAt(t, filepath.Join(home, "profiles", "work", "state.db"),
+		sessionRow{id: "work-conv", source: "cli", cwd: "/repo", started: launchedAt.Add(time.Second)})
+
+	for profile, want := range map[string]string{"work": "work-conv", "": "default-conv"} {
+		launch := agentsession.Launch{Cwd: "/repo", Profile: profile}
+		if id, ok := store.Capture(launch, launchedAt, map[string]bool{}, ""); !ok || id != want {
+			t.Errorf("profile %q: got id=%q ok=%v, want %s true", profile, id, ok, want)
+		}
+	}
+}
+
+func TestRecaptureHermesReadsTheLaunchProfileStore(t *testing.T) {
+	store := clitest.Load(t, CLI).Conversations
+	home := t.TempDir()
+	t.Setenv("HERMES_HOME", home)
+	base := time.Now().Add(-time.Hour)
+	paths := map[string]string{
+		"":     filepath.Join(home, "state.db"),
+		"work": filepath.Join(home, "profiles", "work", "state.db"),
+	}
+	want := map[string]string{"": "default-conv", "work": "work-conv"}
+	for profile, path := range paths {
+		writeStateDBAt(t, path, sessionRow{id: want[profile], source: "cli", cwd: "/repo", started: base})
+	}
+	for profile, path := range paths {
+		launch := agentsession.Launch{Cwd: "/repo", Profile: profile}
+		snapshot, err := store.Snapshot(launch)
+		testenv.Must(t, err)
+		if id, ok := agentsession.Recapture(store, launch, snapshot, map[string]bool{}); ok {
+			t.Fatalf("profile %q: an untouched conversation must not bind, got %q", profile, id)
+		}
+		setActivity(t, path, want[profile], base.Add(10*time.Second))
+		if id, ok := agentsession.Recapture(store, launch, snapshot, map[string]bool{}); !ok || id != want[profile] {
+			t.Fatalf("profile %q: got id=%q ok=%v, want %s true", profile, id, ok, want[profile])
+		}
+	}
+}
+
+// Against the profile's own store every conversation looks new to a snapshot
+// of the default one, so it must not bind an untouched conversation.
+func TestRecaptureHermesRefusesAnotherStoresSnapshot(t *testing.T) {
+	store := clitest.Load(t, CLI).Conversations
+	home := t.TempDir()
+	t.Setenv("HERMES_HOME", home)
+	base := time.Now().Add(-time.Hour)
+	defaultDB := writeStateDBAt(t, filepath.Join(home, "state.db"),
+		sessionRow{id: "default-conv", source: "cli", cwd: "/repo", started: base})
+	writeStateDBAt(t, filepath.Join(home, "profiles", "work", "state.db"),
+		sessionRow{id: "work-conv", source: "cli", cwd: "/repo", started: base})
+
+	noProfile := agentsession.Launch{Cwd: "/repo"}
+	work := agentsession.Launch{Cwd: "/repo", Profile: "work"}
+	named, err := store.Snapshot(noProfile)
+	testenv.Must(t, err)
+	legacy := map[string]int64{"default-conv": named["default-conv"]}
+	for label, snapshot := range map[string]map[string]int64{"named": named, "legacy": legacy} {
+		if id, ok := agentsession.Recapture(store, work, snapshot, map[string]bool{}); ok {
+			t.Errorf("%s default-store snapshot bound %q under profile work", label, id)
+		}
+	}
+	setActivity(t, defaultDB, "default-conv", base.Add(10*time.Second))
+	if id, ok := agentsession.Recapture(store, noProfile, legacy, map[string]bool{}); !ok || id != "default-conv" {
+		t.Errorf("legacy snapshot without a profile: got id=%q ok=%v, want default-conv true", id, ok)
+	}
+}
+
+func TestHermesStateDBIgnoresATrailingSeparator(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "profiles", "personal")
+	env := agentsession.Env{"HERMES_HOME": home + string(filepath.Separator)}
+	want := filepath.Join(filepath.Dir(home), "work", "state.db")
+	if got := stateDB(env, "work"); got != want {
+		t.Fatalf("stateDB = %q, want %q", got, want)
 	}
 }
 

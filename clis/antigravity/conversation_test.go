@@ -68,21 +68,21 @@ func TestAntigravityCaptureReadsTheSummariesIndex(t *testing.T) {
 		agyConversation{id: "mine", workspaces: uri(cwd), modified: launched.Add(2 * time.Second)},
 		agyConversation{id: "sibling", workspaces: uri(cwd), modified: launched.Add(3 * time.Second)},
 	)
-	if id, ok := store.Capture(cwd, launched, nil, ""); !ok || id != "mine" {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, launched, nil, ""); !ok || id != "mine" {
 		t.Fatalf("Capture = %q, %v, want the earliest finished turn in cwd", id, ok)
 	}
-	if id, ok := store.Capture(cwd, launched, map[string]bool{"mine": true}, ""); !ok || id != "sibling" {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, launched, map[string]bool{"mine": true}, ""); !ok || id != "sibling" {
 		t.Fatalf("Capture with mine claimed = %q, %v", id, ok)
 	}
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, cwd, "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: cwd})
 	if err != nil || len(snapshot) != 3 {
 		t.Fatalf("Snapshot = %v, %v, want before-launch, mine and sibling", snapshot, err)
 	}
-	if id, ok := agentsession.Recapture(store, cwd, snapshot, nil); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: cwd}, snapshot, nil); ok {
 		t.Fatalf("Recapture bound %q with nothing moved since the snapshot", id)
 	}
 	snapshot["mine"] = launched.UnixNano()
-	if id, ok := agentsession.Recapture(store, cwd, snapshot, nil); !ok || id != "mine" {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: cwd}, snapshot, nil); !ok || id != "mine" {
 		t.Fatalf("Recapture = %q, %v, want the conversation that turned again", id, ok)
 	}
 }
@@ -97,7 +97,7 @@ func TestAntigravityCaptureFollowsTheDirectoryMapPastTheTrustPrompt(t *testing.T
 		agyConversation{id: "other-trusted-late", modified: launched.Add(time.Second)},
 		agyConversation{id: "trusted-late", modified: launched.Add(2 * time.Second)},
 	)
-	if id, ok := store.Capture(cwd, launched, nil, ""); !ok || id != "trusted-late" {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, launched, nil, ""); !ok || id != "trusted-late" {
 		t.Fatalf("Capture = %q, %v", id, ok)
 	}
 }
@@ -105,10 +105,10 @@ func TestAntigravityCaptureFollowsTheDirectoryMapPastTheTrustPrompt(t *testing.T
 func TestAntigravityCaptureWithoutAStore(t *testing.T) {
 	store := clitest.Load(t, CLI).Conversations
 	t.Setenv("HOME", t.TempDir())
-	if id, ok := store.Capture(t.TempDir(), time.Now(), nil, ""); ok {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: t.TempDir()}, time.Now(), nil, ""); ok {
 		t.Fatalf("captured %q with no agy store", id)
 	}
-	if _, err := store.Snapshot(agentsession.ManagerEnv, t.TempDir(), ""); err == nil {
+	if _, err := store.Snapshot(agentsession.Launch{Cwd: t.TempDir()}); err == nil {
 		t.Fatal("snapshot reported a store that does not exist")
 	}
 }

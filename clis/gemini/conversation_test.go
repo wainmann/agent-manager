@@ -38,7 +38,7 @@ func TestCaptureGeminiPicksSessionAfterLaunchInCwd(t *testing.T) {
 	testenv.WriteFile(t, filepath.Join(root, "proj/chats/session-3-ours.jsonl"),
 		sessionFixture("ours-uuid", oursHash), launch.Add(2*time.Second))
 
-	id, ok := store.Capture("/repo", launch, map[string]bool{}, "")
+	id, ok := store.Capture(agentsession.Launch{Cwd: "/repo"}, launch, map[string]bool{}, "")
 	if !ok || id != "ours-uuid" {
 		t.Fatalf("got id=%q ok=%v, want ours-uuid true", id, ok)
 	}
@@ -55,7 +55,7 @@ func TestCaptureGeminiSkipsClaimed(t *testing.T) {
 
 	// first-uuid already belongs to another session, so the earliest
 	// unclaimed match wins instead.
-	id, ok := store.Capture("/repo", launch, map[string]bool{"first-uuid": true}, "")
+	id, ok := store.Capture(agentsession.Launch{Cwd: "/repo"}, launch, map[string]bool{"first-uuid": true}, "")
 	if !ok || id != "second-uuid" {
 		t.Fatalf("got id=%q ok=%v, want second-uuid true", id, ok)
 	}
@@ -70,7 +70,7 @@ func TestCaptureGeminiLeavesAnIDThatIsNotAPlainToken(t *testing.T) {
 	testenv.WriteFile(t, filepath.Join(root, "proj/chats/session-2-ours.jsonl"),
 		sessionFixture("ours-uuid", hash), launch.Add(2*time.Second))
 
-	id, ok := store.Capture("/repo", launch, map[string]bool{}, "")
+	id, ok := store.Capture(agentsession.Launch{Cwd: "/repo"}, launch, map[string]bool{}, "")
 	if !ok || id != "ours-uuid" {
 		t.Fatalf("got id=%q ok=%v, want ours-uuid true", id, ok)
 	}
@@ -85,14 +85,14 @@ func TestRecaptureGeminiBindsOnlyWhatOutranTheSnapshot(t *testing.T) {
 		sessionFixture("old-uuid", oursHash), base)
 	testenv.WriteFile(t, filepath.Join(root, "proj/chats/session-2-other.jsonl"),
 		sessionFixture("other-uuid", otherHash), base)
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
-	if id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{}); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{}); ok {
 		t.Fatalf("a conversation that merely predates the relaunch must not bind, got %q", id)
 	}
 	testenv.WriteFile(t, filepath.Join(root, "proj/chats/session-1-old.jsonl"),
 		sessionFixture("old-uuid", oursHash), base.Add(10*time.Second))
-	id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{})
+	id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{})
 	if !ok || id != "old-uuid" {
 		t.Fatalf("got id=%q ok=%v, want old-uuid true", id, ok)
 	}
@@ -106,14 +106,14 @@ func TestRecaptureGeminiRefusesTwoThatOutranTheSnapshot(t *testing.T) {
 		sessionFixture("first-uuid", hash), base)
 	testenv.WriteFile(t, filepath.Join(root, "p/chats/session-2.jsonl"),
 		sessionFixture("second-uuid", hash), base)
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
 	testenv.WriteFile(t, filepath.Join(root, "p/chats/session-1.jsonl"),
 		sessionFixture("first-uuid", hash), base.Add(10*time.Second))
 	testenv.WriteFile(t, filepath.Join(root, "p/chats/session-2.jsonl"),
 		sessionFixture("second-uuid", hash), base.Add(20*time.Second))
 
-	if id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{}); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{}); ok {
 		t.Fatalf("expected no match for two candidates, got %q", id)
 	}
 }

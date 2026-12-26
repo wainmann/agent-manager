@@ -20,7 +20,7 @@ type Launch struct {
 // SavedIn reports whether store holds conversation id where launch starts
 // the CLI called name.
 func SavedIn(store Store, name, id string, launch Launch) (bool, error) {
-	snapshot, err := store.Snapshot(launch.Env, launch.Cwd, launch.Profile)
+	snapshot, err := store.Snapshot(launch)
 	var failure listFailure
 	if errors.As(err, &failure) {
 		return false, fmt.Errorf("cannot read the conversations %s saved: %w", name, err)

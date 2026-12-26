@@ -22,7 +22,7 @@ func SnapshotRelaunch(st *store.Store, sess store.Session, tool config.CLI, agen
 	if agentSessionID != "" || tool.Conversations == nil {
 		return nil
 	}
-	snapshot, err := tool.Conversations.Snapshot(agentsession.ManagerEnv, sess.Cwd, "")
+	snapshot, err := tool.Conversations.Snapshot(agentsession.Launch{Cwd: sess.Cwd, Profile: sess.Choice.Profile})
 	if err != nil {
 		// A nil snapshot has the recapture refuse rather than guess.
 		snapshot = nil

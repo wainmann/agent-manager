@@ -65,8 +65,8 @@ var sessionList = func(cwd string, env agentsession.Env) ([]listEntry, error) {
 // private storage. It inspects the most-recent sessions, keeps those whose
 // directory matches and that were created at or after launch, and returns the
 // earliest such conversation not already claimed.
-func capture(cwd string, launchedAt time.Time, claimed map[string]bool) (string, bool) {
-	entries, err := sessionList(cwd, agentsession.ManagerEnv)
+func capture(cwd string, env agentsession.Env, launchedAt time.Time, claimed map[string]bool) (string, bool) {
+	entries, err := sessionList(cwd, env)
 	if err != nil {
 		return "", false
 	}
@@ -104,8 +104,8 @@ func snapshot(cwd string, env agentsession.Env) (map[string]int64, error) {
 
 // recapture is the snapshot's counterpart: the same one-subprocess list,
 // admitting the conversation whose update time outran the snapshot.
-func recapture(cwd string, snapshot map[string]int64, claimed map[string]bool) []agentsession.Candidate {
-	entries, err := sessionList(cwd, agentsession.ManagerEnv)
+func recapture(cwd string, env agentsession.Env, snapshot map[string]int64, claimed map[string]bool) []agentsession.Candidate {
+	entries, err := sessionList(cwd, env)
 	if err != nil {
 		return nil
 	}
@@ -128,16 +128,16 @@ func recapture(cwd string, snapshot map[string]int64, claimed map[string]bool) [
 // each one's creation apart from its last update.
 type store struct{}
 
-func (store) Capture(cwd string, launchedAt time.Time, claimed map[string]bool, _ string) (string, bool) {
-	return capture(cwd, launchedAt, claimed)
+func (store) Capture(launch agentsession.Launch, launchedAt time.Time, claimed map[string]bool, _ string) (string, bool) {
+	return capture(launch.Cwd, launch.Env, launchedAt, claimed)
 }
 
-func (store) Snapshot(env agentsession.Env, cwd, _ string) (map[string]int64, error) {
-	return snapshot(cwd, env)
+func (store) Snapshot(launch agentsession.Launch) (map[string]int64, error) {
+	return snapshot(launch.Cwd, launch.Env)
 }
 
-func (store) Recapture(cwd string, snapshot map[string]int64, claimed map[string]bool) (string, bool) {
-	return agentsession.Only(recapture(cwd, snapshot, claimed))
+func (store) Recapture(launch agentsession.Launch, snapshot map[string]int64, claimed map[string]bool) (string, bool) {
+	return agentsession.Only(recapture(launch.Cwd, launch.Env, snapshot, claimed))
 }
 
 // A package variable so tests can substitute a timeout.

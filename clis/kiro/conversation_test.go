@@ -87,16 +87,16 @@ func TestCaptureKiroTakesTheSessionListedAfterLaunch(t *testing.T) {
 	cwd := t.TempDir()
 	stubList(t, func(string) (string, error) { return inCwd(listAfterTrust, cwd), nil })
 	launched := time.Date(2026, 11, 6, 15, 41, 50, 0, time.UTC)
-	if id, ok := store.Capture(cwd, launched, nil, ""); !ok || id != capturedID {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, launched, nil, ""); !ok || id != capturedID {
 		t.Fatalf("Capture = %q %v, want %s", id, ok, capturedID)
 	}
-	if id, ok := store.Capture(cwd, launched, map[string]bool{capturedID: true}, ""); ok {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, launched, map[string]bool{capturedID: true}, ""); ok {
 		t.Fatalf("Capture took a claimed session %q", id)
 	}
-	if id, ok := store.Capture(cwd, launched.Add(time.Hour), nil, ""); ok {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, launched.Add(time.Hour), nil, ""); ok {
 		t.Fatalf("Capture took a session older than the launch: %q", id)
 	}
-	if id, ok := store.Capture(filepath.Join(cwd, "other"), launched, nil, ""); ok {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: filepath.Join(cwd, "other")}, launched, nil, ""); ok {
 		t.Fatalf("Capture took another directory's session: %q", id)
 	}
 }
@@ -111,10 +111,10 @@ func TestCaptureKiroPicksTheEarliestUnclaimedOfSeveral(t *testing.T) {
 		`{"sessionId":"bad id; rm","updatedAt":"2026-11-06T15:42:00.000Z"}],"complete":true}]`
 	stubList(t, func(string) (string, error) { return list, nil })
 	launched := time.Date(2026, 11, 6, 15, 42, 5, 0, time.UTC)
-	if id, ok := store.Capture(cwd, launched, nil, ""); !ok || id != first {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, launched, nil, ""); !ok || id != first {
 		t.Fatalf("Capture = %q %v, want %s", id, ok, first)
 	}
-	if id, ok := store.Capture(cwd, launched, map[string]bool{first: true}, ""); !ok || id != second {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, launched, map[string]bool{first: true}, ""); !ok || id != second {
 		t.Fatalf("Capture with the first claimed = %q %v, want %s", id, ok, second)
 	}
 }
@@ -124,10 +124,10 @@ func TestKiroListFailureCapturesNothing(t *testing.T) {
 	store := cli.Conversations
 	cwd := t.TempDir()
 	stubList(t, func(string) (string, error) { return "", errors.New("kiro-cli: not logged in") })
-	if id, ok := store.Capture(cwd, time.Time{}, nil, ""); ok {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, time.Time{}, nil, ""); ok {
 		t.Fatalf("Capture = %q on a failed list", id)
 	}
-	if _, err := store.Snapshot(agentsession.ManagerEnv, cwd, ""); err == nil {
+	if _, err := store.Snapshot(agentsession.Launch{Cwd: cwd}); err == nil {
 		t.Fatal("Snapshot succeeded on a failed list")
 	}
 	if _, err := cli.HasSaved("kiro", capturedID, agentsession.Launch{Cwd: cwd}); err == nil {
@@ -141,15 +141,15 @@ func TestRecaptureKiroBindsTheSessionThatMoved(t *testing.T) {
 	cwd := t.TempDir()
 	document := listAfterTrust
 	stubList(t, func(string) (string, error) { return inCwd(document, cwd), nil })
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, cwd, "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: cwd})
 	if err != nil || len(snapshot) != 1 {
 		t.Fatalf("Snapshot = %v %v", snapshot, err)
 	}
-	if id, ok := agentsession.Recapture(store, cwd, snapshot, nil); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: cwd}, snapshot, nil); ok {
 		t.Fatalf("Recapture bound %q before it moved", id)
 	}
 	document = listDuringApproval
-	if id, ok := agentsession.Recapture(store, cwd, snapshot, nil); !ok || id != capturedID {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: cwd}, snapshot, nil); !ok || id != capturedID {
 		t.Fatalf("Recapture = %q %v, want %s", id, ok, capturedID)
 	}
 	if saved, err := cli.HasSaved("kiro", capturedID, agentsession.Launch{Cwd: cwd}); err != nil || !saved {
@@ -164,7 +164,7 @@ printf '[{"cwd":"%s","sessions":[{"sessionId":"sess_a92aea39-1bad-4faf-a546-793e
 `)
 	cwd := t.TempDir()
 	launched := time.Date(2026, 11, 6, 15, 41, 50, 0, time.UTC)
-	if id, ok := store.Capture(cwd, launched, nil, ""); !ok || id != capturedID {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, launched, nil, ""); !ok || id != capturedID {
 		t.Fatalf("Capture = %q %v, want %s", id, ok, capturedID)
 	}
 }

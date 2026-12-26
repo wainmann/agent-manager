@@ -38,11 +38,11 @@ func TestCaptureCursorReadsTheChatCreatedAfterLaunch(t *testing.T) {
 	writeChat(t, root, workspace, newID, workspace, launched.Add(time.Second).UnixMilli(), launched.Add(2*time.Second).UnixMilli())
 	writeChat(t, root, workspace, "33333333-3333-4333-8333-333333333333", filepath.Join(workspace, "other"), launched.Add(time.Second).UnixMilli(), launched.Add(time.Second).UnixMilli())
 
-	id, ok := store.Capture(workspace, launched, nil, "")
+	id, ok := store.Capture(agentsession.Launch{Cwd: workspace}, launched, nil, "")
 	if !ok || id != newID {
 		t.Fatalf("Capture = %q %v, want %s", id, ok, newID)
 	}
-	id, ok = store.Capture(workspace, launched, map[string]bool{newID: true}, "")
+	id, ok = store.Capture(agentsession.Launch{Cwd: workspace}, launched, map[string]bool{newID: true}, "")
 	if ok {
 		t.Fatalf("Capture of a claimed chat = %q", id)
 	}
@@ -59,7 +59,7 @@ func TestCaptureCursorFindsAChatStoredUnderTheRealPath(t *testing.T) {
 	created := time.Now().UnixMilli()
 	writeChat(t, root, resolved, id, resolved, created, created)
 
-	got, ok := store.Capture(link, time.UnixMilli(created-1000), nil, "")
+	got, ok := store.Capture(agentsession.Launch{Cwd: link}, time.UnixMilli(created-1000), nil, "")
 	if !ok || got != id {
 		t.Fatalf("Capture through the link = %q %v, want %s (resolved %s)", got, ok, id, resolved)
 	}
@@ -71,7 +71,7 @@ func TestCaptureCursorWaitsUntilMetaExists(t *testing.T) {
 	id := "55555555-5555-4555-8555-555555555555"
 	dir := filepath.Join(root, "chats", chatBucket(workspace), id)
 	testenv.Must(t, os.MkdirAll(dir, 0o755))
-	if _, ok := store.Capture(workspace, time.Now().Add(-time.Minute), nil, ""); ok {
+	if _, ok := store.Capture(agentsession.Launch{Cwd: workspace}, time.Now().Add(-time.Minute), nil, ""); ok {
 		t.Fatal("Capture succeeded with no meta.json")
 	}
 }
@@ -86,10 +86,10 @@ func TestCaptureCursorSkipsMalformedMetadata(t *testing.T) {
 	writeChat(t, root, cwd, bad, cwd, now.UnixMilli(), now.UnixMilli())
 	for _, data := range []string{`{`, `{"createdAtMs":"broken"}`} {
 		testenv.Must(t, os.WriteFile(filepath.Join(root, "chats", chatBucket(cwd), bad, "meta.json"), []byte(data), 0o600))
-		if id, ok := store.Capture(cwd, now, nil, ""); !ok || id != good {
+		if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, now, nil, ""); !ok || id != good {
 			t.Fatalf("malformed sibling blocked capture. Got %q %v", id, ok)
 		}
-		if ids, err := store.Snapshot(agentsession.ManagerEnv, cwd, ""); err != nil || len(ids) != 1 {
+		if ids, err := store.Snapshot(agentsession.Launch{Cwd: cwd}); err != nil || len(ids) != 1 {
 			t.Fatalf("malformed sibling blocked snapshot. Got %v %v", ids, err)
 		}
 	}
@@ -102,15 +102,15 @@ func TestRecaptureCursorBindsTheChatThatMoved(t *testing.T) {
 	moved := "77777777-7777-4777-8777-777777777777"
 	writeChat(t, root, workspace, kept, workspace, 1_000, 2_000)
 	writeChat(t, root, workspace, moved, workspace, 1_000, 2_000)
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, workspace, "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: workspace})
 	testenv.Must(t, err)
 	writeChat(t, root, workspace, moved, workspace, 1_000, 3_000)
-	id, ok := agentsession.Recapture(store, workspace, snapshot, nil)
+	id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: workspace}, snapshot, nil)
 	if !ok || id != moved {
 		t.Fatalf("Recapture = %q %v, want %s", id, ok, moved)
 	}
 	writeChat(t, root, workspace, kept, workspace, 1_000, 4_000)
-	if _, ok := agentsession.Recapture(store, workspace, snapshot, nil); ok {
+	if _, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: workspace}, snapshot, nil); ok {
 		t.Fatal("Recapture bound a chat when two had moved")
 	}
 }

@@ -8,10 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/testenv"
+	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
 // A prompt echo that scrolled off the screen is recovered from the pane's
@@ -212,5 +215,55 @@ func TestAnEndAfterTheTurnWaitsOnATurnBegunAfterThePassBegan(t *testing.T) {
 	}
 	if slices.Contains(result.Snapshot.TurnsEnded, sess.ID) {
 		t.Fatalf("the turn was reported ended as %s, with a new one on screen", result.Snapshot.Sessions[0].Status)
+	}
+}
+
+type launchRecorder struct{ launches []agentsession.Launch }
+
+func (r *launchRecorder) Capture(launch agentsession.Launch, _ time.Time, _ map[string]bool, _ string) (string, bool) {
+	r.launches = append(r.launches, launch)
+	return "", false
+}
+
+func (r *launchRecorder) Snapshot(launch agentsession.Launch) (map[string]int64, error) {
+	r.launches = append(r.launches, launch)
+	return map[string]int64{}, nil
+}
+
+func (r *launchRecorder) Recapture(launch agentsession.Launch, _ map[string]int64, _ map[string]bool) (string, bool) {
+	r.launches = append(r.launches, launch)
+	return "", false
+}
+
+func TestConversationLookupsUseTheSessionsProfile(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	testenv.Must(t, err)
+	t.Cleanup(func() { st.Close() })
+
+	recorder := &launchRecorder{}
+	cli := config.CLI{Adapter: config.Adapter{Conversations: recorder}}
+	p := &Runner{store: st, clis: map[string]config.CLI{"agent": cli}, recaptureSeen: map[string]recaptureSighting{}}
+	want := agentsession.Launch{Cwd: t.TempDir(), Profile: "work"}
+	testenv.Must(t, st.CreateSession(store.Session{ID: "sess", Name: "s", Tool: "agent", Cwd: want.Cwd, Status: "idle", CreatedAt: time.Now(), Choice: config.Choice{Profile: want.Profile}}))
+	pass := func() store.Session {
+		t.Helper()
+		sess, err := st.Get("sess")
+		testenv.Must(t, err)
+		if _, err := p.captureAgentSessionIDs([]store.Session{sess}, map[string]tmux.Pane{"sess": {PID: 42}}, p.holdGeneration()); err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+
+	first := pass()
+	testenv.Must(t, sessioncmd.SnapshotRelaunch(st, first, cli, ""))
+	pass()
+	if len(recorder.launches) != 3 {
+		t.Fatalf("lookups = %+v, want capture, snapshot and recapture", recorder.launches)
+	}
+	for _, got := range recorder.launches {
+		if got.Cwd != want.Cwd || got.Profile != want.Profile {
+			t.Errorf("lookup under %+v, want %+v", got, want)
+		}
 	}
 }

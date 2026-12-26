@@ -21,6 +21,9 @@ var profilePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 func stateDB(env agentsession.Env, profile string) string {
 	root := strings.TrimSpace(env.Get("HERMES_HOME"))
+	if root != "" {
+		root = filepath.Clean(root)
+	}
 	if root != "" && filepath.Base(filepath.Dir(root)) == "profiles" {
 		if profile == "" {
 			return filepath.Join(root, "state.db")
@@ -126,7 +129,7 @@ func snapshot(path, cwd string) (map[string]int64, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	wantCwd := agentsession.ResolvePath(cwd)
-	snapshot := map[string]int64{}
+	snapshot := map[string]int64{storeKey + path: 0}
 	err = queryActivity(ctx, db, func(id string, sessionCwd sql.NullString, activity float64) {
 		if !agentsession.ValidSessionID(id) || !sessionCwd.Valid || agentsession.ResolvePath(sessionCwd.String) != wantCwd {
 			return
@@ -137,6 +140,26 @@ func snapshot(path, cwd string) (map[string]int64, error) {
 		return nil, err
 	}
 	return snapshot, nil
+}
+
+// storeKey prefixes the snapshot entry naming the state.db it was taken from.
+// A conversation id never holds ":", so it cannot collide.
+const storeKey = "store:"
+
+// snapshotFits reports whether snapshot was taken from path. Against another
+// state.db every conversation would look new. An older release named no store
+// and read the one hermes resolves without a profile, so such a snapshot fits
+// only a session without one.
+func snapshotFits(snapshot map[string]int64, path, profile string) bool {
+	if _, ok := snapshot[storeKey+path]; ok {
+		return true
+	}
+	for key := range snapshot {
+		if strings.HasPrefix(key, storeKey) {
+			return false
+		}
+	}
+	return profile == ""
 }
 
 // recapture admits the cwd's conversations whose activity columns outran the
@@ -222,16 +245,20 @@ func unixSeconds(at time.Time) float64 {
 // store reads the database Hermes keeps its sessions in, one per profile.
 type store struct{}
 
-func (store) Capture(cwd string, launchedAt time.Time, claimed map[string]bool, _ string) (string, bool) {
-	return capture(stateDB(agentsession.ManagerEnv, ""), cwd, launchedAt, claimed)
+func (store) Capture(launch agentsession.Launch, launchedAt time.Time, claimed map[string]bool, _ string) (string, bool) {
+	return capture(stateDB(launch.Env, launch.Profile), launch.Cwd, launchedAt, claimed)
 }
 
-func (store) Snapshot(env agentsession.Env, cwd, profile string) (map[string]int64, error) {
-	return snapshot(stateDB(env, profile), cwd)
+func (store) Snapshot(launch agentsession.Launch) (map[string]int64, error) {
+	return snapshot(stateDB(launch.Env, launch.Profile), launch.Cwd)
 }
 
-func (store) Recapture(cwd string, snapshot map[string]int64, claimed map[string]bool) (string, bool) {
-	return recapture(stateDB(agentsession.ManagerEnv, ""), cwd, snapshot, claimed)
+func (store) Recapture(launch agentsession.Launch, snapshot map[string]int64, claimed map[string]bool) (string, bool) {
+	path := stateDB(launch.Env, launch.Profile)
+	if !snapshotFits(snapshot, path, launch.Profile) {
+		return "", false
+	}
+	return recapture(path, launch.Cwd, snapshot, claimed)
 }
 
 func closing(agent conversation.Agent, since, until time.Time, cwd string) (string, error) {

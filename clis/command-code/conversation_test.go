@@ -37,7 +37,7 @@ func TestCaptureCommandCodeForkPrefersSessionID(t *testing.T) {
 	testenv.WriteFile(t, filepath.Join(root, "a", "fork.jsonl"),
 		forkTranscript("parent-uuid", "fork-uuid", "/repo"), launch.Add(time.Second))
 
-	id, ok := store.Capture("/repo", launch, map[string]bool{"parent-uuid": true}, "")
+	id, ok := store.Capture(agentsession.Launch{Cwd: "/repo"}, launch, map[string]bool{"parent-uuid": true}, "")
 	if !ok || id != "fork-uuid" {
 		t.Fatalf("got id=%q ok=%v, want fork-uuid true", id, ok)
 	}
@@ -56,7 +56,7 @@ func TestCaptureCommandCodePicksSessionAfterLaunchInCwd(t *testing.T) {
 	testenv.WriteFile(t, filepath.Join(root, "repo-project", "ours.jsonl"),
 		transcript("ours-uuid", "/repo"), launch.Add(2*time.Second))
 
-	id, ok := store.Capture("/repo", launch, map[string]bool{}, "")
+	id, ok := store.Capture(agentsession.Launch{Cwd: "/repo"}, launch, map[string]bool{}, "")
 	if !ok || id != "ours-uuid" {
 		t.Fatalf("got id=%q ok=%v, want ours-uuid true", id, ok)
 	}
@@ -72,7 +72,7 @@ func TestCaptureCommandCodeSkipsClaimed(t *testing.T) {
 
 	// first-uuid already belongs to another session, so the earliest
 	// unclaimed match wins instead.
-	id, ok := store.Capture("/repo", launch, map[string]bool{"first-uuid": true}, "")
+	id, ok := store.Capture(agentsession.Launch{Cwd: "/repo"}, launch, map[string]bool{"first-uuid": true}, "")
 	if !ok || id != "second-uuid" {
 		t.Fatalf("got id=%q ok=%v, want second-uuid true", id, ok)
 	}
@@ -83,7 +83,7 @@ func TestCaptureCommandCodeNoMatch(t *testing.T) {
 	launch := time.Now()
 	testenv.WriteFile(t, filepath.Join(root, "a", "1.jsonl"),
 		transcript("x", "/other"), launch.Add(time.Second))
-	if id, ok := store.Capture("/repo", launch, map[string]bool{}, ""); ok {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: "/repo"}, launch, map[string]bool{}, ""); ok {
 		t.Fatalf("expected no match, got %q", id)
 	}
 }
@@ -101,7 +101,7 @@ func TestCaptureCommandCodeSkipsMalformedTranscripts(t *testing.T) {
 	testenv.WriteFile(t, filepath.Join(root, "a", "ours.jsonl"),
 		transcript("ours-uuid", "/repo"), launch.Add(3*time.Second))
 
-	id, ok := store.Capture("/repo", launch, map[string]bool{}, "")
+	id, ok := store.Capture(agentsession.Launch{Cwd: "/repo"}, launch, map[string]bool{}, "")
 	if !ok || id != "ours-uuid" {
 		t.Fatalf("got id=%q ok=%v, want ours-uuid true", id, ok)
 	}
@@ -112,15 +112,15 @@ func TestRecaptureCommandCodeBindsOnlyWhatOutranTheSnapshot(t *testing.T) {
 	base := time.Now().Add(-time.Hour)
 	testenv.WriteFile(t, filepath.Join(root, "old-project", "old.jsonl"),
 		transcript("old-uuid", "/repo"), base)
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
-	if id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{}); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{}); ok {
 		t.Fatalf("a conversation that merely predates the relaunch must not bind, got %q", id)
 	}
 	// The picked conversation's transcript appends on the resumed turn.
 	testenv.WriteFile(t, filepath.Join(root, "old-project", "old.jsonl"),
 		transcript("old-uuid", "/repo"), base.Add(10*time.Second))
-	id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{})
+	id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{})
 	if !ok || id != "old-uuid" {
 		t.Fatalf("got id=%q ok=%v, want old-uuid true", id, ok)
 	}
@@ -133,14 +133,14 @@ func TestRecaptureCommandCodeRefusesTwoThatOutranTheSnapshot(t *testing.T) {
 		transcript("first-uuid", "/repo"), base)
 	testenv.WriteFile(t, filepath.Join(root, "a", "2.jsonl"),
 		transcript("second-uuid", "/repo"), base)
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
 	testenv.WriteFile(t, filepath.Join(root, "a", "1.jsonl"),
 		transcript("first-uuid", "/repo"), base.Add(10*time.Second))
 	testenv.WriteFile(t, filepath.Join(root, "a", "2.jsonl"),
 		transcript("second-uuid", "/repo"), base.Add(20*time.Second))
 
-	if id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{}); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{}); ok {
 		t.Fatalf("expected no match for two candidates, got %q", id)
 	}
 }

@@ -153,8 +153,8 @@ func meta(path string) (id, cwd string, created time.Time, err error) {
 // session's own terminal instead.
 type store struct{ agentsession.Listing }
 
-func (store) Capture(cwd string, launchedAt time.Time, claimed map[string]bool, terminal string) (string, bool) {
-	return capture(sessionsDir(agentsession.ManagerEnv), cwd, terminal, launchedAt, claimed)
+func (store) Capture(launch agentsession.Launch, launchedAt time.Time, claimed map[string]bool, terminal string) (string, bool) {
+	return capture(sessionsDir(launch.Env), launch.Cwd, terminal, launchedAt, claimed)
 }
 
 func conversations(q agentsession.Query) ([]agentsession.Candidate, error) {

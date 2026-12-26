@@ -15,19 +15,19 @@ const ClockSlack = 10 * time.Second
 // Store finds a session's conversation among those its CLI keeps.
 type Store interface {
 	// Capture returns the conversation the CLI started for a session
-	// launched in cwd at or after launchedAt. claimed holds ids already bound
+	// started as launch at or after launchedAt. claimed holds ids already bound
 	// to other sessions, so two sessions started in one directory do not
 	// capture the same conversation. terminal is the tty device of the
 	// session's pane, for a CLI that records which conversation each terminal
 	// runs. ok is false when no confident match exists yet; the caller
 	// retries on the next poll.
-	Capture(cwd string, launchedAt time.Time, claimed map[string]bool, terminal string) (id string, ok bool)
-	// Snapshot records every conversation the store holds for cwd with its
+	Capture(launch Launch, launchedAt time.Time, claimed map[string]bool, terminal string) (id string, ok bool)
+	// Snapshot records every conversation the store holds for launch with its
 	// last activity time, taken just before a relaunch pane starts.
-	Snapshot(env Env, cwd, profile string) (map[string]int64, error)
+	Snapshot(launch Launch) (map[string]int64, error)
 	// Recapture returns the conversation a resumed session picked: the only
 	// one whose activity outran the snapshot.
-	Recapture(cwd string, snapshot map[string]int64, claimed map[string]bool) (id string, ok bool)
+	Recapture(launch Launch, snapshot map[string]int64, claimed map[string]bool) (id string, ok bool)
 }
 
 // Recapture asks store which conversation a resumed session picked,
@@ -36,11 +36,11 @@ type Store interface {
 // snapshot, where a plain launch cutoff would also admit conversations merely
 // predating the launch. A nil snapshot or several qualifying conversations
 // refuses rather than guess.
-func Recapture(store Store, cwd string, snapshot map[string]int64, claimed map[string]bool) (string, bool) {
+func Recapture(store Store, launch Launch, snapshot map[string]int64, claimed map[string]bool) (string, bool) {
 	if snapshot == nil {
 		return "", false
 	}
-	return store.Recapture(cwd, snapshot, claimed)
+	return store.Recapture(launch, snapshot, claimed)
 }
 
 // Query is which of a CLI's conversations a Listing returns.
@@ -58,16 +58,16 @@ type Query struct {
 // ranked by when each was last written.
 type Listing func(Query) ([]Candidate, error)
 
-func (list Listing) Capture(cwd string, launchedAt time.Time, claimed map[string]bool, _ string) (string, bool) {
-	cands, err := list(Query{Cwd: cwd, Since: launchedAt.Add(-ClockSlack), Claimed: claimed})
+func (list Listing) Capture(launch Launch, launchedAt time.Time, claimed map[string]bool, _ string) (string, bool) {
+	cands, err := list(Query{Env: launch.Env, Cwd: launch.Cwd, Since: launchedAt.Add(-ClockSlack), Claimed: claimed})
 	if err != nil {
 		return "", false
 	}
 	return Earliest(cands)
 }
 
-func (list Listing) Snapshot(env Env, cwd, _ string) (map[string]int64, error) {
-	cands, err := list(Query{Env: env, Cwd: cwd})
+func (list Listing) Snapshot(launch Launch) (map[string]int64, error) {
+	cands, err := list(Query{Env: launch.Env, Cwd: launch.Cwd})
 	if err != nil {
 		return nil, err
 	}
@@ -78,8 +78,8 @@ func (list Listing) Snapshot(env Env, cwd, _ string) (map[string]int64, error) {
 	return snapshot, nil
 }
 
-func (list Listing) Recapture(cwd string, snapshot map[string]int64, claimed map[string]bool) (string, bool) {
-	cands, err := list(Query{Cwd: cwd, Claimed: claimed})
+func (list Listing) Recapture(launch Launch, snapshot map[string]int64, claimed map[string]bool) (string, bool) {
+	cands, err := list(Query{Env: launch.Env, Cwd: launch.Cwd, Claimed: claimed})
 	if err != nil {
 		return "", false
 	}

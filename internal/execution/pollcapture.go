@@ -157,13 +157,14 @@ cands:
 		// A resumed session cannot use the earliest-write tie-break: in a
 		// shared cwd it would bind the wrong conversation, so only one
 		// exact candidate counts.
+		launch := agentsession.Launch{Cwd: sess.Cwd, Profile: sess.Choice.Profile}
 		var agentID string
 		var ok bool
 		if sess.AgentLaunchedAt.IsZero() && sess.RelaunchSnapshot == nil {
 			if heldDirs[recaptureScope(sess)] {
 				continue
 			}
-			agentID, ok = p.clis[sess.Tool].Conversations.Capture(sess.Cwd, sess.LaunchTime(), claimed, panes[sess.ID].TTY)
+			agentID, ok = p.clis[sess.Tool].Conversations.Capture(launch, sess.LaunchTime(), claimed, panes[sess.ID].TTY)
 		} else {
 			if recaptureCounts[recaptureScope(sess)] > 1 {
 				p.clearRecaptureSeen(sess.ID)
@@ -174,7 +175,7 @@ cands:
 				// capture; recapture refuses rather than guess.
 				continue
 			}
-			agentID, ok = agentsession.Recapture(p.clis[sess.Tool].Conversations, sess.Cwd, sess.RelaunchSnapshot, claimed)
+			agentID, ok = agentsession.Recapture(p.clis[sess.Tool].Conversations, launch, sess.RelaunchSnapshot, claimed)
 			if ok && !p.stableRecapture(sess.ID, sess.AgentLaunchedAt, agentID) {
 				// First sighting: bind once the next pass sees it again, so
 				// a picker still settling is not mistaken for the resumed

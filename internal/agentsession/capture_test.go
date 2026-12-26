@@ -18,7 +18,7 @@ func TestRecaptureRefusesWithoutSnapshot(t *testing.T) {
 	store := lone("some-uuid")
 	// A nil snapshot means the relaunch predates snapshot capture; recapture
 	// must refuse rather than guess from a bare cutoff.
-	if id, ok := Recapture(store, "/repo", nil, map[string]bool{}); ok {
+	if id, ok := Recapture(store, Launch{Cwd: "/repo"}, nil, map[string]bool{}); ok {
 		t.Fatalf("expected no match without a snapshot, got %q", id)
 	}
 }
@@ -29,7 +29,7 @@ func TestRecaptureBindsAfterAnEmptySnapshot(t *testing.T) {
 	snapshot := map[string]int64{}
 	store := lone("fresh-uuid")
 
-	id, ok := Recapture(store, "/repo", snapshot, map[string]bool{})
+	id, ok := Recapture(store, Launch{Cwd: "/repo"}, snapshot, map[string]bool{})
 	if !ok || id != "fresh-uuid" {
 		t.Fatalf("got id=%q ok=%v, want fresh-uuid true", id, ok)
 	}

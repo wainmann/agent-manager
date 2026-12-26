@@ -44,44 +44,44 @@ func TestMuseCaptureAndRecapture(t *testing.T) {
 	writeSession(t, root, "2026/09/09/old", "old", cwd, now.Add(-time.Hour), now)
 	writeSession(t, root, "2026/09/09/other", "other", t.TempDir(), now, now)
 	writeSession(t, root, "2026/09/09/first/subagent/child", "child", cwd, now, now)
-	if id, ok := store.Capture(cwd, now, nil, ""); ok {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, now, nil, ""); ok {
 		t.Fatalf("captured stale, foreign, or child session %q", id)
 	}
 	path := writeSession(t, root, "2026/09/09/first", "first", cwd, now, now)
 	writeSession(t, root, "2026/09/09/second", "second", cwd, now.Add(time.Second), now.Add(time.Second))
-	if id, ok := store.Capture(cwd, now, nil, ""); !ok || id != "first" {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, now, nil, ""); !ok || id != "first" {
 		t.Fatalf("Capture = %q, %v", id, ok)
 	}
-	if id, ok := store.Capture(cwd, now, map[string]bool{"first": true}, ""); !ok || id != "second" {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, now, map[string]bool{"first": true}, ""); !ok || id != "second" {
 		t.Fatalf("claimed Capture = %q, %v", id, ok)
 	}
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, cwd, "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: cwd})
 	if err != nil || len(snapshot) != 3 {
 		t.Fatalf("Snapshot = %v, %v", snapshot, err)
 	}
-	if id, ok := agentsession.Recapture(store, cwd, snapshot, nil); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: cwd}, snapshot, nil); ok {
 		t.Fatalf("recaptured unchanged %q", id)
 	}
 	later := now.Add(time.Minute)
 	testenv.Must(t, os.Chtimes(path, later, later))
-	if id, ok := agentsession.Recapture(store, cwd, snapshot, nil); !ok || id != "first" {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: cwd}, snapshot, nil); !ok || id != "first" {
 		t.Fatalf("Recapture = %q, %v", id, ok)
 	}
-	if id, ok := agentsession.Recapture(store, cwd, snapshot, map[string]bool{"first": true}); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: cwd}, snapshot, map[string]bool{"first": true}); ok {
 		t.Fatalf("recaptured claimed %q", id)
 	}
 	writeSession(t, root, "2026/09/09/third", "third", cwd, later, later)
-	if id, ok := agentsession.Recapture(store, cwd, snapshot, nil); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: cwd}, snapshot, nil); ok {
 		t.Fatalf("recaptured ambiguous %q", id)
 	}
 }
 
 func TestMuseMissingAndMalformedStore(t *testing.T) {
 	store, _ := freshStore(t)
-	if _, err := store.Snapshot(agentsession.ManagerEnv, "/work", ""); err == nil {
+	if _, err := store.Snapshot(agentsession.Launch{Cwd: "/work"}); err == nil {
 		t.Fatal("missing store accepted")
 	}
-	if _, ok := agentsession.Recapture(store, "/work", nil, nil); ok {
+	if _, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/work"}, nil, nil); ok {
 		t.Fatal("nil snapshot accepted")
 	}
 	for _, data := range []string{"", "not json\n", `{"payload_type":"runtime.session.metadata"}` + "\n"} {

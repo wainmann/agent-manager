@@ -35,7 +35,7 @@ func TestCaptureCodexPicksSessionAfterLaunchInCwd(t *testing.T) {
 	testenv.WriteFile(t, filepath.Join(root, "2026/07/18/rollout-ours.jsonl"),
 		rollout("ours-uuid", "/repo"), launch.Add(2*time.Second))
 
-	id, ok := store.Capture("/repo", launch, map[string]bool{}, "")
+	id, ok := store.Capture(agentsession.Launch{Cwd: "/repo"}, launch, map[string]bool{}, "")
 	if !ok || id != "ours-uuid" {
 		t.Fatalf("got id=%q ok=%v, want ours-uuid true", id, ok)
 	}
@@ -51,7 +51,7 @@ func TestCaptureCodexSkipsClaimed(t *testing.T) {
 
 	// first-uuid already belongs to another session, so the earliest
 	// unclaimed match wins instead.
-	id, ok := store.Capture("/repo", launch, map[string]bool{"first-uuid": true}, "")
+	id, ok := store.Capture(agentsession.Launch{Cwd: "/repo"}, launch, map[string]bool{"first-uuid": true}, "")
 	if !ok || id != "second-uuid" {
 		t.Fatalf("got id=%q ok=%v, want second-uuid true", id, ok)
 	}
@@ -62,7 +62,7 @@ func TestCaptureCodexNoMatch(t *testing.T) {
 	launch := time.Now()
 	testenv.WriteFile(t, filepath.Join(root, "a/rollout-1.jsonl"),
 		rollout("x", "/other"), launch.Add(time.Second))
-	if id, ok := store.Capture("/repo", launch, map[string]bool{}, ""); ok {
+	if id, ok := store.Capture(agentsession.Launch{Cwd: "/repo"}, launch, map[string]bool{}, ""); ok {
 		t.Fatalf("expected no match, got %q", id)
 	}
 }
@@ -78,7 +78,7 @@ func TestCaptureCodexLeavesAnIDThatIsNotAPlainToken(t *testing.T) {
 	testenv.WriteFile(t, filepath.Join(root, "2026/07/18/rollout-ours.jsonl"),
 		rollout("ours-uuid", "/repo"), launch.Add(2*time.Second))
 
-	id, ok := store.Capture("/repo", launch, map[string]bool{}, "")
+	id, ok := store.Capture(agentsession.Launch{Cwd: "/repo"}, launch, map[string]bool{}, "")
 	if !ok || id != "ours-uuid" {
 		t.Fatalf("got id=%q ok=%v, want ours-uuid true", id, ok)
 	}
@@ -91,15 +91,15 @@ func TestRecaptureCodexBindsOnlyWhatOutranTheSnapshot(t *testing.T) {
 	// the exact shape of the stale-binding bug — it must not bind untouched.
 	testenv.WriteFile(t, filepath.Join(root, "2026/07/18/rollout-pre.jsonl"),
 		rollout("pre-uuid", "/repo"), base)
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
-	if id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{}); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{}); ok {
 		t.Fatalf("a conversation that merely predates the relaunch must not bind, got %q", id)
 	}
 	// The picker's choice turns again: its rollout outruns the snapshot.
 	testenv.WriteFile(t, filepath.Join(root, "2026/07/18/rollout-pre.jsonl"),
 		rollout("pre-uuid", "/repo"), base.Add(10*time.Second))
-	id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{})
+	id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{})
 	if !ok || id != "pre-uuid" {
 		t.Fatalf("got id=%q ok=%v, want pre-uuid true", id, ok)
 	}
@@ -110,13 +110,13 @@ func TestRecaptureCodexMintedAfterSnapshotBinds(t *testing.T) {
 	base := time.Now().Add(-time.Hour)
 	testenv.WriteFile(t, filepath.Join(root, "a/rollout-old.jsonl"),
 		rollout("old-uuid", "/repo"), base)
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
 	// A restart mints a fresh conversation: unseen by the snapshot, it
 	// qualifies without needing an advance.
 	testenv.WriteFile(t, filepath.Join(root, "a/rollout-new.jsonl"),
 		rollout("new-uuid", "/repo"), base.Add(time.Second))
-	id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{})
+	id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{})
 	if !ok || id != "new-uuid" {
 		t.Fatalf("got id=%q ok=%v, want new-uuid true", id, ok)
 	}
@@ -129,14 +129,14 @@ func TestRecaptureCodexRefusesTwoThatOutranTheSnapshot(t *testing.T) {
 		rollout("first-uuid", "/repo"), base)
 	testenv.WriteFile(t, filepath.Join(root, "a/rollout-2.jsonl"),
 		rollout("second-uuid", "/repo"), base)
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
 	testenv.WriteFile(t, filepath.Join(root, "a/rollout-1.jsonl"),
 		rollout("first-uuid", "/repo"), base.Add(10*time.Second))
 	testenv.WriteFile(t, filepath.Join(root, "a/rollout-2.jsonl"),
 		rollout("second-uuid", "/repo"), base.Add(20*time.Second))
 
-	if id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{}); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{}); ok {
 		t.Fatalf("expected no match for two candidates, got %q", id)
 	}
 }
@@ -151,7 +151,7 @@ func TestSnapshotCodexRecordsEachCwdConversation(t *testing.T) {
 	testenv.WriteFile(t, filepath.Join(root, "a/rollout-2.jsonl"),
 		rollout("second-uuid", "/other"), base.Add(time.Second))
 
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
 	if len(snapshot) != 1 || snapshot["first-uuid"] != base.UnixNano() {
 		t.Fatalf("got %v, want only first-uuid at %d", snapshot, base.UnixNano())

@@ -25,12 +25,12 @@ func Load(t testing.TB, load func() (config.CLI, error)) config.CLI {
 func CheckFileStore(t *testing.T, fresh func(*testing.T) (agentsession.Store, string), write func(t *testing.T, root, cwd, id string, at time.Time) string) {
 	t.Run("SnapshotsDistinguishEmptyFromUnavailable", func(t *testing.T) {
 		store, root := fresh(t)
-		got, err := store.Snapshot(agentsession.ManagerEnv, t.TempDir(), "")
+		got, err := store.Snapshot(agentsession.Launch{Cwd: t.TempDir()})
 		if err == nil || got != nil {
 			t.Fatalf("unavailable store snapshot = %v, %v; want nil and an error", got, err)
 		}
 		testenv.Must(t, os.MkdirAll(root, 0o755))
-		got, err = store.Snapshot(agentsession.ManagerEnv, t.TempDir(), "")
+		got, err = store.Snapshot(agentsession.Launch{Cwd: t.TempDir()})
 		if err != nil || got == nil || len(got) != 0 {
 			t.Fatalf("empty store snapshot = %v, %v; want non-nil empty", got, err)
 		}
@@ -43,17 +43,17 @@ func CheckFileStore(t *testing.T, fresh func(*testing.T) (agentsession.Store, st
 		cwd, launch := t.TempDir(), time.Now()
 		unreadable := write(t, root, cwd, "unreadable", launch)
 		write(t, root, cwd, "readable", launch.Add(time.Second))
-		if snapshot, err := store.Snapshot(agentsession.ManagerEnv, cwd, ""); err != nil || len(snapshot) != 2 {
+		if snapshot, err := store.Snapshot(agentsession.Launch{Cwd: cwd}); err != nil || len(snapshot) != 2 {
 			t.Fatalf("readable snapshot = %v, %v; want both conversations", snapshot, err)
 		}
 		if runtime.GOOS == "windows" {
 			t.Skip("chmod cannot deny reads on Windows")
 		}
 		testenv.Must(t, os.Chmod(unreadable, 0))
-		if snapshot, err := store.Snapshot(agentsession.ManagerEnv, cwd, ""); err == nil {
+		if snapshot, err := store.Snapshot(agentsession.Launch{Cwd: cwd}); err == nil {
 			t.Fatalf("snapshot = %v past an unreadable conversation; want unavailable", snapshot)
 		}
-		if id, ok := store.Capture(cwd, launch, map[string]bool{}, ""); ok {
+		if id, ok := store.Capture(agentsession.Launch{Cwd: cwd}, launch, map[string]bool{}, ""); ok {
 			t.Fatalf("captured %q past an unreadable conversation", id)
 		}
 	})
@@ -66,7 +66,7 @@ func CheckFileStore(t *testing.T, fresh func(*testing.T) (agentsession.Store, st
 		path := write(t, root, cwd, "first", time.Now())
 		oversized := strings.Repeat("x", 1024*1024+1) + "\n"
 		testenv.Must(t, os.WriteFile(path, []byte(oversized), 0o644))
-		if snapshot, err := store.Snapshot(agentsession.ManagerEnv, cwd, ""); err != nil || len(snapshot) != 0 {
+		if snapshot, err := store.Snapshot(agentsession.Launch{Cwd: cwd}); err != nil || len(snapshot) != 0 {
 			t.Fatalf("snapshot = %v, %v; want empty", snapshot, err)
 		}
 	})

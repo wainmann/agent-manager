@@ -35,7 +35,7 @@ func TestCaptureOpencodePicksSessionAfterLaunchInCwd(t *testing.T) {
 		{ID: "ses_old", Directory: "/repo", Created: launch.Add(-time.Hour).UnixMilli()},
 	})
 
-	id, ok := capture("/repo", launch, map[string]bool{})
+	id, ok := capture("/repo", agentsession.ManagerEnv, launch, map[string]bool{})
 	if !ok || id != "ses_ours" {
 		t.Fatalf("got id=%q ok=%v, want ses_ours true", id, ok)
 	}
@@ -50,7 +50,7 @@ func TestCaptureOpencodeSkipsClaimed(t *testing.T) {
 
 	// ses_1 already belongs to another session, so the earliest unclaimed
 	// match wins instead.
-	id, ok := capture("/repo", launch, map[string]bool{"ses_1": true})
+	id, ok := capture("/repo", agentsession.ManagerEnv, launch, map[string]bool{"ses_1": true})
 	if !ok || id != "ses_2" {
 		t.Fatalf("got id=%q ok=%v, want ses_2 true", id, ok)
 	}
@@ -63,7 +63,7 @@ func TestCaptureOpencodeSkipsAMalformedID(t *testing.T) {
 	stubList(t, []listEntry{
 		{ID: "ses_x; rm -rf ~", Directory: "/repo", Created: launch.Add(time.Second).UnixMilli()},
 	})
-	if id, ok := capture("/repo", launch, map[string]bool{}); ok {
+	if id, ok := capture("/repo", agentsession.ManagerEnv, launch, map[string]bool{}); ok {
 		t.Fatalf("captured %q from a malformed id", id)
 	}
 }
@@ -88,7 +88,7 @@ func TestSnapshotOpencodeRecordsTheListUpdateTimes(t *testing.T) {
 		{ID: "ses_ours", Directory: "/repo", Updated: 3000},
 		{ID: "ses_other", Directory: "/elsewhere", Updated: 2000},
 	})
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
 	if len(snapshot) != 1 || snapshot["ses_ours"] != 3000*int64(time.Millisecond) {
 		t.Fatalf("got %v, want only ses_ours at %d", snapshot, 3000*int64(time.Millisecond))
@@ -101,9 +101,9 @@ func TestRecaptureOpencodeBindsOnlyWhatOutranTheSnapshot(t *testing.T) {
 		{ID: "ses_ours", Directory: "/repo", Updated: 1000},
 		{ID: "ses_other", Directory: "/elsewhere", Updated: 2000},
 	})
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
-	if id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{}); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{}); ok {
 		t.Fatalf("a conversation that merely predates the relaunch must not bind, got %q", id)
 	}
 	// Picking the conversation reopens it: info.time.updated advances.
@@ -111,7 +111,7 @@ func TestRecaptureOpencodeBindsOnlyWhatOutranTheSnapshot(t *testing.T) {
 		{ID: "ses_ours", Directory: "/repo", Updated: 3000},
 		{ID: "ses_other", Directory: "/elsewhere", Updated: 2000},
 	})
-	id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{})
+	id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{})
 	if !ok || id != "ses_ours" {
 		t.Fatalf("got id=%q ok=%v, want ses_ours true", id, ok)
 	}
@@ -123,13 +123,13 @@ func TestRecaptureOpencodeRefusesTwoThatOutranTheSnapshot(t *testing.T) {
 		{ID: "ses_1", Directory: "/repo", Updated: 1000},
 		{ID: "ses_2", Directory: "/repo", Updated: 1000},
 	})
-	snapshot, err := store.Snapshot(agentsession.ManagerEnv, "/repo", "")
+	snapshot, err := store.Snapshot(agentsession.Launch{Cwd: "/repo"})
 	testenv.Must(t, err)
 	stubList(t, []listEntry{
 		{ID: "ses_1", Directory: "/repo", Updated: 3000},
 		{ID: "ses_2", Directory: "/repo", Updated: 4000},
 	})
-	if id, ok := agentsession.Recapture(store, "/repo", snapshot, map[string]bool{}); ok {
+	if id, ok := agentsession.Recapture(store, agentsession.Launch{Cwd: "/repo"}, snapshot, map[string]bool{}); ok {
 		t.Fatalf("expected no match for two resumed conversations, got %q", id)
 	}
 }
