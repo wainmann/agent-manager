@@ -33,7 +33,7 @@ func placeRow(rows []levelRow, key string, delta, to int, what string) (Placemen
 	}
 	current := slices.IndexFunc(shown, func(row levelRow) bool { return row.key == key })
 	if current < 0 {
-		return Placement{}, fmt.Errorf("%s %s is archived; restore it before reordering", what, key)
+		return Placement{}, errArchivedRow(what, key)
 	}
 	target := to
 	if to < 0 {
@@ -53,6 +53,10 @@ func placeRow(rows []levelRow, key string, delta, to int, what string) (Placemen
 		rows[slot] = shown[i]
 	}
 	return Placement{Position: target, Siblings: len(shown)}, nil
+}
+
+func errArchivedRow(what, key string) error {
+	return fmt.Errorf("%s %s is archived; restore it before reordering", what, key)
 }
 
 // ReorderSession moves a session among the unarchived sessions sharing its
@@ -232,6 +236,14 @@ func (s *Store) ReorderGroup(path string, delta, to int) (Placement, error) {
 	groups, err := levelRows(tx, `SELECT name, archived FROM groups ORDER BY sort_order, name`)
 	if err != nil {
 		return Placement{}, err
+	}
+	// A group made under an archived one carries no flag of its own.
+	archived := make(map[string]bool, len(groups))
+	for _, group := range groups {
+		archived[group.key] = group.hidden
+	}
+	if EffectivelyArchived(archived, path) {
+		return Placement{}, errArchivedRow("group", path)
 	}
 	var slots []int
 	var siblings []levelRow

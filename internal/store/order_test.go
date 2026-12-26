@@ -322,3 +322,14 @@ func TestReorderKeepsTheOrderWhenAWriteFails(t *testing.T) {
 		t.Fatalf("order = %v, want %v", got, want)
 	}
 }
+
+func TestReorderGroupRefusesAGroupUnderAnArchivedOne(t *testing.T) {
+	st := newTestStore(t)
+	testenv.Must(t, st.CreateGroup("p", ""))
+	testenv.Must(t, st.SetGroupArchived("p", true))
+	testenv.Must(t, st.CreateGroup("p/a", ""))
+	testenv.Must(t, st.CreateGroup("p/b", ""))
+	if placed, err := st.ReorderGroup("p/a", 1, -1); err == nil || !strings.Contains(err.Error(), "archived") {
+		t.Fatalf("placed at %+v, %v, want refused as archived", placed, err)
+	}
+}
