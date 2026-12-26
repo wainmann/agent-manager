@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -635,7 +636,7 @@ func TestControlCloseTimeoutDoesNotBypassAnActiveHandshake(t *testing.T) {
 	// Stand in for another process whose new control client is between attach
 	// and greeting. Closing the first client here would notify that handshake
 	// and can crash tmux before 3.7.
-	releaseHandshake, err := enterGateContext(context.Background(), driver.socket, true)
+	releaseHandshake, err := enterGateContext(context.Background(), driver.socket, true, false)
 	if err != nil {
 		t.Fatalf("hold handshake gate: %v", err)
 	}
@@ -721,6 +722,7 @@ func TestRepeatedControlCloseWaitsForAnotherProcessHandshake(t *testing.T) {
 		cmd:           &exec.Cmd{},
 		socket:        testSocket,
 		stdin:         stdin,
+		attachProbe:   new(atomic.Pointer[Control]),
 		done:          make(chan struct{}),
 		reaped:        reaped,
 		cancelProcess: func() {},
@@ -1005,7 +1007,7 @@ func holdGateInOtherProcess(t *testing.T, driver *Driver) (<-chan error, func())
 func repeatUntilStdinCloses(driver *Driver, action, id string) int {
 	if action == "gate" {
 		fmt.Println("starting")
-		release, err := enterGateContext(context.Background(), driver.socket, true)
+		release, err := enterGateContext(context.Background(), driver.socket, true, false)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1

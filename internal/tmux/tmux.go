@@ -59,6 +59,7 @@ type Driver struct {
 	// printedCapture is what this server does with a capture a control
 	// client asks for, once one of its control clients has found out.
 	printedCapture atomic.Int32
+	attachProbe    atomic.Pointer[Control]
 }
 
 func (d *Driver) SetSessionKeys(keys keybind.Table) {
@@ -204,7 +205,7 @@ func (d *Driver) runContext(ctx context.Context, args ...string) (string, error)
 }
 
 func (d *Driver) runContextStarted(ctx context.Context, started func(), args ...string) (string, error) {
-	release, err := enterGateContext(ctx, d.socket, false)
+	release, err := enterGateContext(ctx, d.socket, false, d.attachProbe.Load().notificationsSafe())
 	if err != nil {
 		return "", err
 	}

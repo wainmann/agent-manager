@@ -39,11 +39,14 @@ func askPrintedCapture(control *Control) <-chan bool {
 // The watcher asks before every capture, and every selection opens a client
 // of its own, so the server is asked once for all of them.
 func TestPrintedCaptureLeaksAsksAServerOnce(t *testing.T) {
-	for _, version := range []string{"3.5a", "3.6a"} {
+	for _, version := range []string{"3.5a", "3.6a", "3.7", "3.8"} {
 		leaks := capturePrintLeaks(version)
 		var known atomic.Int32
+		var probe atomic.Pointer[Control]
 		first := newFakeServer()
+		setProbeSocket(t, first.control)
 		first.control.printedCapture = &known
+		first.control.attachProbe = &probe
 		first.send("%begin 1 0 0", "%end 1 0 0")
 		answer := askPrintedCapture(first.control)
 		waitWritten(t, first, "display-message -p \"#{version}\"\n")
@@ -54,11 +57,15 @@ func TestPrintedCaptureLeaksAsksAServerOnce(t *testing.T) {
 
 		second := newFakeServer()
 		second.control.printedCapture = &known
+		second.control.attachProbe = &probe
 		second.send("%begin 1 0 0", "%end 1 0 0")
 		for _, control := range []*Control{first.control, second.control} {
 			if got := control.PrintedCaptureLeaks(context.Background()); got != leaks {
 				t.Fatalf("tmux %s: a later PrintedCaptureLeaks = %t, want %t", version, got, leaks)
 			}
+		}
+		if got, want := probe.Load().notificationsSafe(), attachNotificationsSafe(version); got != want {
+			t.Fatalf("server %s: attach gate bypass = %t, want %t", version, got, want)
 		}
 		if asked := strings.Count(first.writes.String(), "#{version}"); asked != 1 || second.writes.String() != "" {
 			t.Fatalf("tmux %s: the first client asked %d times and the second wrote %q; want one question in all",
@@ -78,11 +85,17 @@ func TestPrintedCaptureLeaksTakesNoAnswerForNo(t *testing.T) {
 	if <-answer {
 		t.Fatal("an error was read as a server that keeps its captures")
 	}
+	if server.control.attachProbe.Load().notificationsSafe() {
+		t.Fatal("a failed version probe bypassed the attach gate")
+	}
 	answer = askPrintedCapture(server.control)
 	waitWritten(t, server, "#{version}\"\ndisplay-message -p \"#{version}\"\n")
 	server.send("%begin 3 2 0", "a development build", "%end 3 2 0")
 	if <-answer {
 		t.Fatal("a version that does not parse was read as a server that keeps its captures")
+	}
+	if server.control.attachProbe.Load().notificationsSafe() {
+		t.Fatal("an unknown version bypassed the attach gate")
 	}
 }
 
