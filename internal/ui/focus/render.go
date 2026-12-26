@@ -41,7 +41,7 @@ type FrameContent struct {
 // PrepareFrame records the exact pane frame that mouse and IME policy
 // will read until the next paint.
 func (m *Model) PrepareFrame(ctx FrameContext) FrameContent {
-	pane, rowOffset := paneExact(ctx.Preview, ctx.Height, ctx.Width, ctx.CaretRow)
+	pane, rowOffset := paneExact(ctx.Preview, ctx.Height, ctx.Width, ctx.CaretRow, m.pane.alt)
 	if len(pane) == 0 {
 		m.frame = displayedFrame{}
 		return FrameContent{}
@@ -245,21 +245,22 @@ func plainPaneLine(safe string) string {
 	return plain
 }
 
-func paneExact(pane string, rows, width, caretRow int) ([]string, int) {
-	lines, start := paneWindow(pane, rows, caretRow)
+func paneExact(pane string, rows, width, caretRow int, altScreen bool) ([]string, int) {
+	lines, start := paneWindow(pane, rows, caretRow, altScreen)
 	for i, line := range lines {
 		lines[i] = expandPaneTabs(line, width)
 	}
 	return lines, start
 }
 
-func paneWindow(pane string, rows, caretRow int) ([]string, int) {
+// An alt-screen pane keeps its blank tail, else the frame jumps as its last row changes.
+func paneWindow(pane string, rows, caretRow int, altScreen bool) ([]string, int) {
 	if rows <= 0 || pane == "" {
 		return nil, 0
 	}
 	lines := strings.Split(strings.TrimSuffix(pane, "\n"), "\n")
 	end := len(lines)
-	for end > 0 && strings.TrimSpace(ansi.Strip(lines[end-1])) == "" {
+	for !altScreen && end > 0 && strings.TrimSpace(ansi.Strip(lines[end-1])) == "" {
 		end--
 	}
 	if end == 0 {
