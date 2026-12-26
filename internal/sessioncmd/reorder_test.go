@@ -66,3 +66,28 @@ func TestReorderStepsAndPlacesSessionsAndGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestReorderGroupSkipsArchivedSiblings(t *testing.T) {
+	h := newStoreSessionHarness(t)
+	existing, err := h.store.Groups()
+	if err != nil {
+		t.Fatalf("Groups: %v", err)
+	}
+	for _, path := range []string{"first", "filed", "last"} {
+		if _, err := h.sessions.CreateGroup("", path, ""); err != nil {
+			t.Fatalf("CreateGroup %s: %v", path, err)
+		}
+	}
+	if err := h.store.SetGroupArchived("filed", true); err != nil {
+		t.Fatalf("archive group: %v", err)
+	}
+
+	top := len(existing)
+	want := Reordered{Kind: "group", Target: "last", Position: top, Siblings: top + 2}
+	if got, err := h.sessions.Reorder("", "last", -1, -1); err != nil || got != want {
+		t.Fatalf("Reorder past an archived group = %+v, %v, want %+v", got, err, want)
+	}
+	if _, err := h.sessions.Reorder("", "filed", -1, -1); err == nil || !strings.Contains(err.Error(), "archived") {
+		t.Fatalf("Reorder of an archived group = %v", err)
+	}
+}

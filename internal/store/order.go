@@ -192,8 +192,8 @@ func writeSessionOrder(ex executor, ids []string) error {
 	return nil
 }
 
-// ReorderGroup moves a group one step among the groups sharing its
-// parent path, reporting whether anything moved. All groups are
+// ReorderGroup moves a group one step among the unarchived groups sharing
+// its parent path, reporting whether anything moved. All groups are
 // renumbered to their current global order first so sibling swaps are
 // well-defined.
 func (s *Store) ReorderGroup(path string, delta int) (bool, error) {
@@ -234,7 +234,7 @@ func (s *Store) ReorderGroup(path string, delta int) (bool, error) {
 		step = -1
 	}
 	for i := current + step; i >= 0 && i < len(groups); i += step {
-		if isSibling(groups[i].Name) {
+		if isSibling(groups[i].Name) && !groups[i].Archived {
 			target = i
 			break
 		}

@@ -22,7 +22,8 @@ type Reordered struct {
 // Reorder moves a session or a group among its siblings and persists the
 // order, the way K and J do: delta steps of one row when to is negative,
 // otherwise to the 0-based position to. A session counts its unarchived
-// siblings under the same group and parent, as the active list shows them.
+// siblings under the same group and parent, and a group its unarchived
+// siblings, as the active list shows them.
 func (s *Sessions) Reorder(sessionID, target string, delta, to int) (Reordered, error) {
 	target = strings.TrimSpace(target)
 	runtime, err := s.open()
@@ -57,6 +58,9 @@ func (s *Sessions) Reorder(sessionID, target string, delta, to int) (Reordered, 
 	}
 	if !slices.ContainsFunc(groups, func(group store.Group) bool { return group.Name == path }) {
 		return Reordered{}, fmt.Errorf("%q is neither a session id nor a group; call %s or %s for current ones", target, runtime.words.ListSessions, runtime.words.ListGroups)
+	}
+	if store.EffectivelyArchived(store.ArchivedGroups(groups), path) {
+		return Reordered{}, fmt.Errorf("group %q is archived; restore it before reordering", path)
 	}
 	result := Reordered{Kind: "group", Target: path}
 	position := func() (int, int, error) { return runtime.groupPosition(path) }
@@ -111,7 +115,7 @@ func (r *runtime) sessionPosition(sess store.Session) (int, int, error) {
 	return index, count, nil
 }
 
-// ponytail: counts stored sibling groups only; an ancestor the list draws
+// groupPosition counts stored sibling groups only; an ancestor the list draws
 // from a nested path but never stored is not a sibling here, as in
 // store.ReorderGroup.
 func (r *runtime) groupPosition(path string) (int, int, error) {
@@ -121,7 +125,7 @@ func (r *runtime) groupPosition(path string) (int, int, error) {
 	}
 	index, count := -1, 0
 	for _, group := range groups {
-		if parentGroup(group.Name) != parentGroup(path) {
+		if group.Archived || parentGroup(group.Name) != parentGroup(path) {
 			continue
 		}
 		if group.Name == path {
