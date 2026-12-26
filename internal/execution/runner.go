@@ -52,10 +52,11 @@ type Snapshot struct {
 	GroupBases                 map[string]string
 	// GroupEnvs is each group's own environment profile, EnvProfiles every
 	// defined profile's name, and EnvKeys the variables each sets, without
-	// their values.
+	// their values. EnvStamps tells when those values change.
 	GroupEnvs              map[string]string
 	EnvProfiles            []string
 	EnvKeys                map[string][]string
+	EnvStamps              map[string]string
 	ArchivedGroups         map[string]bool
 	Snap                   sysstat.Snapshot
 	SnapOK                 bool
@@ -74,6 +75,10 @@ type Snapshot struct {
 	// FollowWarning reports a session whose conversation the pass could not
 	// follow, the first time it fails that way.
 	FollowWarning string
+	// DeliveryErr carries per-session pending input or inbox delivery errors
+	// from this pass so a single failed delivery does not abort the remaining
+	// sessions or discard the snapshot.
+	DeliveryErr error
 	// HookFailures and HooksConfigError are the messages panel's hook
 	// notices for this pass.
 	HookFailures     []store.HookFailure
@@ -113,12 +118,14 @@ func New(deps Dependencies, opts Options) *Runner {
 
 func OptionsFromConfig(cfg config.Config) Options {
 	opts := Options{Interval: config.PollInterval, StatusSources: map[string]string{}, SessionStores: map[string]string{}, MCPStyles: map[string]string{}, ReportStyles: map[string]string{}, ShellTools: map[string]bool{}, Binaries: NewToolBinaries(cfg)}
-	for name, tool := range cfg.Tools {
+	for name, tool := range cfg.CLIs {
 		opts.StatusSources[name] = tool.StatusSource
 		opts.SessionStores[name] = tool.SessionStore
 		opts.MCPStyles[name] = mcpreg.Style(name, tool.MCP)
 		opts.ReportStyles[name] = tool.SessionReport
-		opts.ShellTools[name] = tool.Shell
+	}
+	for name := range cfg.Tools {
+		opts.ShellTools[name] = true
 	}
 	return opts
 }

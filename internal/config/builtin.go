@@ -1,8 +1,8 @@
 package config
 
-// builtinTools is the only source of tool definitions, so a release that
-// fixes a CLI's new screen fixes it for everyone on that release.
-const builtinTools = `# Rules are matched top-down against the visible pane text (ANSI stripped);
+// builtinCLIs is the only source of agent CLI definitions, so a release
+// that fixes a CLI's new screen fixes it for everyone on that release.
+const builtinCLIs = `# Rules are matched top-down against the visible pane text (ANSI stripped);
 # first match wins, except a matching waiting rule outranks a working match.
 # A limit_line match is errored even when a turn-end summary or a limit
 # dialog would otherwise settle the turn.
@@ -19,7 +19,7 @@ const builtinTools = `# Rules are matched top-down against the visible pane text
 # region stops changing and nothing matches, its last content line
 # decides finished versus waiting (question mark waits).
 
-[tools.claude]
+[clis.claude]
 command = "claude"
 icon = "\uEC82"
 session_report = "claude"
@@ -42,21 +42,26 @@ default_status = "idle"
 activity_cutoff = "(?m)^❯"
 turn_end = "^[✻✳✶✽✢·✦✧+*] \\S+ for \\d.*$"
 # the effort badge sits right-aligned above the composer while a prompt is typed
-chrome_line = "^\\s*[─q]{4,}.*$|^[\\s─q]*$|^\\s*✔ Update installed · Restart to update\\s*$|^\\s*new task\\? /clear to save .*$|^\\s*(?:[○◐●◉◈]|effort:) \\S+ · /effort$|^\\s*(?:✦|effort:) ultracode · "
+chrome_line = "^\\s*[─q]{4,}.*$|^[\\s─q]*$|^\\s*✔ Update installed · .*$|^\\s*tmux focus-events off · .*$|^\\s*new task\\? /clear to save .*$|^\\s*(?:[○◐●◉◈]|effort:) \\S+ · /effort$|^\\s*(?:✦|effort:) ultracode · "
 # a prompt echo or queued message owns its wrapped rows and the send-now
 # hint; the spinner owns the tip, effort badge and notices drawn under it;
 # the welcome logo owns the version, model and directory beside it
-chrome_block = "^❯ |^[✻✳✶✽✢·✦✧+*] \\S+…|^\\s*▐▛███▛█ "
+chrome_block = "^❯ |^[✻✳✶✽✢·✦✧+*] (?:\\S+…|\\S[^…]*… \\()|^\\s*▐▛███▛█ "
 # Esc cuts a turn short with the interrupt banner, or on a question dialog
 # with the decline; neither fires a hook
 blocked_line = "Interrupted ·|^[●⏺] (?:User declined to answer questions|Declined to answer Claude's questions)"
-# recap blocks ("※ recap: …") render below the turn-end summary
-trailing_note = "^※"
+# recap blocks ("※ recap: …") and notices ("∷ Remote Control doesn’t show …")
+# render below the turn-end summary
+trailing_note = "^[※∷]"
 # a question dialog draws its selected option on the composer's own row
 # ("❯ 1. Spaces"), where a numbered draft would sit; this footer under it
 # is what tells the two apart; on the free-text row vim mode leads it with
 # the editor mode ("-- INSERT -- · Enter to select")
 dialog_footer = "(?m)^(?:.* · )?Enter to select\\b"
+# the composer is a ❯ row at the left edge right under its top border; every
+# dialog, the transcript view and the startup screens draw something else
+# there, and so does shell mode (!), which would run a message as a command
+input_box = "(?m)^[─q]{4,}.*\\n❯"
 # a permission ask replaces the composer and indents its selected option
 # one column, so the prompt echo stays the newest cutoff and the question
 # sits below it; the trust dialog asks before any composer exists and
@@ -114,17 +119,21 @@ rules = [
   { state = "waiting", pattern = "(?m)^▔{4,}.*\\n   Ready to code\\?" },
   # spinner row of an active turn, any duration format:
   # "✳ Drizzling… (6s · thinking)" / "✽ Zigzagging… (3m 18s · ↓ 1.4k tokens)"
-  { state = "working", pattern = "(?m)^[✻✳✶✽✢·✦✧+*] \\S+… \\(" },
+  # "✽ Compacting conversation… (23s · ↓ 1.6k tokens)"
+  { state = "working", pattern = "(?m)^[✻✳✶✽✢·✦✧+*] \\S[^…\\n]*… \\(" },
   { state = "working", pattern = "esc to interrupt" },
   { state = "errored", pattern = "(?im)^\\s*error:" },
 ]
 
-[tools.opencode]
+[clis.opencode]
 # OpenCode 2's shared background server never sees a launch's environment,
 # so the model, the MCP config and the session id reach it only through a
 # private server
 command = "opencode --standalone"
 icon = "\U000F0A14"
+# 2.0.4 is the first release whose API names session.get and session.fork
+# without the earlier v2. prefix
+minimum_version = "2.0.4"
 session_report = "opencode"
 # opencode mints its own session id; capture it after launch and resume it
 session_store = "opencode"
@@ -193,9 +202,11 @@ rules = [
   { state = "waiting", pattern = "(?m)^[ \\t]*┃[^\\n]*(?:⇆|↑↓)[^\\n]*\\besc\\b[^\\n]*(?:\\n[ \\t]*┃[^\\n]*)*(?:\\n[ \\t]*)*\\z" },
 ]
 
-[tools.codex]
+[clis.codex]
 command = "codex"
 icon = "\uEC81"
+# 0.156.0 is the first codex that takes --no-daemon.
+minimum_version = "0.156.0"
 session_report = "codex"
 # codex mints its own session id; capture it after launch and resume it
 session_store = "codex"
@@ -213,13 +224,15 @@ activity_cutoff = "(?m)^›"
 # a completed turn closes on a dim label ("  02:41", "  done 2:41 AM",
 # "  Worked for 1m 5s · 02:41", "  Sep 3 at 02:41"), with the opt-in runtime
 # metrics after it ("· Local tools: 2 calls (1.2s) • Inference: ..."); 0.159
-# joins those parts with "•" and reads a sub-second turn as "<1s"; releases
-# before 0.154 drew a "─ Worked for 12s ─" or bare divider instead
-turn_end = "(?m)^(?:─+ Worked for [\\dhms. ]+─+|─+|  (?:Worked for (?:<1s|[\\dhms ]+) [·•] )?(?:done )?(?:[A-Z][a-z]{2} \\d{1,2}(?:, \\d{4})? at )?\\d{1,2}:\\d{2}(?: [AP]M)?(?: [·•] (?:Local tools: |Inference: |WebSocket: |Streams?: |\\d+ events received |Responses API |TTFT: |TBT: )[^\\n]*)?)$"
+# joins those parts with "•" and reads a sub-second turn as "<1s"; 0.179
+# heads the final reply with "▸ Worked for 39s • 13:55"; releases before
+# 0.154 drew a "─ Worked for 12s ─" or bare divider instead
+turn_end = "(?m)^(?:─+ Worked for [\\dhms. ]+─+|─+|(?:  |▸ )(?:Worked for (?:<1s|[\\dhms ]+) [·•] )?(?:done )?(?:[A-Z][a-z]{2} \\d{1,2}(?:, \\d{4})? at )?\\d{1,2}:\\d{2}(?: [AP]M)?(?: [·•] (?:Local tools: |Inference: |WebSocket: |Streams?: |\\d+ events received |Responses API |TTFT: |TBT: )[^\\n]*)?)$"
 # hint rows (usage warning, tip, scroll and copy notices) sit right-aligned
 # between the transcript and the composer; a background terminal still open
-# after the turn adds its own row there
-chrome_line = "^\\s*─*\\s*$|^\\s+(?:⚠|↓|Tip: |Copied |\\d+ background terminals? running · )"
+# after the turn adds its own row there; 0.179's summary header also sits
+# ahead of the final reply it introduces
+chrome_line = "^\\s*─*\\s*$|^\\s+(?:⚠|↓|Tip: |Copied |\\d+ background terminals? running · )|^▸ Worked for .*$"
 # a message queued during a turn is drawn under the running step, with its
 # edit hint, until the turn picks it up; a message sent with Enter shows under
 # "Messages to be submitted after next tool call" (or "at end of turn")
@@ -229,7 +242,7 @@ chrome_block = "^• (?:Queued(?: follow-|\\s*\\n\\s+(?:follow-up|inputs))|Messa
 message_start = "^• "
 # a command's output is drawn under this glyph, on its own indented row
 tool_result = "^\\s*└ "
-input_placeholder = "^Ask Codex to do anything"
+input_placeholder = "^Ask Codex to do anything$"
 # a submitted prompt echoes into the transcript on its own › line
 user_echo = "^› "
 limit_line = "(?m)You've hit your usage limit"
@@ -256,7 +269,7 @@ rules = [
   { state = "errored", pattern = "(?im)^\\s*■.*\\berror\\b" },
 ]
 
-[tools.muse]
+[clis.muse]
 command = "muse"
 icon = "\U000F0F49"
 session_report = "muse"
@@ -286,7 +299,7 @@ rules = [
   { state = "errored", pattern = "(?m)^retained session not found: session [^\\n]+ has no saved log(?:\\n[ \\t]*)*\\z" },
 ]
 
-[tools.grok]
+[clis.grok]
 command = "grok"
 icon = "\uEB72"
 session_report = "grok"
@@ -338,7 +351,7 @@ rules = [
   { state = "errored", pattern = "(?im)^\\s*error:" },
 ]
 
-[tools.gemini]
+[clis.gemini]
 command = "gemini"
 icon = "\uF51B"
 session_report = "gemini"
@@ -397,7 +410,7 @@ rules = [
 ]
 
 # Antigravity CLI (agy), Google's successor to Gemini CLI
-[tools.antigravity]
+[clis.antigravity]
 command = "agy"
 icon = "\U000F0C50"
 # 1.3.4 is the first agy that takes a model's base id without --effort.
@@ -442,7 +455,7 @@ rules = [
   { state = "working", pattern = "(?m)^esc to cancel\\b" },
 ]
 
-[tools.hermes]
+[clis.hermes]
 # The classic REPL exposes stable prompt markers for status and prompt delivery.
 command = "hermes --cli"
 icon = "\U000F0702"
@@ -456,7 +469,8 @@ resume_picker_command = "hermes --cli {choice} sessions browse"
 revive_command = "hermes --cli --continue"
 # hermes lists no effort levels, so the effort is typed
 catalog = "hermes"
-catalog_command = "hermes serve --skip-build --port 0"
+# Start a probe backend even when Hermes already has a host backend running.
+catalog_command = "hermes serve --skip-build --port 0 --isolated"
 model_args = "--provider {provider} -m {model}"
 effort_args = "--reasoning {effort}"
 profile_args = "-p {profile}"
@@ -483,23 +497,7 @@ rules = [
   { state = "working", pattern = "msg=interrupt · /queue · /bg · /steer · Ctrl\\+C cancel" },
 ]
 
-# The terminal tab "T" spawns: a shell in the group's directory, listed
-# beside the agents but with nothing running in it. An empty command leaves
-# the pane on $SHELL; set one to open a different shell instead. shell = true
-# is what marks it: the CLI pickers skip it, and the keys that write into a
-# pane refuse it, because a sentence typed at a shell is a command.
-[tools.terminal]
-command = ""
-shell = true
-default_status = "idle"
-# A generic prompt row (a bare marker, or "yoan@mac ~ %") is where ← can
-# hand focus back to the list without costing the shell a keystroke. Up to
-# three leading tokens cover user@host-and-path prompts; % and ➜ cover
-# stock zsh and oh-my-zsh, and "PS <path>>" covers PowerShell, whose path
-# runs into its marker and may hold spaces.
-input_prefix = "(?m)^\\s*(?:(?:\\S+\\s+){0,3}[❯>$#›»→%➜]|PS [^\\n>]*>)\\s"
-
-[tools.pi]
+[clis.pi]
 command = "pi"
 icon = "\uE22C"
 # 0.84.3 is the first pi whose set_model stays in the session. Earlier
@@ -544,7 +542,7 @@ rules = [
   { state = "working", pattern = "(?ms)^[ \\t]*(?:[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏][ \\t]+(?:Working|Running|Retrying|Compacting context|Auto-compacting|Context overflow detected, Auto-compacting|Summarizing branch)\\b[^\\n]*\\n[ \\t]*\\n─{8,}[ \\t]*|─+[ \\t]+[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏][ \\t]+(?:Working|Running|Retrying|Compacting context|Auto-compacting|Context overflow detected, Auto-compacting|Summarizing branch)\\b[^\\n]*)\\n(?:(?:[^─\\n][^\\n]*)?\\n)*─{8,}[ \\t]*(?:\\n[^\\n]*){2,5}[ \\t]*(?:\\n[ \\t]*)*\\z" },
 ]
 
-[tools.omp]
+[clis.omp]
 command = "omp"
 icon = "\U000F03FF"
 session_report = "omp"
@@ -589,7 +587,7 @@ rules = [
   { state = "errored", pattern = "(?ms)^ Error: [^\\n]*(?:\\n[ \\t]+\\S[^\\n]*){0,8}\\n(?:[ \\t]*\\n)*(?:[ \\t]{20,}\\S[^\\n]*\\n)? [^ \\n][^\\n]*\\n╰─(?:[ \\t][^\\n]*)?(?:\\n(?:[ \\t][^\\n]*)?)*\\z" },
 ]
 
-[tools.command-code]
+[clis.command-code]
 command = "cmd"
 icon = "\U000F0633"
 session_report = "command-code"
@@ -612,7 +610,7 @@ trailing_note = "^\\s*[A-Z][A-Z]+ {2,}"
 message_start = "^⠶ "
 # a submitted prompt echoes into the transcript on its own ❯ line
 user_echo = "^❯ "
-input_placeholder = "^Ask your question"
+input_placeholder = "^Ask your question(?:…|\\.\\.\\.)$"
 limit_line = "^\\s*⚠ You have insufficient credits"
 chrome_line = "^\\s*[─]{4,}\\s*$|^# .*$|^[ \\t█]*$|^\\s*\\? for shortcuts.*$|^\\s*» .*$"
 # The composer paints its own block cursor inside the placeholder when empty;
@@ -641,7 +639,7 @@ rules = [
   { state = "errored", pattern = "(?im)^\\s*(?:⚠ )?Error:" },
 ]
 
-[tools.cursor]
+[clis.cursor]
 command = "cursor-agent"
 icon = "\uEC5C"
 session_report = "none"
@@ -668,7 +666,7 @@ rules = [
   { state = "working", pattern = "(?m)(?:^[ \\t]*\\p{Braille}{2}\\s+(?:Working|Running)\\b|^[ \\t]*→ [^\\n]*ctrl\\+c to stop)(?:\\n[^\\n]*){0,16}(?:\\n[ \\t]*)*\\z" },
 ]
 
-[tools.kiro]
+[clis.kiro]
 command = "kiro-cli chat"
 icon = "\uEEFE"
 # 3.x runs the V3 terminal UI these rules read.
@@ -698,7 +696,7 @@ rules = [
   { state = "working", pattern = "(?m)^›[ \\t]+Kiro is working · [^\\n]*(?:\\n(?:[^›\\n][^\\n]*)?)*\\z" },
 ]
 
-[tools.copilot]
+[clis.copilot]
 command = "copilot"
 icon = "\uEC1E"
 # 1.0.51 is the first release whose --session-id starts a new session under
@@ -747,4 +745,20 @@ rules = [
   # a failed turn leaves its "✗" row as the last thing above the composer
   { state = "errored", pattern = "(?m)^ ✗ [^\\n]*(?:\\n   \\S[^\\n]*)*(?:\\n[ \\t]*)*\\n \\S[^\\n]*\\n─{8,}[ \\t]*\\n❯[^\\n]*(?:\\n[^─\\n][^\\n]*)*\\n─{8,}[ \\t]*\\n[^\\n]*(?:\\n[ \\t]*)*\\z" },
 ]
+`
+
+// builtinTools is the only source of the manager's own panes. A name here
+// is never also a CLI, since a session row stores one name for either.
+const builtinTools = `# The terminal tab "t" spawns: a shell in the group's directory, listed
+# beside the agents but with nothing running in it. An empty command leaves
+# the pane on $SHELL; set one to open a different shell instead.
+[tools.terminal]
+command = ""
+default_status = "idle"
+# A generic prompt row (a bare marker, or "yoan@mac ~ %") is where ← can
+# hand focus back to the list without costing the shell a keystroke. Up to
+# three leading tokens cover user@host-and-path prompts; % and ➜ cover
+# stock zsh and oh-my-zsh, and "PS <path>>" covers PowerShell, whose path
+# runs into its marker and may hold spaces.
+input_prefix = "(?m)^\\s*(?:(?:\\S+\\s+){0,3}[❯>$#›»→%➜]|PS [^\\n>]*>)\\s"
 `

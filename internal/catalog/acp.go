@@ -41,8 +41,8 @@ func optionIn(options []acpOption, category string) (acpOption, bool) {
 
 // readACP sets each model in turn to read its thought levels, and reads the
 // models state on agents that predate config options.
-func readACP(ctx context.Context, command, dir string) (Catalog, error) {
-	proc, err := start(command, dir, false)
+func readACP(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error) {
+	proc, err := start(command, dir, false, vars)
 	if err != nil {
 		return Catalog{}, err
 	}

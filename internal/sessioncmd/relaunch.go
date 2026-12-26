@@ -18,7 +18,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func SnapshotRelaunch(st *store.Store, sess store.Session, tool config.Tool, agentSessionID string) error {
+func SnapshotRelaunch(st *store.Store, sess store.Session, tool config.CLI, agentSessionID string) error {
 	if agentSessionID != "" || tool.SessionStore == "" {
 		return nil
 	}
@@ -35,7 +35,7 @@ const pickerInjectionTimeout = 45 * time.Second
 // keys wait for the caret to rest on the tool's composer row, since a tool
 // drawing inline (agy) leaves its last frame, composer and all, in the pane
 // it exited.
-func InjectPickerKeys(driver *tmux.Driver, sessID string, tool config.Tool) {
+func InjectPickerKeys(driver *tmux.Driver, sessID string, tool config.CLI) {
 	composer := tool.InputPrefix
 	if composer == "" {
 		composer = tool.ActivityCutoff
@@ -106,7 +106,7 @@ func caretRow(driver *tmux.Driver, sessID string) (string, bool) {
 // relaunched, read after the agent quit, since that agent may have reported
 // a switch the caller's copy predates, and a warning when the agent started
 // without the agent-manager tools because registering them timed out.
-func RelaunchInPane(driver *tmux.Driver, st *store.Store, hookManager *hooks.Manager, events lifecyclehook.Emitter, sessID string, tool config.Tool, reason string) (store.Session, string, error) {
+func RelaunchInPane(driver *tmux.Driver, st *store.Store, hookManager *hooks.Manager, events lifecyclehook.Emitter, sessID string, tool config.CLI, reason string, override resumeOverride) (store.Session, string, error) {
 	sess, err := st.Get(sessID)
 	if err != nil {
 		return store.Session{}, "", err
@@ -121,11 +121,12 @@ func RelaunchInPane(driver *tmux.Driver, st *store.Store, hookManager *hooks.Man
 	if sess, err = settleBeforeRevive(st, hookManager, sess, tool.SessionReport, false); err != nil {
 		return store.Session{}, "", err
 	}
-	if err := SnapshotRelaunch(st, sess, tool, sess.AgentSessionID); err != nil {
+	conversation := override.conversation(sess.AgentSessionID)
+	if err := SnapshotRelaunch(st, sess, tool, conversation); err != nil {
 		return store.Session{}, "", err
 	}
 	tool = tool.WithChoice(sess.Choice)
-	base := launch.ReviveCommand(tool, sess.AgentSessionID)
+	base := launch.ReviveCommand(tool, conversation)
 	launchedAt := time.Now()
 	profile, err := st.LaunchEnv(sess.Environment)
 	if err != nil {
@@ -146,10 +147,14 @@ func RelaunchInPane(driver *tmux.Driver, st *store.Store, hookManager *hooks.Man
 	}
 	sess.AgentLaunchedAt = launchedAt
 	sess.Status = status.Starting
-	emit(events, tool, startEvent(sess, reason))
+	emit(events, startEvent(sess, reason))
 	// A leftover ack from the agent that exited must not swallow the first
 	// finished alert of the one taking its place.
 	if err := st.SetAcked(sess.ID, false); err != nil {
+		return store.Session{}, "", err
+	}
+	sess.Acked, sess.Flagged = false, false
+	if sess, err = override.adopt(st, sess, launchedAt); err != nil {
 		return store.Session{}, "", err
 	}
 	return sess, warning, nil

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -222,6 +223,47 @@ func TestHookWaitingHoldsOverRedrawnClaudeDialogs(t *testing.T) {
 	}
 }
 
+// A redesign can draw a dialog no rule knows. It still replaces the input
+// box, so a waiting hook holds and nothing is typed into it. Shell mode
+// keeps the box but runs whatever it is handed, so it holds typing too,
+// empty or not.
+func TestHookWaitingHoldsWhileTheInputBoxIsGone(t *testing.T) {
+	m := buildModel(t)
+	defaultEngine(t, m)
+	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+	sess := store.Session{ID: "hooked-unknown", Tool: "claude", Status: status.Waiting}
+	writeHookStatus(t, m, sess.ID, status.Waiting)
+
+	// real captures, Claude Code 2.1.347
+	turn := "❯ Check the shell.\n● Run ! echo hi.\n! echo hi\n  ⎿  hi\n● The shell check ran and printed hi.\n✻ Worked for 2s · done 22:09\n"
+	for name, pane := range map[string]string{
+		"model picker": turn + "▔▔▔▔\n  Select model\n  Your pick is the default for new sessions.\n" +
+			"    1.  Default (recommended)  Opus 5.5\n  ❯ 5.  Haiku 5.5 ✔            Fastest for quick answers\n" +
+			"  ◐ Medium effort (default) ←/→ to adjust\n  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel",
+		"transcript view": turn + "────\n  Showing detailed transcript · ctrl+o to toggle · ? for shortcuts      verbose",
+	} {
+		if got := deriveStatus(t, m, sess, pane, true); got != status.Waiting {
+			t.Errorf("%s = %q, want waiting", name, got)
+		}
+		if got := m.poller.engine.TypingHold("claude", pane); got != status.Waiting {
+			t.Errorf("%s holds typing as %q, want waiting", name, got)
+		}
+	}
+	for name, row := range map[string]string{"empty": `! Try "refactor <filepath>"`, "drafted": "! git p"} {
+		pane := turn + "────\n" + row + "\n────\n  -- INSERT -- ! for shell mode"
+		if got := m.poller.engine.TypingHold("claude", pane); got == "" {
+			t.Errorf("%s shell mode composer takes typing", name)
+		}
+	}
+	composer := turn + "────\n❯ \n────\n  -- INSERT -- ⏸ manual mode on"
+	if got := deriveStatus(t, m, sess, composer, true); got != status.Idle {
+		t.Errorf("composer back = %q, want idle", got)
+	}
+	if got := m.poller.engine.TypingHold("claude", composer); got != "" {
+		t.Errorf("composer back holds typing as %q", got)
+	}
+}
+
 // A reply quoting a dialog sits at the dialog's own indent, but under its
 // bullet rather than the dialog's top border, so the turn still runs.
 func TestQuotedDialogIsNoDialog(t *testing.T) {
@@ -286,6 +328,43 @@ func TestHookWorkingYieldsWhenEscCutsTheTurnShort(t *testing.T) {
 	}
 }
 
+// SessionStart reports idle for a resumed conversation whatever it ended on,
+// so an open question or a dialog on its screen still waits on the user. An
+// interrupted turn does not, and neither does an old question under a launch
+// prompt the agent has yet to take.
+func TestHookIdleYieldsToAnOpenQuestion(t *testing.T) {
+	m := buildModel(t)
+	defaultEngine(t, m)
+	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+	resumed := store.Session{ID: "hooked-resumed", Tool: "claude", Status: status.Starting, LastPrompt: "Plan it.", AgentLaunchedAt: time.Now()}
+	prompted := store.Session{ID: "hooked-prompted", Tool: "claude", Status: status.Starting, LaunchPrompt: "Go on."}
+	writeHookStatus(t, m, resumed.ID, status.Idle)
+	writeHookStatus(t, m, prompted.ID, status.Idle)
+
+	composer := "────\n❯ \n────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+	note := "∷ Remote Control doesn’t show this conversation’s earlier messages on your other devices, because they may be\n" +
+		"  from a different account or organization.\n"
+	question := "❯ Plan it.\n⏺ The plan is ready. Shall I go on?\n\n✻ Baked for 9s · done 22:19\n"
+	dialog := "────\n  Ask · Pet\n\n  Cats or dogs?\n  ❯ 1. Cats\n    2. Dogs\n\n  enter to select · esc to cancel"
+	for _, tc := range []struct {
+		name, pane, want string
+		sess             store.Session
+	}{
+		{"question", question + composer, status.Waiting, resumed},
+		{"question over a notice", question + note + composer, status.Waiting, resumed},
+		{"no question", "❯ Plan it.\n⏺ The plan is ready.\n\n✻ Baked for 9s · done 22:19\n" + note + composer, status.Idle, resumed},
+		{"new session", " ▐▛███▛█   Claude Code v2.1.357\n" + composer, status.Idle, resumed},
+		{"interrupted turn", "❯ Plan it.\n  ⎿  Interrupted · What should Claude do instead?\n" + composer, status.Idle, resumed},
+		{"dialog", question + dialog, status.Waiting, resumed},
+		{"old question under a launch prompt", question + composer, status.Idle, prompted},
+		{"dialog before the launch prompt", question + dialog, status.Waiting, prompted},
+	} {
+		if got := deriveStatus(t, m, tc.sess, tc.pane, true); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 // Text that only reads like a failure, in a tool result, a quote or a
 // submitted prompt, must not turn a successful turn errored.
 func TestHookFinishedHoldsOverQuotedSignedOutText(t *testing.T) {
@@ -341,4 +420,32 @@ func claudeFrame(t *testing.T, name string) string {
 	raw, err := os.ReadFile(filepath.Join("testdata", "claude", "2.1.335", name+".txt"))
 	testenv.Must(t, err)
 	return string(raw)
+}
+
+// Compaction fires no turn hook, and a draft in the composer hides the
+// "esc to interrupt" footer, which leaves the spinner row as the only sign
+// of work. Unread, its ticking timer flapped the session and re-notified.
+func TestCompactionWithADraftStaysWorking(t *testing.T) {
+	m := buildModel(t)
+	defaultEngine(t, m)
+	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+	sess := store.Session{ID: "hooked-compacting", Tool: "claude", Status: status.Finished}
+	writeHookStatus(t, m, sess.ID, status.Finished)
+
+	// real captures, Claude Code 2.1.353
+	for _, spinner := range []string{
+		"✳ Running PreCompact hooks… (running PreCompact hook · 0s)",
+		"✽ Compacting conversation… (0s)",
+		"✽ Compacting conversation… (23s · ↓ 1.6k tokens)",
+	} {
+		pane := "❯ Get ready to compact.\n⏺ Ready.\n\n✻ Crunched for 2s · done 6:50 PM\n\n❯ /compact\n\n" + spinner +
+			"\n  ⎿  Tip: Use /voice for push-to-talk dictation\n\n────\n❯ fix the gaps\n────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+		if got := deriveStatus(t, m, sess, pane, true); got != status.Working {
+			t.Errorf("%s = %q, want working", spinner, got)
+		}
+	}
+	done := "∷ Conversation compacted (ctrl+o to see the summary)\n\n❯ /compact\n  ⎿  Compacted (ctrl+o to see full summary)\n\n────\n❯ fix the gaps\n────"
+	if got := deriveStatus(t, m, sess, done, true); got != status.Finished {
+		t.Errorf("compacted = %q, want finished", got)
+	}
 }

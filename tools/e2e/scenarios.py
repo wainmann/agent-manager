@@ -19,14 +19,14 @@ from pathlib import Path
 
 from smoke import Sandbox, profile_dir
 
-BUILTIN_TOOLS = ('antigravity', 'claude', 'command-code', 'codex', 'gemini',
-                 'grok', 'hermes', 'muse', 'opencode', 'pi', 'terminal')
+BUILTIN_CLIS = ('antigravity', 'claude', 'command-code', 'codex', 'gemini',
+                'grok', 'hermes', 'muse', 'opencode', 'pi')
 FAKE_CLI = 'command-code'
 FAKE_BIN = 'cmd'
 # [tools.*] blocks in config.toml only ignore builtins, so the fixture swap
 # must live on PATH, not in the file; hidden_tools keeps the pickers to the
 # two fixture tools.
-HIDDEN_TOOLS = [name for name in BUILTIN_TOOLS if name != FAKE_CLI]
+HIDDEN_TOOLS = [name for name in BUILTIN_CLIS if name != FAKE_CLI]
 READY_MARKER = 'fixture-cli ready'
 SESSION_NAME = 'fixagent'
 
@@ -119,26 +119,56 @@ def frame(sandbox, name, present, absent=''):
                         lambda value: present in value and (not absent or absent not in value))
 
 
+SETTINGS_SECTIONS = ('Theme / appearance', 'Review', 'Input', 'Sessions', 'Notifications', 'About / help')
+
+
+def settings_title(label):
+    """A card titled label, after the settings glyph of either mode."""
+    return r'[⚙#] ' + re.escape(label)
+
+
+def settings_closed(sandbox, step, timeout=12):
+    """Wait for the list with no Settings card: a section page names itself in its title."""
+    pages = '|'.join(settings_title(label) for label in SETTINGS_SECTIONS)
+    return sandbox.wait(step, lambda: capture(sandbox),
+                        lambda value: 'A G E N T' in value and 'Settings' not in value
+                        and not re.search(pages, value), timeout=timeout)
+
+
 def close_settings(sandbox, step):
     key(sandbox, 'Escape')
-    frame(sandbox, step, 'A G E N T', 'Settings')
+    settings_closed(sandbox, step)
 
 
-def select_setting(sandbox, label, marker):
+def open_section(sandbox, label, marker, timeout=12):
+    """Open a section of the Settings list by its label."""
+    select_setting(sandbox, label, marker, timeout)
+    key(sandbox, 'Enter')
+    return sandbox.wait('settings-section-' + label.split()[0].lower(), lambda: capture(sandbox),
+                        lambda value: re.search(settings_title(label), value) is not None, timeout=timeout)
+
+
+def leave_section(sandbox, timeout=12):
+    key(sandbox, 'Escape')
+    sandbox.wait('settings-section-left', lambda: capture(sandbox),
+                 lambda value: re.search(settings_title('Settings'), value) is not None, timeout=timeout)
+
+
+def select_setting(sandbox, label, marker, timeout=12):
     def selected():
         match = re.search(r'│\s+' + re.escape(marker) + r' ([^│\n]+)', capture(sandbox))
         return match.group(1).strip() if match else ''
 
-    step = 'settings-' + label.replace(' ', '-')
-    current = sandbox.wait(step + '-start', selected, bool)
+    step = 'settings-' + label.replace(' / ', '-').replace(' ', '-')
+    current = sandbox.wait(step + '-start', selected, bool, timeout=timeout)
     seen = set()
     while current not in seen:
-        if current.startswith(label + ' '):
+        if current == label or current.startswith(label + ' '):
             return
         seen.add(current)
         key(sandbox, 'Down')
         current = sandbox.wait(f'{step}-{len(seen)}', selected,
-                               lambda value: value and value != current)
+                               lambda value: value and value != current, timeout=timeout)
     raise AssertionError(f'Settings field {label!r} was not found')
 
 
@@ -310,7 +340,7 @@ def scenario(sandbox, binary, glyph_mode='advanced'):
     sandbox.wait('quick-prompt-reached-pane', lambda: pane_text(sandbox, pane),
                  lambda text: 'scen-quick-input' in text)
     key(sandbox, 'Escape')
-    key(sandbox, 'T')
+    key(sandbox, 't')
     frame(sandbox, 'terminal-tab', 'terminal-')
     key(sandbox, 'g')
     frame(sandbox, 'group-form', 'New Group')
@@ -338,10 +368,12 @@ def scenario(sandbox, binary, glyph_mode='advanced'):
     renamed = [row for row in store_sessions(sandbox) if row['name'] == name + 'X']
     assert renamed and renamed[0]['group'] == 'scen-group', f'rename not persisted in group: {renamed}'
     key(sandbox, 's')
+    open_section(sandbox, 'Theme / appearance', marker)
     frame(sandbox, 'settings-open', 'compact')
     select_setting(sandbox, 'list density', marker)
     key(sandbox, 'Right')
     sandbox.wait('settings-density-cycled', lambda: capture(sandbox), lambda value: 'comfortable' in value)
+    leave_section(sandbox)
     close_settings(sandbox, 'settings-closed')
     def density():
         with sqlite3.connect(profile_dir(sandbox) / 'state.db') as conn:
@@ -349,7 +381,9 @@ def scenario(sandbox, binary, glyph_mode='advanced'):
         return row[0] if row else ''
     sandbox.wait('settings-persisted', density, lambda value: value == 'comfortable')
     key(sandbox, 's')
+    open_section(sandbox, 'Theme / appearance', marker)
     frame(sandbox, 'settings-reopened', 'comfortable')
+    leave_section(sandbox)
     close_settings(sandbox, 'settings-reclosed')
     select_row(sandbox, name + 'X', 'forking')
     key(sandbox, 'f')

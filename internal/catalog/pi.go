@@ -52,8 +52,8 @@ func (c *piClient) call(ctx context.Context, command map[string]any, out any) er
 }
 
 // readPiRPC sets each model in turn to read its thinking levels.
-func readPiRPC(ctx context.Context, command, dir string) (Catalog, error) {
-	proc, err := start(command, dir, false)
+func readPiRPC(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error) {
+	proc, err := start(command, dir, false, vars)
 	if err != nil {
 		return Catalog{}, err
 	}

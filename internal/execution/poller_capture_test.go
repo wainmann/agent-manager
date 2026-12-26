@@ -158,7 +158,7 @@ func TestARowReadAgainReadsItsHistoryAgain(t *testing.T) {
 // same way once a line is typed into it.
 func useScrollingTool(t *testing.T, m *harness) {
 	t.Helper()
-	m.cfg.Tools["scrolling-tool"] = config.Tool{
+	m.cfg.CLIs["scrolling-tool"] = config.CLI{
 		Command:        `sh -c 'printf "> prompt in %s\n" "$(basename "$PWD")"; seq 1 60; printf "❯ "; read turn; printf "> a later prompt\n"; seq 61 120; printf "❯ "; while IFS= read -r line; do printf "❯ "; done'`,
 		DefaultStatus:  status.Idle,
 		ActivityCutoff: "(?m)^❯",

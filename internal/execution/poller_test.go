@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -131,7 +133,7 @@ func TestPendingRenameLabelsThePaneWithTheGroupAsStoredNow(t *testing.T) {
 	if err := m.poller.applyPendingRename(&sess); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
-	out, err := exec.Command(tmux.Binary, "-L", m.tmux.SocketName(), "show-options", "-v", "-t", "am_"+sess.ID, "status-left").CombinedOutput()
+	out, err := exec.Command(tmux.Binary, tmux.SocketArgs(m.tmux.SocketName(), "show-options", "-v", "-t", "am_"+sess.ID, "status-left")...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("status-left: %v: %s", err, out)
 	}
@@ -516,13 +518,28 @@ func TestHookWorkingReconcilesPastClaudeUpdateBanner(t *testing.T) {
 	defaultEngine(t, m)
 	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
 	sess := store.Session{ID: "hooked-update", Tool: "claude", Status: status.Working}
-	writeHookStatus(t, m, sess.ID, status.Working)
 
-	pane := "done\n\n✻ Sautéed for 2m 58s · done 23:03\n" +
-		"✔ Update installed · Restart to update\n" +
-		"────\n❯\u00a0\n────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
-	if got := deriveStatus(t, m, sess, pane, true); got != status.Finished {
-		t.Fatalf("update banner left stale working hook at %q, want finished", got)
+	for _, notice := range []string{
+		"✔ Update installed · Restart to update",
+		strings.Repeat(" ", 70) + "✔ Update installed · /restart to apply",
+		strings.Repeat(" ", 57) + "tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking",
+		"  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracki…",
+	} {
+		for _, c := range []struct {
+			hook, reply string
+			want        string
+		}{
+			{status.Working, "done", status.Finished},
+			{status.Finished, "  shall I go on?", status.Waiting},
+			{status.Finished, "  I will go on.", status.Finished},
+		} {
+			writeHookStatus(t, m, sess.ID, c.hook)
+			pane := c.reply + "\n\n✻ Sautéed for 9m 14s · done 15:43\n" + notice +
+				"\n────\n❯\u00a0\n────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+			if got := deriveStatus(t, m, sess, pane, true); got != c.want {
+				t.Errorf("%q under %q = %q, want %q", notice, c.reply, got, c.want)
+			}
+		}
 	}
 }
 
@@ -885,7 +902,7 @@ func TestCodexCutOffRowShimmerStaysWorkingPastStuckGrace(t *testing.T) {
 	}
 }
 
-func declaresWorking(tool config.Tool) bool {
+func declaresWorking(tool config.CLI) bool {
 	if tool.BusyLine != "" {
 		return true
 	}
@@ -923,7 +940,7 @@ func TestStuckGraceAcrossBuiltinTools(t *testing.T) {
 	shimmer := func(pane string, frame int) string {
 		return fmt.Sprintf("\x1b[38;5;%dm", 245+frame) + pane + "\x1b[39m"
 	}
-	for name, tool := range cfg.Tools {
+	for name, tool := range cfg.CLIs {
 		t.Run(name, func(t *testing.T) {
 			pane, ok := workingPanes[name]
 			if !ok {
@@ -1733,7 +1750,7 @@ func TestPendingInputWaitsForBetweenTurn(t *testing.T) {
 	for _, signal := range []string{"rule", "busy line"} {
 		t.Run(signal, func(t *testing.T) {
 			m := buildModel(t)
-			tool := m.cfg.Tools["ready-tool"]
+			tool := m.cfg.CLIs["ready-tool"]
 			tool.Command = `sh -c 'printf "\033[2J\033[H❯ /compact\n⠋ working\n❯ "; IFS= read -r line; printf "\033[2J\033[H❯ /compact\n❯ "; while IFS= read -r line; do printf "\n❯ "; done'`
 			if runtime.GOOS == "windows" {
 				tool.Command = testfixture.ModeCommand(`prompt-loop --first '\033[2J\033[H❯ /compact\n⠋ working\n❯ ' --then '\033[2J\033[H❯ /compact\n❯ '`)
@@ -1743,7 +1760,7 @@ func TestPendingInputWaitsForBetweenTurn(t *testing.T) {
 			} else {
 				tool.BusyLine = "^⠋ working$"
 			}
-			m.cfg.Tools["ready-tool"] = tool
+			m.cfg.CLIs["ready-tool"] = tool
 			engine, err := status.NewEngine(m.cfg)
 			testenv.Must(t, err)
 			m.poller.engine = engine
@@ -1809,13 +1826,13 @@ func TestPendingInputWaitsForTypedText(t *testing.T) {
 
 func TestPendingInputLandsOnAnErroredPane(t *testing.T) {
 	m := buildModel(t)
-	tool := m.cfg.Tools["ready-tool"]
+	tool := m.cfg.CLIs["ready-tool"]
 	tool.Command = `sh -c 'printf "error: boom\n❯ "; while IFS= read -r line; do printf "\n❯ "; done'`
 	if runtime.GOOS == "windows" {
 		tool.Command = testfixture.ModeCommand(`prompt-loop --first 'error: boom\n❯ '`)
 	}
 	tool.Rules = []config.Rule{{State: status.Errored, Pattern: "error: boom"}}
-	m.cfg.Tools["ready-tool"] = tool
+	m.cfg.CLIs["ready-tool"] = tool
 	engine, err := status.NewEngine(m.cfg)
 	testenv.Must(t, err)
 	m.poller.engine = engine
@@ -1837,6 +1854,202 @@ func TestPendingInputLandsOnAnErroredPane(t *testing.T) {
 		m.applyCmd(t, m.refreshCmd())
 	}
 	settledPane(t, m, sess.ID, "agent-manager rename")
+}
+
+func launchReadyTool(t *testing.T, m *harness, prompt string, at time.Time) store.Session {
+	t.Helper()
+	sess := store.Session{
+		ID: "launch01", Name: "agent", Tool: "ready-tool", Cwd: t.TempDir(),
+		Status: status.Starting, CreatedAt: at, LaunchPrompt: prompt, TmuxSocket: m.tmux.SocketPath(),
+	}
+	testenv.Must(t, m.tmux.Create(sess.ID, sess.Cwd, m.cfg.CLIs[sess.Tool].Command, nil, 160, 30))
+	testenv.Must(t, m.store.CreateSession(sess))
+	return sess
+}
+
+// An agent paints its empty composer seconds before it takes the prompt it was
+// launched with, and that frame reads idle.
+func TestLaunchWithAPromptStaysStartingUntilItsTurn(t *testing.T) {
+	cases := map[string]struct {
+		prompt  string
+		age     time.Duration
+		revived bool
+		want    string
+	}{
+		"prompt not taken yet":     {prompt: "fix the bug", want: status.Starting},
+		"no prompt":                {want: status.Idle},
+		"prompt never taken":       {prompt: "fix the bug", age: startingGrace + time.Second, want: status.Idle},
+		"revived after its prompt": {prompt: "fix the bug", revived: true, want: status.Idle},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := buildModel(t)
+			sess := launchReadyTool(t, m, test.prompt, time.Now().Add(-test.age))
+			if test.revived {
+				testenv.Must(t, m.store.SetAgentLaunchedAt(sess.ID, time.Now()))
+			}
+			settledPane(t, m, sess.ID, "❯")
+			for range 2 {
+				m.applyCmd(t, m.refreshCmd())
+				current, err := m.store.Get(sess.ID)
+				testenv.Must(t, err)
+				if current.Status != test.want {
+					t.Fatalf("status = %q, want %q", current.Status, test.want)
+				}
+			}
+		})
+	}
+}
+
+// launchShowing launches ready-tool on a prompt with screen already drawn.
+func launchShowing(t *testing.T, marker, screen string) (*harness, store.Session) {
+	t.Helper()
+	m := buildModel(t)
+	tool := m.cfg.CLIs["ready-tool"]
+	tool.Command = `sh -c 'printf "` + screen + `"; while IFS= read -r line; do :; done'`
+	if runtime.GOOS == "windows" {
+		tool.Command = testfixture.ModeCommand(`prompt-loop --first '` + screen + `'`)
+	}
+	tool.UserEcho, tool.MessageStart = "^> ", marker
+	m.cfg.CLIs["ready-tool"] = tool
+	engine, err := status.NewEngine(m.cfg)
+	testenv.Must(t, err)
+	m.poller.engine = engine
+	sess := launchReadyTool(t, m, "fix the bug", time.Now())
+	settledPane(t, m, sess.ID, "❯")
+	return m, sess
+}
+
+func TestLaunchPromptEchoedUnderASplashIsStillStarting(t *testing.T) {
+	m, sess := launchShowing(t, `^\* `, `Welcome to the tool\n> fix the bug\n❯ `)
+	for range 2 {
+		m.applyCmd(t, m.refreshCmd())
+		current, err := m.store.Get(sess.ID)
+		testenv.Must(t, err)
+		if current.Status != status.Starting {
+			t.Fatalf("status = %q with no reply yet, want starting", current.Status)
+		}
+	}
+}
+
+func TestLaunchTurnThatEndedBeforeTheFirstPollFinishes(t *testing.T) {
+	long := strings.Repeat(`and more\n`, 40)
+	for name, test := range map[string]struct{ marker, screen string }{
+		"marked reply":               {`^\* `, `> fix the bug\n* done\n❯ `},
+		"unmarked reply":             {"", `> fix the bug\n* done\n❯ `},
+		"prompt scrolled off screen": {`^\* `, `> fix the bug\n* done\n` + long + `❯ `},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, sess := launchShowing(t, test.marker, test.screen)
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				m.applyCmd(t, m.refreshCmd())
+				current, err := m.store.Get(sess.ID)
+				testenv.Must(t, err)
+				if current.Status == status.Finished {
+					return
+				}
+				if current.Status != status.Working {
+					t.Fatalf("status = %q with the reply on screen, want working until it settles", current.Status)
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the turn never settled to finished")
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		})
+	}
+}
+
+// Pi and Oh My Pi rest on finished, before their first turn as well as after.
+func TestLaunchRestingOnFinishedWaitsForItsPrompt(t *testing.T) {
+	m := buildModel(t)
+	tool := m.cfg.CLIs["ready-tool"]
+	tool.DefaultStatus = status.Finished
+	tool.ActivityCutoff = `(?ms)\A.*^❯`
+	m.cfg.CLIs["ready-tool"] = tool
+	engine, err := status.NewEngine(m.cfg)
+	testenv.Must(t, err)
+	m.poller.engine = engine
+	prompted := store.Session{Tool: "ready-tool", LaunchPrompt: "fix the bug"}
+	resumed := store.Session{Tool: "ready-tool", LastPrompt: "say where we left off"}
+	queued := store.Session{Tool: "ready-tool", PendingInputs: []string{"fix the bug"}}
+	for _, test := range []struct {
+		name, pane, want string
+		sess             store.Session
+	}{
+		{"splash", "Welcome\n❯ ", status.Starting, prompted},
+		{"prompt taken", "fix the bug\ndone\n❯ ", status.Working, prompted},
+		{"resumed reply", "fix the bug\ndone\n❯ ", status.Starting, resumed},
+		{"prompt still queued", "fix the bug\ndone\n❯ ", status.Starting, queued},
+	} {
+		if got := m.poller.holdLaunch(test.sess, test.pane, "", status.Finished, false); got != test.want {
+			t.Errorf("%s: status = %q, want %q", test.name, got, test.want)
+		}
+	}
+}
+
+// Cursor marks neither its prompts nor its replies.
+func TestLaunchOnAToolWithoutMarkersGoesByItsPrompt(t *testing.T) {
+	m := buildModel(t)
+	sess := store.Session{Tool: "ready-tool", LaunchPrompt: "fix the bug"}
+	for pane, want := range map[string]string{
+		"Welcome\n❯ ":                    status.Starting,
+		"Welcome\n❯ fix the bug":         status.Starting,
+		"Welcome\nfix the bug\ndone\n❯ ": status.Working,
+	} {
+		if got := m.poller.holdLaunch(sess, pane, "", status.Idle, false); got != want {
+			t.Errorf("pane %q: status = %q, want %q", pane, got, want)
+		}
+	}
+	sess.LaunchPrompt, sess.LastPrompt = "", "say where we left off"
+	if got := m.poller.holdLaunch(sess, "fix the bug\ndone\n❯ ", "", status.Idle, false); got != status.Starting {
+		t.Errorf("resumed reply: status = %q, want starting", got)
+	}
+	if got := m.poller.holdLaunch(sess, "long reply\n❯ ", "say where we left off", status.Idle, false); got != status.Working {
+		t.Errorf("prompt scrolled away: status = %q, want working", got)
+	}
+	if got := m.poller.holdLaunch(sess, "say where we left off\ndone\n❯ ", "", status.Idle, true); got != status.Starting {
+		t.Errorf("same prompt typed again: status = %q, want starting", got)
+	}
+}
+
+func TestResumedReplyIsNotTheTypedPromptsTurn(t *testing.T) {
+	m, sess := launchShowing(t, `^\* `, `> fix the bug\n* done\n❯ `)
+	sess.PendingInputs, sess.LaunchPrompt = []string{"say where we left off"}, ""
+	testenv.Must(t, m.store.Delete(sess.ID))
+	testenv.Must(t, m.store.CreateSession(sess))
+	m.applyCmd(t, m.refreshCmd())
+	current, err := m.store.Get(sess.ID)
+	testenv.Must(t, err)
+	if current.Status != status.Starting {
+		t.Fatalf("status = %q on the resumed conversation's reply, want starting", current.Status)
+	}
+}
+
+func TestTypedLaunchPromptGoesFromStartingToWorking(t *testing.T) {
+	m := buildModel(t)
+	testenv.Must(t, m.spawnSession("send-tool", "send-tool-abcd", t.TempDir(), "", "fix the bug", false, false))
+	sess := m.sessionRows()[0]
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m.applyCmd(t, m.refreshCmd())
+		current, err := m.store.Get(sess.ID)
+		testenv.Must(t, err)
+		if current.Status == status.Working {
+			break
+		}
+		if current.Status != status.Starting {
+			t.Fatalf("status = %q before the turn began, want starting", current.Status)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the typed prompt never read as working")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if pending := sessionPendingInputs(t, m, sess.ID); len(pending) != 0 {
+		t.Fatalf("working with the prompt still untyped: %q", pending)
+	}
 }
 
 // A prompt that never reaches the pane, because it scrolled out or the agent
@@ -2251,5 +2464,168 @@ func TestEmptyReflowStillExecutesGroupWork(t *testing.T) {
 	testenv.Must(t, runner.ReflowSessions(nil, func() { ran = true }))
 	if !ran {
 		t.Fatal("empty group work was skipped")
+	}
+}
+
+func TestBlockedSubscriberDoesNotNestQuietDeliveryErr(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	runner := New(Dependencies{}, Options{Interval: time.Hour})
+	started := make(chan struct{})
+	steps := make(chan Result)
+	results := runner.run(ctx, func() Result {
+		select {
+		case started <- struct{}{}:
+		case <-ctx.Done():
+			return Result{}
+		}
+		select {
+		case result := <-steps:
+			return result
+		case <-ctx.Done():
+			return Result{}
+		}
+	})
+	defer func() {
+		cancel()
+		for range results {
+		}
+	}()
+	orig := errors.New("delivery failed once")
+	for _, result := range []Result{
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 1}, DeliveryErr: orig}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 2}}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 3}}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 4}}},
+	} {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("runtime stopped stepping")
+		}
+		steps <- result
+		runner.RequestRefresh()
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("runtime stopped stepping")
+	}
+	result := <-results
+	if result.Snapshot.Agents.Count != 4 {
+		t.Fatalf("snapshot count = %d, want newest snapshot (4)", result.Snapshot.Agents.Count)
+	}
+	if result.Snapshot.DeliveryErr != orig {
+		t.Fatalf("DeliveryErr = %#v, want original unwrapped error %#v", result.Snapshot.DeliveryErr, orig)
+	}
+}
+
+func TestDeliveryFailureContinuesWithoutStaleReadAhead(t *testing.T) {
+	m := buildModel(t)
+	if err := m.spawnSession("collapsing-tool", "bravo", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn bravo: %v", err)
+	}
+	bravo, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	settledPane(t, m, bravo.ID, "❯")
+	for _, pending := range bravo.PendingInputs {
+		_, err = m.store.ClaimPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+		_, err = m.store.ConsumeClaimedPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+	}
+	msgID := queueMessage(t, m, bravo.ID, "stale task")
+	claimed, err := m.store.ClaimMessage(msgID, time.Now().Add(-inboxClaimGrace-time.Second))
+	testenv.Must(t, err)
+	if !claimed {
+		t.Fatal("failed to claim test message")
+	}
+	if err := m.spawnSession("quietchat", "charlie", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn charlie: %v", err)
+	}
+	var charlie store.Session
+	for _, s := range m.sessionRows() {
+		if s.ID != bravo.ID {
+			charlie = s
+			break
+		}
+	}
+	if charlie.ID == "" {
+		t.Fatal("charlie session not found")
+	}
+	// Clear charlie's default pending inputs so fresh capture depends solely on
+	// bravo's failed delivery invalidating readAhead.
+	for _, pending := range charlie.PendingInputs {
+		_, err = m.store.ClaimPendingInput(charlie.ID, pending)
+		testenv.Must(t, err)
+		_, err = m.store.ConsumeClaimedPendingInput(charlie.ID, pending)
+		testenv.Must(t, err)
+	}
+	const marker = "typed-after-delivery-failure"
+	prev := followDuringPoll
+	t.Cleanup(func() { followDuringPoll = prev })
+	followDuringPoll = func(p *Runner, row *store.Session, agentAlive, paneGone bool) error {
+		if row.ID == charlie.ID {
+			waitForPane(t, m, charlie.ID, marker)
+		}
+		return nil
+	}
+
+	result := m.poller.Step()
+	if result.Err != nil {
+		t.Fatalf("Step returned fatal err: %v", result.Err)
+	}
+	if len(result.Snapshot.Sessions) < 2 || result.Snapshot.Sessions[0].ID != bravo.ID {
+		t.Fatalf("pass order = %+v, want bravo (%s) before charlie (%s)", result.Snapshot.Sessions, bravo.ID, charlie.ID)
+	}
+	if result.Snapshot.DeliveryErr == nil || !strings.Contains(result.Snapshot.DeliveryErr.Error(), "dropped an unconfirmed message") {
+		t.Fatalf("DeliveryErr = %v, want dropped unconfirmed message error", result.Snapshot.DeliveryErr)
+	}
+	if !strings.Contains(result.Snapshot.PaneLines[charlie.ID], marker) {
+		t.Fatalf("charlie PaneLines = %q, want fresh capture containing %q after bravo delivery failure", result.Snapshot.PaneLines[charlie.ID], marker)
+	}
+}
+
+func TestSuccessfulInboxDeliveryInvalidatesAfterTurnObservation(t *testing.T) {
+	m := buildModel(t)
+	if err := m.spawnSession("collapsing-tool", "worker", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn worker: %v", err)
+	}
+	worker, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	settledPane(t, m, worker.ID, "❯")
+	for _, pending := range worker.PendingInputs {
+		_, err = m.store.ClaimPendingInput(worker.ID, pending)
+		testenv.Must(t, err)
+		_, err = m.store.ConsumeClaimedPendingInput(worker.ID, pending)
+		testenv.Must(t, err)
+	}
+	grace := quietEndGrace
+	quietEndGrace = 0
+	t.Cleanup(func() { quietEndGrace = grace })
+	if initRes := m.poller.Step(); initRes.Err != nil {
+		t.Fatalf("initial Step: %v", initRes.Err)
+	}
+	testenv.Must(t, m.store.RequestAfterTurn(worker.ID, store.AfterTurnArchive, time.Now()))
+	queueMessage(t, m, worker.ID, "keep working")
+
+	result := m.poller.Step()
+	if result.Err != nil {
+		t.Fatalf("Step returned fatal err: %v", result.Err)
+	}
+	if result.Snapshot.DeliveryErr != nil {
+		t.Fatalf("DeliveryErr = %v, want nil", result.Snapshot.DeliveryErr)
+	}
+	queued, err := m.store.QueuedCount(worker.ID)
+	testenv.Must(t, err)
+	if queued != 0 {
+		t.Fatalf("queued messages = %d, want 0 after delivery", queued)
+	}
+	stored, err := m.store.Get(worker.ID)
+	testenv.Must(t, err)
+	if stored.Status != status.Working || result.Snapshot.Sessions[0].Status != status.Working {
+		t.Fatalf("status = stored %q / snapshot %q, want working", stored.Status, result.Snapshot.Sessions[0].Status)
+	}
+	if slices.Contains(result.Snapshot.TurnsEnded, worker.ID) {
+		t.Fatalf("TurnsEnded = %v, want successful inbox delivery to suppress after-turn end", result.Snapshot.TurnsEnded)
 	}
 }

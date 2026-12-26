@@ -3,6 +3,7 @@ package rail
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
@@ -21,10 +22,16 @@ type renderer struct {
 	// stored session. It is never read again, so a renderer is good for the
 	// one frame Render builds it for.
 	listed map[string][]Session
+	now    time.Time
 }
 
 func (m Model) Render(ctx RenderContext, previous Frame) Frame {
+	return m.renderAt(ctx, previous, time.Now())
+}
+
+func (m Model) renderAt(ctx RenderContext, previous Frame, now time.Time) Frame {
 	r := renderer{
+		now:      now,
 		model:    m,
 		ctx:      ctx,
 		palette:  newPalette(ctx.Theme),
@@ -408,7 +415,7 @@ func (r renderer) slotContinues(index, slot int) bool {
 }
 
 func (r renderer) rowHandle(row treeRow, selected bool) string {
-	if row.isRoot() || row.host != "" || r.renaming(row) || r.ctx.MouseDisabled {
+	if row.isRoot() || row.host != "" && row.kind != ConnectionRow || r.renaming(row) || r.ctx.MouseDisabled {
 		return ""
 	}
 	style := lipgloss.NewStyle().Foreground(colorOf(r.palette.restingMark()))
@@ -453,6 +460,12 @@ func (r renderer) renderSession(row treeRow, selected bool, width int, pad, guid
 	}
 	lead := pad + guides + r.sessionGlyph(session) + " "
 	handle := r.rowHandle(row, selected)
+	// Archived rows are all drawn as dead, so dimming them would grey the whole view.
+	if session.Status == "dead" && session.Pending == "" && !session.Archived && !selected {
+		dim := r.ctx.Theme.Subtle
+		r.ctx.Theme.Accent, r.ctx.Theme.Dim, r.palette.theme.Errored = dim, dim, dim
+		nameStyle, r.palette.muted = r.palette.subtle, r.palette.subtle
+	}
 	icon := r.ctx.AgentIcons[session.Tool]
 	if icon != "" {
 		icon = r.palette.muted.Render(icon) + " "
@@ -502,7 +515,7 @@ func (r renderer) renderSession(row treeRow, selected bool, width int, pad, guid
 	}
 	// A remote snapshot carries no times.
 	if !activity.IsZero() {
-		meta += metaStyle.Render(" · " + relSince(activity) + elsewhere)
+		meta += metaStyle.Render(" · " + relSinceAt(activity, r.now) + elsewhere)
 	}
 	if r.ctx.ComfortableRows {
 		indent := pad + trail + "  " + strings.Repeat(" ", ansi.StringWidth(handle+icon))

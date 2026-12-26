@@ -43,9 +43,10 @@ Under `internal/`:
 - `ui/presentation`: pure text helpers shared by `ui` and its feature packages.
 - `ui/surface`: the surface stack's contract, a leaf a feature package implements to put its own screen on the root's stack. `ui/help`, `ui/review`, `ui/notices`, `ui/onboarding`, `ui/connections`, `ui/settings`, `ui/dialogs`, `ui/geometry`, `ui/focus`, `ui/spawn` and `ui/quick` do. See [Decisions](#decisions).
 - `store`: SQLite state: sessions, groups, settings, inbox, tasks, reservations.
+- `sqliteuri` builds read-only file URIs for both the profile and agent session databases.
 - `tmux`: the `Driver` on the dedicated socket, the control-mode client, bindings, attach.
 - `status`: classifies pane output into agent states.
-- `config`: built-in tool definitions and CLI install.
+- `config`: built-in CLI and tool definitions, and CLI install.
 - `catalog`: asks each agent CLI for its models, efforts and profiles. `catalog/value`: what it answered.
 - `launch`: builds the shell command and environment for a managed session.
 - `agentsession`, `conversation`, `sessionreport`: find and track the conversation an agent is on.

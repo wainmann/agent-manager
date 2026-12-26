@@ -11,12 +11,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/YoanWai/agent-manager/internal/catalog/value"
 )
@@ -39,7 +43,7 @@ func Default(models []Model) (Model, bool) { return value.Default(models) }
 // opencode reading its provider catalogs, the slowest, took about 20s.
 const fetchTimeout = 45 * time.Second
 
-var readers = map[string]func(ctx context.Context, command, dir string) (Catalog, error){
+var readers = map[string]func(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error){
 	"antigravity": readAntigravity,
 	"claude":      readClaude,
 	"codex":       readCodex,
@@ -51,25 +55,26 @@ var readers = map[string]func(ctx context.Context, command, dir string) (Catalog
 	"hermes":      readHermes,
 }
 
-// Fetch starts command in dir and asks it over the interface named kind.
-func Fetch(ctx context.Context, kind, command, dir string) (Catalog, error) {
+// Fetch starts command in dir, with an environment profile's vars over the
+// process's own, and asks it over the interface named kind.
+func Fetch(ctx context.Context, kind, command, dir string, vars map[string]string) (Catalog, error) {
 	read, ok := readers[kind]
 	if !ok {
 		return Catalog{}, fmt.Errorf("no catalog reader named %q", kind)
 	}
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
-	cat, err := read(ctx, command, dir)
+	cat, err := read(ctx, command, dir, vars)
 	if errors.Is(err, context.DeadlineExceeded) {
 		return Catalog{}, fmt.Errorf("no answer within %s", fetchTimeout)
 	}
-	return cat, err
+	return cat, hideValues(err, vars)
 }
 
 // printedRows runs command to its end and returns the lines row matches. The
 // other lines are what it said, which name the failure when it exits nonzero.
-func printedRows(ctx context.Context, command, dir string, row *regexp.Regexp) ([]string, error) {
-	proc, err := start(command, dir, true)
+func printedRows(ctx context.Context, command, dir string, vars map[string]string, row *regexp.Regexp) ([]string, error) {
+	proc, err := start(command, dir, true, vars)
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +99,48 @@ func printedRows(ctx context.Context, command, dir string, row *regexp.Regexp) (
 			}
 		}
 	}
+}
+
+// hiddenLength is the shortest value hideValues takes for a secret; a shorter
+// one, such as "1" or "true", would garble the reason.
+const hiddenLength = 8
+
+// hideValues puts a profile variable's name where err holds its value, as a
+// CLI may print a token it was refused with. It also looks for the value
+// quoted, line by line, and with its lines joined the way printedRows joins
+// what was said.
+func hideValues(err error, vars map[string]string) error {
+	if err == nil {
+		return nil
+	}
+	names := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		value := vars[name]
+		quoted := strconv.Quote(value)
+		lines := strings.Split(value, "\n")
+		var said []string
+		for _, line := range lines {
+			if line = strings.TrimSpace(line); line != "" {
+				said = append(said, line)
+			}
+		}
+		for _, form := range append(lines, value, quoted[1:len(quoted)-1], strings.Join(said, " ")) {
+			if form = strings.TrimSpace(form); utf8.RuneCountInString(form) >= hiddenLength {
+				names[form] = "$" + name
+			}
+		}
+	}
+	// The longest goes first, so a value that starts with another is hidden whole.
+	forms := slices.SortedFunc(maps.Keys(names), func(a, b string) int { return len(b) - len(a) })
+	var pairs []string
+	for _, form := range forms {
+		pairs = append(pairs, form, names[form])
+	}
+	text := err.Error()
+	if hidden := strings.NewReplacer(pairs...).Replace(text); hidden != text {
+		return errors.New(hidden)
+	}
+	return err
 }
 
 // process runs in a group of its own, so the servers and MCP children it
@@ -129,19 +176,24 @@ func StopAll() {
 }
 
 // start reads a server's stderr too, since it may announce its address there.
-func start(command, dir string, server bool, env ...string) (*process, error) {
+func start(command, dir string, server bool, vars map[string]string, probe ...string) (*process, error) {
 	fields := strings.Fields(command)
 	if len(fields) == 0 {
 		return nil, errors.New("empty catalog command")
 	}
-	return startArgs(fields[0], fields[1:], dir, server, env...)
+	return startArgs(fields[0], fields[1:], dir, server, vars, probe...)
 }
 
-// startArgs is start for a program path that may itself hold a space.
-func startArgs(name string, args []string, dir string, server bool, env ...string) (*process, error) {
+// startArgs is start for a program path that may itself hold a space. probe
+// goes last, so a profile cannot replace what the reader itself sets.
+func startArgs(name string, args []string, dir string, server bool, vars map[string]string, probe ...string) (*process, error) {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = os.Environ()
+	for _, key := range slices.Sorted(maps.Keys(vars)) {
+		cmd.Env = append(cmd.Env, key+"="+vars[key])
+	}
+	cmd.Env = append(cmd.Env, probe...)
 	prepareTree(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -214,17 +266,24 @@ func (p *process) stop() {
 		close(p.quit)
 		_ = p.stdin.Close()
 		p.tree.term()
-		select {
-		case <-p.exited:
-		case <-time.After(2 * time.Second):
-		}
+		p.awaitExit()
 		// Whether or not the server went, a child it left can still be
 		// running, so the whole tree ends here.
 		p.tree.close()
+		// The kill returns before the process is gone.
+		p.awaitExit()
 		running.Lock()
 		delete(running.procs, p)
 		running.Unlock()
 	})
+}
+
+// awaitExit is bounded, since a child that left the tree can hold stdout open.
+func (p *process) awaitExit() {
+	select {
+	case <-p.exited:
+	case <-time.After(2 * time.Second):
+	}
 }
 
 // secret keeps other local processes off a server this package starts.

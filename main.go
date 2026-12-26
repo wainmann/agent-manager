@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -25,10 +26,11 @@ import (
 	"github.com/YoanWai/agent-manager/internal/mcpserver"
 	"github.com/YoanWai/agent-manager/internal/notify"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
-	"github.com/YoanWai/agent-manager/internal/systheme"
+	"github.com/YoanWai/agent-manager/internal/stderrlog"
 	"github.com/YoanWai/agent-manager/internal/termseq"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/YoanWai/agent-manager/internal/ui"
+	uiterminal "github.com/YoanWai/agent-manager/internal/ui/terminal"
 	"github.com/YoanWai/agent-manager/internal/update"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/term"
@@ -352,6 +354,29 @@ func programFilter(_ tea.Model, msg tea.Msg) tea.Msg {
 	return ui.ReadColorScheme(ui.ReadExtendedKey(msg))
 }
 
+// runProgram keeps stderr in a log while the program draws. A stderr the user
+// already redirected paints nothing, so it stays where they sent it.
+func runProgram(program *tea.Program, dir string) (final tea.Model, resultErr error) {
+	if !term.IsTerminal(os.Stderr.Fd()) {
+		return program.Run()
+	}
+	logPath := filepath.Join(dir, stderrlog.FileName)
+	terminal, restore, err := stderrlog.Redirect(logPath)
+	if err != nil {
+		return nil, fmt.Errorf("open the stderr log: %w", err)
+	}
+	uiterminal.Stderr = terminal
+	defer func() {
+		uiterminal.Stderr = nil
+		resultErr = errors.Join(resultErr, restore())
+	}()
+	final, err = program.Run()
+	if err != nil {
+		err = fmt.Errorf("%w; its stderr output is in %s", err, logPath)
+	}
+	return final, err
+}
+
 func run(reporter *crashreport.Reporter) (resultErr error) {
 	dir, err := config.Dir()
 	if err != nil {
@@ -380,22 +405,20 @@ func run(reporter *crashreport.Reporter) (resultErr error) {
 		return err
 	}
 
-	// Mouse reporting claims the wheel for the app, so a notch neither
-	// scrolls the host's scrollback out from under the manager nor arrives
-	// as an arrow key that walks the session cursor. Alternate scroll is
-	// cleared too: a crashed earlier run can leave it set.
+	// The model claims mouse reporting after startup sampling. Clear
+	// alternate scroll as well: a crashed earlier run can leave it set.
+	model.PrepareTerminal()
+	input, relay := inputOption(model)
 	program := tea.NewProgram(crashModel{Model: model, reporter: reporter},
 		tea.WithAltScreen(),
 		tea.WithFPS(120),
-		tea.WithMouseCellMotion(),
 		tea.WithOutput(model.CursorOutput(os.Stdout)),
 		tea.WithFilter(programFilter),
-		inputOption(),
+		input,
 	)
 	if err := ui.DisableAlternateScroll(); err != nil {
 		return err
 	}
-	ui.SetHostPalette(systheme.QueryPalette())
 	if err := ui.EnableColorSchemeReports(); err != nil {
 		return err
 	}
@@ -403,8 +426,12 @@ func run(reporter *crashreport.Reporter) (resultErr error) {
 	// the manager runs, so window padding outside the cell grid matches the
 	// frame. Under a hosting tmux they stay the session's own.
 	ui.EnableTerminalPassthrough()
-	ui.SyncTerminalColors()
 	ctx, cancel := context.WithCancel(context.Background())
+	if relay != nil {
+		go relay(ctx, program.Send)
+	} else {
+		model.SyncInitialTerminalColors()
+	}
 	done := model.StartPoller(ctx, program.Send)
 	var stopOnce sync.Once
 	stopRuntime := func() {
@@ -421,7 +448,7 @@ func run(reporter *crashreport.Reporter) (resultErr error) {
 		})
 	}
 	defer stopRuntime()
-	final, runErr := program.Run()
+	final, runErr := runProgram(program, dir)
 	if errors.Is(runErr, tea.ErrProgramPanic) {
 		reporter.Capture()
 	}
@@ -429,12 +456,15 @@ func run(reporter *crashreport.Reporter) (resultErr error) {
 		final = wrapped.Model
 	}
 	catalog.StopAll()
-	ui.ResetTerminalColors()
+	model.RestoreTerminalColors()
 	ui.ResetPointer()
 	runErr = errors.Join(runErr, ui.DisableColorSchemeReports())
 	stopRuntime()
 	if abandoned := model.AbandonedEffects(); len(abandoned) > 0 && runErr == nil {
 		runErr = fmt.Errorf("quit before these finished, so check their result: %s", strings.Join(abandoned, "; "))
+	}
+	if failed := model.QuitSettingsErrors(); len(failed) > 0 {
+		runErr = errors.Join(runErr, fmt.Errorf("saving Settings on the way out: %s", strings.Join(failed, "; ")))
 	}
 	if runErr == nil {
 		if finished, ok := final.(*ui.Model); ok && finished.RestartPath() != "" {

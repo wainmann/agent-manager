@@ -4,27 +4,39 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/store"
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // fetchFake runs the reader kind against the stand-in CLI named fake.
-func fetchFake(t *testing.T, kind, fake string) (Catalog, error) {
+func fetchFake(t *testing.T, kind, fake string, args ...string) (Catalog, error) {
+	t.Helper()
+	return fetchUnder(t, kind, fake, nil, args...)
+}
+
+// fetchUnder names the fake in the profile alone: a reader that drops the
+// profile starts the one the process names, which exits.
+func fetchUnder(t *testing.T, kind, fake string, vars map[string]string, args ...string) (Catalog, error) {
 	t.Helper()
 	testdata, err := filepath.Abs("testdata")
 	testenv.Must(t, err)
-	t.Setenv("CATALOG_TESTDATA", testdata)
-	t.Setenv("CATALOG_FAKE", fake)
-	return Fetch(context.Background(), kind, os.Args[0], t.TempDir())
+	t.Setenv("CATALOG_FAKE", "exit")
+	profile := map[string]string{"CATALOG_FAKE": fake, "CATALOG_TESTDATA": testdata, "HERMES_DASHBOARD_SESSION_TOKEN": "wrong"}
+	maps.Copy(profile, vars)
+	return Fetch(context.Background(), kind, strings.Join(append([]string{os.Args[0]}, args...), " "), t.TempDir(), profile)
 }
 
 func TestReadersTakeEveryValueFromTheCLI(t *testing.T) {
@@ -105,6 +117,8 @@ func TestReadersTakeEveryValueFromTheCLI(t *testing.T) {
 // Hermes lists models per provider, says which reason without naming the
 // levels, and scopes the list to each profile.
 func TestHermesReadsProfilesAndTypedEfforts(t *testing.T) {
+	probes := t.TempDir()
+	t.Setenv("CATALOG_HERMES_PROBES", probes)
 	got, err := fetchFake(t, "hermes", "hermes")
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
@@ -124,17 +138,51 @@ func TestHermesReadsProfilesAndTypedEfforts(t *testing.T) {
 	if key := got.Models[3].Key(); key != "xai-oauth:grok-4.6" {
 		t.Fatalf("key = %q", key)
 	}
-	scoped, err := fetchFake(t, "hermes", "hermes-work")
-	if err != nil {
-		t.Fatalf("Fetch: %v", err)
+	if _, err := os.Stat(filepath.Join(probes, "default")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected second probe: %v", err)
 	}
 	work := []Model{
 		{ID: "claude-fable-5.1", Provider: "anthropic", Label: "Anthropic", EffortTyped: true},
 		{ID: "claude-fable-5", Provider: "anthropic", Label: "Anthropic", EffortTyped: true},
 		{ID: "claude-opus-5", Provider: "anthropic", Label: "Anthropic", EffortTyped: true, Default: true},
 	}
-	if len(scoped.Profiles) != 2 || !reflect.DeepEqual(scoped.Profiles[1], Profile{Name: "work", Detail: "claude-opus-5 · anthropic", Models: work}) {
-		t.Fatalf("profiles =\n%s", dump(scoped))
+	want.Profiles = append(want.Profiles, Profile{Name: "work", Detail: "claude-opus-5 · anthropic", Models: work})
+	full, err := fetchFake(t, "hermes", "hermes-full")
+	if err != nil || !reflect.DeepEqual(full, want) {
+		t.Fatalf("Fetch: %v\ncatalog =\n%s\nwant\n%s", err, dump(full), dump(want))
+	}
+	if _, err := os.Stat(filepath.Join(probes, "default")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected second probe for a complete profile list: %v", err)
+	}
+	want.Models = work
+	scoped, err := fetchFake(t, "hermes", "hermes-work", "serve", "--skip-build", "--port", "0", "--isolated")
+	if err != nil || !reflect.DeepEqual(scoped, want) {
+		t.Fatalf("Fetch: %v\ncatalog =\n%s\nwant\n%s", err, dump(scoped), dump(want))
+	}
+}
+
+func TestHermesDefaultProbeFailureReturnsNoCatalogAndStopsBothProbes(t *testing.T) {
+	probes := t.TempDir()
+	t.Setenv("CATALOG_HERMES_PROBES", probes)
+	got, err := fetchFake(t, "hermes", "hermes-default-probe-fails", "serve", "--skip-build", "--port", "0", "--isolated")
+	if err == nil || !strings.Contains(err.Error(), "list Hermes profiles from default probe: GET /api/profiles: 503") || !reflect.DeepEqual(got, Catalog{}) {
+		t.Fatalf("Fetch = %+v, %v", got, err)
+	}
+	for _, name := range []string{"active", "default"} {
+		raw, err := os.ReadFile(filepath.Join(probes, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pid, err := strconv.Atoi(string(raw))
+		if err != nil {
+			t.Fatalf("%s probe pid %q is invalid: %v", name, raw, err)
+		}
+		for deadline := time.Now().Add(2 * time.Second); processAlive(pid); {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s probe pid %d (%q) still alive after Fetch returned", name, pid, raw)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 	}
 }
 
@@ -169,6 +217,16 @@ func TestAntigravityFoldsLevelsIntoEfforts(t *testing.T) {
 	if want := (Catalog{Models: models(true)}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("catalog with a saved model =\n%s\nwant\n%s", dump(got), dump(want))
 	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	got, err = fetchUnder(t, "antigravity", "antigravity", map[string]string{"HOME": home, "USERPROFILE": home})
+	if want := (Catalog{Models: models(true)}); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("catalog under a profile's home: %v\n%s\nwant\n%s", err, dump(got), dump(want))
+	}
+	got, err = fetchFake(t, "antigravity", "antigravity")
+	if want := (Catalog{Models: models(false)}); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("catalog back in the manager's home: %v\n%s\nwant\n%s", err, dump(got), dump(want))
+	}
 }
 
 // Business accounts list Claude at four levels, max among them.
@@ -189,6 +247,32 @@ func TestOpencodeIsAskedAgainWhileItsServerSettles(t *testing.T) {
 	}
 }
 
+// A launch exports a config into its session. A list asked for from inside
+// that session is for another one, which starts with what the user's shell has.
+func TestOpencodeIsAskedWithoutTheCallersOwnSessionConfig(t *testing.T) {
+	const both = "OPENCODE_CONFIG OPENCODE_CONFIG_CONTENT"
+	t.Setenv("OPENCODE_CONFIG", "mine")
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "mine")
+	t.Setenv("AGENT_MANAGER_USER_OPENCODE_CONFIG_CONTENT", "")
+	for _, tc := range []struct {
+		name, exported, shells string
+		profile                map[string]string
+		want                   []Model
+	}{
+		{"from a shell", "", "", nil, []Model{{ID: "file/mine"}, {ID: "inline/mine"}}},
+		{"from a session", both, "", nil, nil},
+		{"from a session, with a file in the shell", both, "theirs", nil, []Model{{ID: "file/theirs"}}},
+		{"from a session, under a profile", both, "theirs", map[string]string{"OPENCODE_CONFIG": "work"}, []Model{{ID: "file/work"}}},
+	} {
+		t.Setenv("AGENT_MANAGER_ENV_KEYS", tc.exported)
+		t.Setenv("AGENT_MANAGER_USER_OPENCODE_CONFIG", tc.shells)
+		cat, err := fetchUnder(t, "opencode", "opencode-config", tc.profile)
+		if err != nil || !reflect.DeepEqual(cat.Models, tc.want) {
+			t.Errorf("%s: %+v, %v; want %+v", tc.name, cat.Models, err, tc.want)
+		}
+	}
+}
+
 func TestAReaderThatFailsSaysWhy(t *testing.T) {
 	if _, err := fetchFake(t, "claude", "claude-refuses"); err == nil || !strings.Contains(err.Error(), "Not logged in") {
 		t.Fatalf("refusal err = %v", err)
@@ -205,8 +289,23 @@ func TestAReaderThatFailsSaysWhy(t *testing.T) {
 	if _, err := fetchFake(t, "codex", "exit"); err == nil || !strings.Contains(err.Error(), "exited before answering") {
 		t.Fatalf("exit err = %v", err)
 	}
-	if _, err := Fetch(context.Background(), "nope", "true", t.TempDir()); err == nil {
+	if _, err := Fetch(context.Background(), "nope", "true", t.TempDir(), nil); err == nil {
 		t.Fatal("an unknown reader answered")
+	}
+}
+
+func TestAReasonNamesAVariableInsteadOfItsValue(t *testing.T) {
+	_, err := fetchUnder(t, "opencode", "leaks", map[string]string{
+		"CATALOG_TOKEN": "sk-first-line\n  sk-\"second\"-line",
+		"CATALOG_SHORT": "sk-first",
+		"CATALOG_FLAG":  "true",
+	})
+	if want := "exit status 1: refused $CATALOG_TOKEN as true for this account, $CATALOG_SHORT too"; err == nil || err.Error() != want {
+		t.Fatalf("err = %v\nwant  %s", err, want)
+	}
+	_, err = fetchUnder(t, "opencode", "leaks", map[string]string{"CATALOG_TOKEN": "sk-ab\n\n  sk-cd"})
+	if want := "exit status 1: refused $CATALOG_TOKEN as"; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("err = %v\nwant  %s", err, want)
 	}
 }
 
@@ -217,9 +316,9 @@ func TestRefreshRefusesACLIOlderThanItsMinimum(t *testing.T) {
 	testenv.Must(t, err)
 	t.Setenv("CATALOG_TESTDATA", testdata)
 	t.Setenv("CATALOG_FAKE", "pi-0.84.2")
-	tool := config.Tool{Command: os.Args[0], Catalog: "pi", CatalogCommand: os.Args[0], MinimumVersion: "0.84.3"}
+	tool := config.CLI{Command: os.Args[0], Catalog: "pi", CatalogCommand: os.Args[0], MinimumVersion: "0.84.3"}
 
-	_, err = Refresh(context.Background(), t.TempDir(), "pi", tool)
+	_, err = Refresh(context.Background(), t.TempDir(), "pi", tool, store.EnvProfile{})
 	var outdated config.OutdatedToolError
 	if !errors.As(err, &outdated) || outdated.Installed != "0.84.2" {
 		t.Fatalf("err = %v, want pi 0.84.2 refused", err)
@@ -234,10 +333,10 @@ func TestLoadRefusesAnOlderCLIBeforeTheKeptAnswer(t *testing.T) {
 	t.Setenv("CATALOG_TESTDATA", testdata)
 	t.Setenv("CATALOG_FAKE", "pi-0.84.2")
 	dir := t.TempDir()
-	tool := config.Tool{Command: os.Args[0], Catalog: "pi", CatalogCommand: os.Args[0], MinimumVersion: "0.84.3"}
-	testenv.Must(t, Keep(dir, "pi", tool, Catalog{Models: []Model{{ID: "kept"}}}))
+	tool := config.CLI{Command: os.Args[0], Catalog: "pi", CatalogCommand: os.Args[0], MinimumVersion: "0.84.3"}
+	testenv.Must(t, Keep(dir, "pi", tool, store.EnvProfile{}, Catalog{Models: []Model{{ID: "kept"}}}))
 
-	_, err = Load(context.Background(), dir, "pi", tool)
+	_, err = Load(context.Background(), dir, "pi", tool, store.EnvProfile{})
 	var outdated config.OutdatedToolError
 	if !errors.As(err, &outdated) || outdated.Installed != "0.84.2" {
 		t.Fatalf("err = %v, want the kept answer refused", err)
@@ -250,21 +349,14 @@ func TestStopAllEndsACLIMidAnswer(t *testing.T) {
 	t.Setenv("CATALOG_FAKE", "silent")
 	done := make(chan error, 1)
 	go func() {
-		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir())
+		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir(), nil)
 		done <- err
 	}()
-	var pid int
-	if !testenv.WaitFor(10*time.Second, func() bool {
-		running.Lock()
-		defer running.Unlock()
-		for proc := range running.procs {
-			pid = proc.cmd.Process.Pid
-		}
-		return pid != 0
-	}) {
-		t.Fatal("the CLI never started")
-	}
+	pid := waitRunningPid(t)
 	StopAll()
+	if processAlive(pid) {
+		t.Fatalf("process %d outlived StopAll", pid)
+	}
 	select {
 	case err := <-done:
 		if err == nil {
@@ -272,9 +364,6 @@ func TestStopAllEndsACLIMidAnswer(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Fetch still waits on a stopped CLI")
-	}
-	if processAlive(pid) {
-		t.Fatalf("process %d outlived StopAll", pid)
 	}
 }
 
@@ -287,11 +376,14 @@ func TestStopAllKillsAChildThatIgnoresTheStop(t *testing.T) {
 	t.Setenv("CATALOG_CHILD_PID", pidFile)
 	done := make(chan error, 1)
 	go func() {
-		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir())
+		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir(), nil)
 		done <- err
 	}()
-	child := waitPid(t, pidFile)
+	child, server := waitPid(t, pidFile), waitRunningPid(t)
 	StopAll()
+	if processAlive(server) {
+		t.Fatalf("server %d outlived StopAll", server)
+	}
 	<-done
 	if !testenv.WaitFor(2*time.Second, func() bool { return !processAlive(child) }) {
 		t.Fatalf("child %d outlived StopAll", child)
@@ -306,7 +398,7 @@ func TestStopAllKillsAChildItsServerLeftBehind(t *testing.T) {
 	t.Setenv("CATALOG_CHILD_PID", pidFile)
 	done := make(chan error, 1)
 	go func() {
-		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir())
+		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir(), nil)
 		done <- err
 	}()
 	child := waitPid(t, pidFile)
@@ -315,6 +407,23 @@ func TestStopAllKillsAChildItsServerLeftBehind(t *testing.T) {
 	if !testenv.WaitFor(2*time.Second, func() bool { return !processAlive(child) }) {
 		t.Fatalf("child %d outlived StopAll", child)
 	}
+}
+
+// waitRunningPid returns the pid of the CLI a Fetch started.
+func waitRunningPid(t *testing.T) int {
+	t.Helper()
+	var pid int
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		running.Lock()
+		defer running.Unlock()
+		for proc := range running.procs {
+			pid = proc.cmd.Process.Pid
+		}
+		return pid != 0
+	}) {
+		t.Fatal("the CLI never started")
+	}
+	return pid
 }
 
 // waitPid reads the pid a fake publishes at path once it is there.
@@ -343,15 +452,15 @@ func TestCachedAnswersAgeAndFollowTheBinary(t *testing.T) {
 	t.Setenv("CATALOG_TESTDATA", testdata)
 	t.Setenv("CATALOG_FAKE", "acp-gemini")
 	configDir := t.TempDir()
-	tool := config.Tool{Catalog: "acp", CatalogCommand: os.Args[0]}
-	if _, _, ok := Cached(configDir, "gemini", tool); ok {
+	tool := config.CLI{Catalog: "acp", CatalogCommand: os.Args[0]}
+	if _, _, ok := Cached(configDir, "gemini", tool, store.EnvProfile{}); ok {
 		t.Fatal("a cache before any answer")
 	}
-	cat, err := Load(context.Background(), configDir, "gemini", tool)
+	cat, err := Load(context.Background(), configDir, "gemini", tool, store.EnvProfile{})
 	if err != nil || len(cat.Models) != 3 {
 		t.Fatalf("Load = %+v, %v", cat, err)
 	}
-	if got, fresh, ok := Cached(configDir, "gemini", tool); !ok || !fresh || !reflect.DeepEqual(got, cat) {
+	if got, fresh, ok := Cached(configDir, "gemini", tool, store.EnvProfile{}); !ok || !fresh || !reflect.DeepEqual(got, cat) {
 		t.Fatalf("Cached = %+v fresh=%v ok=%v", got, fresh, ok)
 	}
 	path := filepath.Join(configDir, "catalogs", "gemini.json")
@@ -366,12 +475,78 @@ func TestCachedAnswersAgeAndFollowTheBinary(t *testing.T) {
 		testenv.Must(t, os.WriteFile(path, raw, 0o644))
 	}
 	rewrite(func(entry *cached) { entry.ReadAt = time.Now().Add(-freshFor - time.Minute) })
-	if _, fresh, ok := Cached(configDir, "gemini", tool); !ok || fresh {
+	if _, fresh, ok := Cached(configDir, "gemini", tool, store.EnvProfile{}); !ok || fresh {
 		t.Fatalf("an old answer reads fresh=%v ok=%v", fresh, ok)
 	}
 	rewrite(func(entry *cached) { entry.ReadAt = time.Now(); entry.Binary = "an older build" })
-	if _, fresh, _ := Cached(configDir, "gemini", tool); fresh {
+	if _, fresh, _ := Cached(configDir, "gemini", tool, store.EnvProfile{}); fresh {
 		t.Fatal("an answer from another binary reads fresh")
+	}
+	// What the release before environments kept is still used.
+	raw, err := json.Marshal(map[string]any{"read_at": time.Now(), "binary": binaryStamp(tool.CatalogCommand), "catalog": cat})
+	testenv.Must(t, err)
+	testenv.Must(t, os.WriteFile(path, raw, 0o644))
+	if got, fresh, ok := Cached(configDir, "gemini", tool, store.EnvProfile{}); !ok || !fresh || !reflect.DeepEqual(got, cat) {
+		t.Fatalf("an earlier release's answer = %+v fresh=%v ok=%v", got, fresh, ok)
+	}
+}
+
+func TestCachedAnswersAreKeptPerEnvironment(t *testing.T) {
+	configDir := t.TempDir()
+	tool := config.CLI{Catalog: "acp", CatalogCommand: os.Args[0]}
+	const secret = "sk-very-secret"
+	profile := func(name string) store.EnvProfile {
+		env := store.EnvProfile{Name: name}
+		if name != "" {
+			env.Vars = map[string]string{"TOKEN": secret, "HOST": "a"}
+		}
+		return env
+	}
+	names := []string{"", "work", "Work", "a/b", "../x", "a:b", "a\\b"}
+	for _, name := range names {
+		testenv.Must(t, Keep(configDir, "gemini", tool, profile(name), Catalog{Models: []Model{{ID: "for " + name}}}))
+	}
+	for _, name := range names {
+		if cat, fresh, ok := Cached(configDir, "gemini", tool, profile(name)); !ok || !fresh || cat.Models[0].ID != "for "+name {
+			t.Fatalf("%q reads back %+v fresh=%v ok=%v", name, cat, fresh, ok)
+		}
+	}
+	seen := map[string]bool{}
+	testenv.Must(t, filepath.WalkDir(configDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if filepath.Dir(path) != filepath.Join(configDir, "catalogs") {
+			t.Errorf("%s is outside catalogs", path)
+		}
+		seen[strings.ToLower(entry.Name())] = true
+		raw, err := os.ReadFile(path)
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("%s holds a variable's value", path)
+		}
+		info, statErr := entry.Info()
+		testenv.Must(t, statErr)
+		want := fs.FileMode(0o600)
+		if entry.Name() == "gemini.json" {
+			want = 0o644
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm() != want {
+			t.Errorf("%s has mode %v, want %v", path, info.Mode().Perm(), want)
+		}
+		return err
+	}))
+	if len(seen) != len(names) {
+		t.Fatalf("%d files for %d environments: %v", len(seen), len(names), seen)
+	}
+	for edit, vars := range map[string]map[string]string{
+		"a changed value":    {"TOKEN": secret, "HOST": "b"},
+		"an added variable":  {"TOKEN": secret, "HOST": "a", "MORE": ""},
+		"a removed variable": {"TOKEN": secret},
+		"a moved boundary":   {"TOKEN": secret, "HOSTa": ""},
+	} {
+		if _, _, ok := Cached(configDir, "gemini", tool, store.EnvProfile{Name: "work", Vars: vars}); ok {
+			t.Errorf("the answer is still offered after %s", edit)
+		}
 	}
 }
 

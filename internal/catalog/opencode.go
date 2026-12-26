@@ -2,8 +2,12 @@ package catalog
 
 import (
 	"context"
+	"maps"
+	"os"
 	"regexp"
 	"strings"
+
+	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
 // opencodeModel is one row of `opencode models`: provider/model, the form
@@ -17,17 +21,31 @@ const opencodeSettling = "did not finish activating"
 const opencodeAsks = 3
 
 // `opencode models` names no default and no labels, so the picker shows ids.
-func readOpencode(ctx context.Context, command, dir string) (Catalog, error) {
+func readOpencode(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error) {
+	vars = forNextSession(vars)
 	for ask := 1; ; ask++ {
-		cat, err := askOpencode(ctx, command, dir)
+		cat, err := askOpencode(ctx, command, dir, vars)
 		if err == nil || ask == opencodeAsks || !strings.Contains(err.Error(), opencodeSettling) {
 			return cat, err
 		}
 	}
 }
 
-func askOpencode(ctx context.Context, command, dir string) (Catalog, error) {
-	ids, err := printedRows(ctx, command, dir, opencodeModel)
+// forNextSession hides the config of the session this process runs in, if
+// any, since the session the list is for launches without it.
+func forNextSession(vars map[string]string) map[string]string {
+	next := map[string]string{}
+	for _, name := range []string{"OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"} {
+		if os.Getenv(name) != "" {
+			next[name] = tmux.UserEnv(name)
+		}
+	}
+	maps.Copy(next, vars)
+	return next
+}
+
+func askOpencode(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error) {
+	ids, err := printedRows(ctx, command, dir, vars, opencodeModel)
 	if err != nil {
 		return Catalog{}, err
 	}

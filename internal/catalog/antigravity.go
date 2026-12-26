@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -22,12 +25,12 @@ var antigravityLevel = regexp.MustCompile(`^(.+) \((Low|Medium|High|Max)\)$`)
 
 // readAntigravity folds the levels of a model into its efforts, so the
 // picker offers one model and its levels apart, as for every other CLI.
-func readAntigravity(ctx context.Context, command, dir string) (Catalog, error) {
-	saved, err := antigravitySavedModel()
+func readAntigravity(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error) {
+	saved, err := antigravitySavedModel(vars)
 	if err != nil {
 		return Catalog{}, err
 	}
-	rows, err := printedRows(ctx, command, dir, antigravityRow)
+	rows, err := printedRows(ctx, command, dir, vars, antigravityRow)
 	if err != nil {
 		return Catalog{}, err
 	}
@@ -67,8 +70,8 @@ func antigravityModel(id, label string) (base, baseLabel, level string) {
 
 // antigravitySavedModel is the label of the model agy starts on, which it
 // keeps in its settings once one has been picked.
-func antigravitySavedModel() (string, error) {
-	home, err := os.UserHomeDir()
+func antigravitySavedModel(vars map[string]string) (string, error) {
+	home, err := homeDir(vars)
 	if err != nil {
 		return "", err
 	}
@@ -86,4 +89,23 @@ func antigravitySavedModel() (string, error) {
 		return "", err
 	}
 	return settings.Model, nil
+}
+
+// homeDir is the home of a CLI started under vars. Windows ignores the case
+// of a name, so there the last spelling wins, as in the environment startArgs
+// builds.
+func homeDir(vars map[string]string) (string, error) {
+	home := vars["HOME"]
+	if runtime.GOOS == "windows" {
+		home = ""
+		for _, name := range slices.Sorted(maps.Keys(vars)) {
+			if strings.EqualFold(name, "USERPROFILE") {
+				home = vars[name]
+			}
+		}
+	}
+	if home != "" {
+		return home, nil
+	}
+	return os.UserHomeDir()
 }

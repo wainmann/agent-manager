@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"syscall"
 	"testing"
@@ -128,7 +129,7 @@ func runFake(name string) error {
 		return nil
 	case "catalog-host":
 		// Stands in for a manager that dies without stopping its servers.
-		proc, err := startArgs(os.Args[0], nil, os.TempDir(), true, "CATALOG_FAKE=stubborn")
+		proc, err := startArgs(os.Args[0], nil, os.TempDir(), true, nil, "CATALOG_FAKE=stubborn")
 		if err != nil {
 			return err
 		}
@@ -327,6 +328,16 @@ func runFake(name string) error {
 			return err
 		}
 		os.Exit(1)
+	case "leaks":
+		fmt.Printf("refused %s as %s for this account, %s too\n", os.Getenv("CATALOG_TOKEN"), os.Getenv("CATALOG_FLAG"), os.Getenv("CATALOG_SHORT"))
+		os.Exit(1)
+	case "opencode-config":
+		for _, row := range [][2]string{{"file/", "OPENCODE_CONFIG"}, {"inline/", "OPENCODE_CONFIG_CONTENT"}} {
+			if value := os.Getenv(row[1]); value != "" {
+				fmt.Println(row[0] + value)
+			}
+		}
+		return nil
 	case "opencode-settling":
 		// Unavailable until the file CATALOG_SETTLED names exists, which the
 		// first ask leaves behind: the server settles between two asks.
@@ -341,10 +352,27 @@ func runFake(name string) error {
 			os.Exit(1)
 		}
 		return printFixture(os.Stdout, "opencode_models.txt")
-	case "hermes", "hermes-work":
+	case "hermes", "hermes-full", "hermes-work", "hermes-default-probe-fails":
 		parts := fixture("hermes_serve.json")
-		if name == "hermes-work" {
+		if name != "hermes" {
 			addWorkProfile(parts)
+		}
+		args := os.Args[1:]
+		defaultProbe := len(args) >= 2 && args[0] == "-p" && args[1] == "default"
+		probe := "active"
+		if defaultProbe {
+			probe = "default"
+			if !slices.Equal(args, []string{"-p", "default", "serve", "--skip-build", "--port", "0", "--isolated"}) {
+				return fmt.Errorf("unexpected default probe arguments: %v", args)
+			}
+		} else if name == "hermes-work" || name == "hermes-default-probe-fails" {
+			parts["profiles"] = json.RawMessage(`{"profiles":[{"name":"work","model":"claude-opus-5","provider":"anthropic"}]}`)
+			parts["options:default"], parts["options"] = parts["options"], parts["options:work"]
+		}
+		if dir := os.Getenv("CATALOG_HERMES_PROBES"); dir != "" {
+			if err := os.WriteFile(filepath.Join(dir, probe), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+				return err
+			}
 		}
 		token := os.Getenv("HERMES_DASHBOARD_SESSION_TOKEN")
 		announce := func(address string) string {
@@ -358,8 +386,16 @@ func runFake(name string) error {
 			}
 			switch r.URL.Path {
 			case "/api/profiles":
+				if defaultProbe && name == "hermes-default-probe-fails" {
+					http.Error(w, "profile list unavailable", http.StatusServiceUnavailable)
+					return
+				}
 				_, _ = w.Write(parts["profiles"])
 			case "/api/model/options":
+				if defaultProbe {
+					http.Error(w, "default probe is for profile enumeration only", http.StatusBadRequest)
+					return
+				}
 				if options, ok := parts["options:"+r.URL.Query().Get("profile")]; ok {
 					_, _ = w.Write(options)
 					return

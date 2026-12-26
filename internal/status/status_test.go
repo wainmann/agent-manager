@@ -10,7 +10,7 @@ import (
 func testEngine(t *testing.T) *Engine {
 	t.Helper()
 	cfg := config.Config{
-		Tools: map[string]config.Tool{
+		CLIs: map[string]config.CLI{
 			"claude": {
 				Command:       "claude",
 				DefaultStatus: "idle",
@@ -55,7 +55,7 @@ func TestMatch(t *testing.T) {
 }
 
 func TestMatchWaitingOnlyOverridesWorkingFirstMatch(t *testing.T) {
-	cfg := config.Config{Tools: map[string]config.Tool{
+	cfg := config.Config{CLIs: map[string]config.CLI{
 		"custom": {Rules: []config.Rule{
 			{State: "errored", Pattern: "error signal"},
 			{State: "working", Pattern: "working signal"},
@@ -71,7 +71,7 @@ func TestMatchWaitingOnlyOverridesWorkingFirstMatch(t *testing.T) {
 		t.Fatalf("Match() = %q want %q", got, Errored)
 	}
 
-	cfg.Tools["custom"] = config.Tool{Rules: []config.Rule{
+	cfg.CLIs["custom"] = config.CLI{Rules: []config.Rule{
 		{State: "working", Pattern: "working signal"},
 		{State: "errored", Pattern: "error signal"},
 		{State: "waiting", Pattern: "waiting signal"},
@@ -90,7 +90,7 @@ func TestMatchLegacyClaudeRuleOrderStillResolvesWaiting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Default: %v", err)
 	}
-	claude := cfg.Tools["claude"]
+	claude := cfg.CLIs["claude"]
 	claude.Rules = []config.Rule{
 		{State: Working, Pattern: `(?m)^[✻✳✶✽✢·✦✧+*] \S+… \(`},
 		{State: Working, Pattern: "esc to interrupt"},
@@ -98,7 +98,7 @@ func TestMatchLegacyClaudeRuleOrderStillResolvesWaiting(t *testing.T) {
 		{State: Waiting, Pattern: `(?m)^[ \x{A0}]*❯[ \x{A0}]+\d+\.`},
 		{State: Errored, Pattern: `(?im)^\s*error:`},
 	}
-	cfg.Tools["claude"] = claude
+	cfg.CLIs["claude"] = claude
 	engine, err := NewEngine(cfg)
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
@@ -688,7 +688,7 @@ func TestCommandCodePanes(t *testing.T) {
 
 func TestNewEngineBadPattern(t *testing.T) {
 	cfg := config.Config{
-		Tools: map[string]config.Tool{
+		CLIs: map[string]config.CLI{
 			"bad": {Rules: []config.Rule{{State: "working", Pattern: "("}}},
 		},
 	}
@@ -697,7 +697,7 @@ func TestNewEngineBadPattern(t *testing.T) {
 	}
 
 	cfg = config.Config{
-		Tools: map[string]config.Tool{
+		CLIs: map[string]config.CLI{
 			"bad": {LimitLine: "("},
 		},
 	}
@@ -708,7 +708,7 @@ func TestNewEngineBadPattern(t *testing.T) {
 
 func TestNewEngineRejectsDialogQuestionWithoutAGroup(t *testing.T) {
 	cfg := config.Config{
-		Tools: map[string]config.Tool{
+		CLIs: map[string]config.CLI{
 			"bad": {DialogQuestion: `Do you want to .*\?`},
 		},
 	}
@@ -716,8 +716,8 @@ func TestNewEngineRejectsDialogQuestionWithoutAGroup(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for dialog_question without a capture group")
 	}
-	if !strings.Contains(err.Error(), "tool bad") || !strings.Contains(err.Error(), "group") {
-		t.Fatalf("error = %q, want the tool and the missing group named", err)
+	if !strings.Contains(err.Error(), "CLI bad") || !strings.Contains(err.Error(), "group") {
+		t.Fatalf("error = %q, want the CLI and the missing group named", err)
 	}
 }
 
@@ -780,6 +780,47 @@ func TestRecapBelowSummary(t *testing.T) {
 		"────\n❯ done, code is 431652\n────\n  ⏵⏵ bypass permissions on"
 	if got, _ := engine.Match("claude", pane); got != Finished {
 		t.Fatalf("recap below summary should still be finished, got %q", got)
+	}
+}
+
+func TestResumeNoticeBelowSummary(t *testing.T) {
+	engine := defaultEngine(t)
+	below := "\n\n✻ Crunched for 1m 1s\n\n" +
+		"∷ Remote Control doesn’t show this conversation’s earlier messages on your other devices, because they\n" +
+		"  may be from a different account or organization.\n────\n❯ \n────"
+	for reply, want := range map[string]string{"⏺ Shall I go on?": Waiting, "⏺ All set.": Finished} {
+		if got, _ := engine.Match("claude", reply+below); got != want {
+			t.Errorf("%q above the notice = %q, want %q", reply, got, want)
+		}
+	}
+}
+
+// A note owns its row and the indented rows under it, so a turn below the
+// notes of a usage limit is newer than the limit. Rows as Claude Code
+// 2.1.357 lays them out, with made-up text.
+func TestTurnBelowTrailingNotes(t *testing.T) {
+	engine := defaultEngine(t)
+	limit := "❯ Move the files.\n  ⎿  You've hit your 5-hour limit · resets 11pm (Australia/Melbourne)\n" +
+		"     /upgrade or /usage-credits to finish what you’re working on.\n\n"
+	notes := "∷ Usage limit reached · set to continue automatically at 11pm\n\n" +
+		"∷ Automatic continue stopped · your login changed or ended · send a prompt to continue\n\n"
+	recap := "※ recap: Moving the files; next is the\n  commit. (disable recaps in /config)\n\n"
+	resumed := "❯ continue\n  ⎿  9 skills available\n\n∷ Claude can't use thinking from another organization\n" +
+		"  Claude's earlier thinking was written while you were signed in to another\n  organization.\n\n"
+	composer := "────\n❯ \n────"
+	for _, tc := range []struct{ name, pane, want string }{
+		{"limit with only notes below", limit + notes, Errored},
+		{"limit with its summary and a recap below", limit + "✻ Baked for 9s\n\n" + recap, Errored},
+		{"question after the limit", limit + notes + resumed + "● Moved. Shall I commit?\n\n✻ Churned for 10s\n\n", Waiting},
+		{"answer after the limit", limit + notes + resumed + "● Moved.\n\n✻ Churned for 10s\n\n", Finished},
+		{"question after a recap", limit + recap + "❯ continue\n\n● Moved. Shall I commit?\n\n✻ Churned for 10s\n\n", Waiting},
+		{"turn running after the limit", limit + notes + resumed + "✳ Drizzling… (6s · thinking)\n\n", Working},
+		{"turn running with no prompt of its own", limit + notes + "✳ Drizzling… (6s · thinking)\n\n", Working},
+		{"prompt after an older question", "● Shall I go on?\n\n✻ Baked for 9s\n\n" + recap + "❯ continue\n\n", Idle},
+	} {
+		if got, _ := engine.Match("claude", tc.pane+composer); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
