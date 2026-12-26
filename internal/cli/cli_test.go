@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,7 @@ type fakeSessions struct {
 	canceled  bool
 	groupPath string
 	directory string
+	kind      string
 	taskID    string
 	title     string
 	body      string
@@ -169,7 +171,7 @@ func (f *fakeSessions) Move(sessionID, targetID, group string) (sessioncmd.Sessi
 
 func (f *fakeSessions) Reorder(sessionID, target string, delta, to int) (sessioncmd.Reordered, error) {
 	f.callerID, f.targetID, f.delta, f.to = sessionID, target, delta, to
-	return sessioncmd.Reordered{Kind: "session", Target: target, Position: 0, Siblings: 2}, f.failWith
+	return sessioncmd.Reordered{Kind: cmp.Or(f.kind, "session"), Target: target, Position: 0, Siblings: 2}, f.failWith
 }
 
 func (f *fakeSessions) RenameGroup(sessionID, path, name string) (sessioncmd.Group, error) {

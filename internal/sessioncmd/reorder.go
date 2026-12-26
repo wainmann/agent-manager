@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -34,106 +33,25 @@ func (s *Sessions) Reorder(sessionID, target string, delta, to int) (Reordered, 
 	if _, err := runtime.optionalCaller(sessionID); err != nil {
 		return Reordered{}, err
 	}
-	sess, err := runtime.store.Get(target)
-	switch {
-	case err == nil:
-		if sess.Archived {
-			return Reordered{}, fmt.Errorf("session %s is archived; restore it before reordering", sess.ID)
-		}
-		result := Reordered{Kind: "session", Target: sess.ID}
-		position := func() (int, int, error) { return runtime.sessionPosition(sess) }
-		step := func(delta int) (bool, error) { return runtime.store.ReorderSession(sess.ID, delta, false) }
-		result.Position, result.Siblings, err = reorderSteps(position, step, delta, to, "session")
-		return result, err
-	case !errors.Is(err, sql.ErrNoRows):
+	if _, err := runtime.store.Get(target); err == nil {
+		placed, err := runtime.store.ReorderSession(target, delta, to)
+		return reordered("session", target, placed), err
+	} else if !errors.Is(err, sql.ErrNoRows) {
 		return Reordered{}, err
 	}
 	path := strings.Trim(target, "/")
 	if path == "" {
 		return Reordered{}, errors.New("the root group stays at the top of the list")
 	}
-	groups, err := runtime.store.Groups()
-	if err != nil {
-		return Reordered{}, err
-	}
-	if !slices.ContainsFunc(groups, func(group store.Group) bool { return group.Name == path }) {
+	placed, err := runtime.store.ReorderGroup(path, delta, to)
+	if errors.Is(err, store.ErrGroupNotFound) {
 		return Reordered{}, fmt.Errorf("%q is neither a session id nor a group; call %s or %s for current ones", target, runtime.words.ListSessions, runtime.words.ListGroups)
 	}
-	if store.EffectivelyArchived(store.ArchivedGroups(groups), path) {
-		return Reordered{}, fmt.Errorf("group %q is archived; restore it before reordering", path)
-	}
-	result := Reordered{Kind: "group", Target: path}
-	position := func() (int, int, error) { return runtime.groupPosition(path) }
-	step := func(delta int) (bool, error) { return runtime.store.ReorderGroup(path, delta) }
-	result.Position, result.Siblings, err = reorderSteps(position, step, delta, to, "group")
-	return result, err
+	return reordered("group", path, placed), err
 }
 
-func reorderSteps(position func() (int, int, error), step func(int) (bool, error), delta, to int, what string) (int, int, error) {
-	index, count, err := position()
-	if err != nil {
-		return 0, 0, err
-	}
-	if to >= 0 {
-		if to >= count {
-			return 0, 0, fmt.Errorf("position %d is past the last of the %d %ss at its level; positions start at 0", to, count, what)
-		}
-		delta = to - index
-	}
-	for delta != 0 {
-		direction, edge := 1, "bottom"
-		if delta < 0 {
-			direction, edge = -1, "top"
-		}
-		moved, err := step(direction)
-		if err != nil {
-			return 0, 0, err
-		}
-		if !moved {
-			return 0, 0, fmt.Errorf("%s already at the %s of its level", what, edge)
-		}
-		delta -= direction
-	}
-	return position()
-}
-
-func (r *runtime) sessionPosition(sess store.Session) (int, int, error) {
-	listed, err := r.store.ListSessions(false)
-	if err != nil {
-		return 0, 0, err
-	}
-	index, count := -1, 0
-	for _, sibling := range listed {
-		if sibling.Group != sess.Group || sibling.ParentID != sess.ParentID {
-			continue
-		}
-		if sibling.ID == sess.ID {
-			index = count
-		}
-		count++
-	}
-	return index, count, nil
-}
-
-// groupPosition counts stored sibling groups only; an ancestor the list draws
-// from a nested path but never stored is not a sibling here, as in
-// store.ReorderGroup.
-func (r *runtime) groupPosition(path string) (int, int, error) {
-	groups, err := r.store.Groups()
-	if err != nil {
-		return 0, 0, err
-	}
-	index, count := -1, 0
-	for _, group := range groups {
-		if group.Archived || parentGroup(group.Name) != parentGroup(path) {
-			continue
-		}
-		if group.Name == path {
-			index = count
-		}
-		count++
-	}
-	return index, count, nil
+func reordered(kind, target string, placed store.Placement) Reordered {
+	return Reordered{Kind: kind, Target: target, Position: placed.Position, Siblings: placed.Siblings}
 }
 
 // FormatReordered is the one line a reorder prints.

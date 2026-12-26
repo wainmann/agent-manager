@@ -194,10 +194,11 @@ func TestSessionCommandsParseArgumentsAndPrintSentences(t *testing.T) {
 		{
 			name: "reorder --to places a group",
 			run: func(out *bytes.Buffer, f *fakeSessions, args []string) error {
+				f.kind = "group"
 				return runReorder(out, f, args, "cafe0001")
 			},
 			args: []string{"api/web", "--to", "2"},
-			want: "session api/web now at position 0 of 2",
+			want: "group api/web now at position 0 of 2",
 			inspect: func(t *testing.T, f *fakeSessions) {
 				if f.targetID != "api/web" || f.delta != 0 || f.to != 2 {
 					t.Fatalf("reorder got target %q delta %d to %d", f.targetID, f.delta, f.to)
