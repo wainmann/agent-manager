@@ -99,6 +99,8 @@ type layoutState struct {
 type focusState struct {
 	pane    uifocus.Model
 	runtime focusruntime.State
+	// palette is the command palette's memory: what it ran last.
+	palette paletteMemory
 	// imeCursor is the cell the input method opens beside, owned here
 	// because the frame writer publishes into it.
 	imeCursor *uiframe.CursorAnchor

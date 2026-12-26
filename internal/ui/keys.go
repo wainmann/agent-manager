@@ -53,6 +53,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.Pop()
 		return m, nil
 	}
+	if m.paletteKey(msg) {
+		return m, m.openPalette()
+	}
 	// Bubble Tea merges printable runes that arrive in one read into one
 	// key, so a held j reaches here as "jjj" and matches no binding. The
 	// agent's pane takes the run as typed text; the manager takes each
