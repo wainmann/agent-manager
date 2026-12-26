@@ -39,10 +39,10 @@ func environments(t *testing.T, m *Model) *Model {
 	t.Helper()
 	m.layout.width, m.layout.height = 160, 50
 	m.services.configDir = t.TempDir()
-	tool := m.services.cfg.Tools["claude"]
+	tool := m.services.cfg.CLIs["claude"]
 	tool.Catalog, tool.CatalogCommand = "opencode", "sh"
 	tool.ModelArgs, tool.EffortArgs, tool.ProfileArgs = "--model {model}", "--effort {effort}", "--profile {profile}"
-	m.services.cfg.Tools["claude"] = tool
+	m.services.cfg.CLIs["claude"] = tool
 	m.settings.Cache.ApplyValues([]uisettings.Value{{Key: uisettings.DefaultToolSetting, Value: "claude"}})
 	defineEnvs(t, m, "work")
 	testenv.Must(t, catalog.Keep(m.services.configDir, "claude", tool, store.EnvProfile{}, plainAnswer))
@@ -264,7 +264,7 @@ func TestAnOpenFormNoticesItsProfileWasEditedOrRemoved(t *testing.T) {
 
 	_, err := m.services.store.SetEnvVars("work", map[string]string{"AM_TEST_ENV": "edited"})
 	testenv.Must(t, err)
-	testenv.Must(t, catalog.Keep(m.services.configDir, "claude", m.services.cfg.Tools["claude"], workProfile(t, m), plainAnswer))
+	testenv.Must(t, catalog.Keep(m.services.configDir, "claude", m.services.cfg.CLIs["claude"], workProfile(t, m), plainAnswer))
 	refresh()
 	wantFormModels(t, m, "after the edit,", "", "alpha", "shared")
 
@@ -390,7 +390,7 @@ func TestTheModelRowKeepsItsTextWhenItsProfileIsEdited(t *testing.T) {
 	edit := func(value string) tea.Cmd {
 		_, err := m.services.store.SetEnvVars("work", map[string]string{"AM_TEST_ENV": value})
 		testenv.Must(t, err)
-		testenv.Must(t, catalog.Keep(m.services.configDir, "claude", m.services.cfg.Tools["claude"], workProfile(t, m), workAnswer))
+		testenv.Must(t, catalog.Keep(m.services.configDir, "claude", m.services.cfg.CLIs["claude"], workProfile(t, m), workAnswer))
 		_, reading := m.Update(listedAgain(m))
 		return reading
 	}
@@ -472,9 +472,9 @@ func TestAnEditedOrRemovedProfileIsNotOfferedItsOldModels(t *testing.T) {
 	asked := filepath.Join(dir, "asked")
 	script := filepath.Join(dir, "cli")
 	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\necho x >> "+asked+"\n[ \"$AM_TEST_ENV\" = broken ] && exit 1\necho p/$AM_TEST_ENV\n"), 0o755))
-	tool := m.services.cfg.Tools["claude"]
+	tool := m.services.cfg.CLIs["claude"]
 	tool.CatalogCommand = script
-	m.services.cfg.Tools["claude"] = tool
+	m.services.cfg.CLIs["claude"] = tool
 	asks := func() int {
 		raw, _ := os.ReadFile(asked)
 		return strings.Count(string(raw), "x")
@@ -531,7 +531,7 @@ func TestAnAnswerFromBeforeAnEditIsDropped(t *testing.T) {
 	before := workProfile(t, m)
 	_, err := m.services.store.SetEnvVars("work", map[string]string{"AM_TEST_ENV": "edited"})
 	testenv.Must(t, err)
-	testenv.Must(t, catalog.Keep(m.services.configDir, "claude", m.services.cfg.Tools["claude"], workProfile(t, m), plainAnswer))
+	testenv.Must(t, catalog.Keep(m.services.configDir, "claude", m.services.cfg.CLIs["claude"], workProfile(t, m), plainAnswer))
 	press(t, m, key("esc"))
 	press(t, m, key("n"))
 	press(t, m, uilaunch.CatalogMsg{Tool: "claude", Env: before, Cat: workAnswer})

@@ -541,6 +541,8 @@ func (p *Runner) step(ctx context.Context) Result {
 			// taken at the start of the pass still names the previous one,
 			// and the quote read next is that conversation's.
 			sess = sessions[i]
+			// The rules read the agent, not the flag the user set on its row.
+			sess.Status = sess.AgentStatus()
 			// A delivery ends in Enter and an end asked for after the turn
 			// acts on the rest read here, so a row with either pending is
 			// read as it is now, not as it was when the pass began.
@@ -598,12 +600,13 @@ func (p *Runner) step(ctx context.Context) Result {
 						newStatus = status.Working
 					}
 				}
-				// Any real transition re-arms the finished alert.
-				if sess.Acked && newStatus != status.Idle && newStatus != status.Finished {
+				// Any real transition re-arms the finished alert and ends a flag,
+				// which holds only while the agent rests.
+				if newStatus != status.Idle && (sess.Flagged || sess.Acked && newStatus != status.Finished) {
 					if err := ignoreDeletedSession(p.store.SetAcked(sess.ID, false)); err != nil {
 						return Result{Err: err}
 					}
-					sessions[i].Acked = false
+					sessions[i].Acked, sessions[i].Flagged = false, false
 				}
 				if sess.ID == selectedID {
 					preview = pane
@@ -622,24 +625,24 @@ func (p *Runner) step(ctx context.Context) Result {
 			// The row can be claimed by the manager that can see its pane
 			// between this pass listing it and reaching here, and a status
 			// derived without that pane must not land on top of the claim.
-			written, changed, previous, err := p.store.UpdateStatusOnSocket(sess.ID, newStatus, socket)
+			stored, changed, previous, err := p.store.UpdateStatusOnSocket(sess.ID, newStatus, socket)
 			if err != nil {
 				return Result{Err: err}
 			}
-			if written && newStatus != sess.Status {
-				sessions[i].Status = newStatus
+			if stored != "" {
+				sessions[i].Status = stored
 			}
 			// Managers sharing a server derive the same transition; only
 			// the one whose write moved the stored status announces it.
 			// A claim or a delivery can move the stored status while the
 			// listed row already matches, and that move is announced too.
-			if written && changed {
+			if stored != "" && changed {
 				var banner notify.Event
 				triggered := false
 				if newStatus != sess.Status {
 					banner, triggered = p.notifyTransition(sess, newStatus, panePrompts[sess.ID], paneLastLines[sess.ID])
 				}
-				p.emitSessionState(sess, newStatus, previous, banner, triggered)
+				p.emitSessionState(sess, stored, previous, banner, triggered)
 			}
 		}
 		// A later session's failed write ends the pass before the marks are

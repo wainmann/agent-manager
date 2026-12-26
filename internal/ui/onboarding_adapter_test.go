@@ -96,7 +96,7 @@ func TestSetupWritesWhatSettingsWrites(t *testing.T) {
 		}
 	}
 	hidden := uisettings.ParseHidden(storedSetting(t, m, uisettings.HiddenToolsSetting))
-	for _, name := range m.services.cfg.AgentToolNames() {
+	for _, name := range m.services.cfg.CLINames() {
 		if want := name != "claude" && name != "codex"; hidden[name] != want {
 			t.Errorf("%s hidden = %v, want %v", name, hidden[name], want)
 		}
@@ -291,9 +291,9 @@ func TestSetupScenesFitTheTerminal(t *testing.T) {
 // The sample rail paints agent icons only where the live one does.
 func TestSetupPreviewFollowsTheAgentIconsSetting(t *testing.T) {
 	m := setupModel(t)
-	tool := m.services.cfg.Tools["claude"]
+	tool := m.services.cfg.CLIs["claude"]
 	tool.Icon = "\uEC82"
-	m.services.cfg.Tools["claude"] = tool
+	m.services.cfg.CLIs["claude"] = tool
 	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced, presentation.GlyphModeNerd} {
 		for _, on := range []bool{false, true} {
 			m.prefs.glyphMode, m.prefs.agentIcons = mode, on

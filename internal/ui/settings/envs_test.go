@@ -23,10 +23,10 @@ func TestEnvironmentsRowWaitsForAProfile(t *testing.T) {
 		t.Fatalf("an environments row with no profile:\n%s", body)
 	}
 	if s.Key(key("down"), ctx); s.Field != FieldTool {
-		t.Fatalf("down from saved prompts landed on %d, want the default tool", s.Field)
+		t.Fatalf("down from saved prompts landed on %d, want the default CLI", s.Field)
 	}
 	if s.Key(key("up"), ctx); s.Field != FieldPrompts {
-		t.Fatalf("up from the default tool landed on %d, want saved prompts", s.Field)
+		t.Fatalf("up from the default CLI landed on %d, want saved prompts", s.Field)
 	}
 	view.Envs = []Env{{Name: "work"}}
 	if body := s.View(view).Body; !strings.Contains(body, "environments") {

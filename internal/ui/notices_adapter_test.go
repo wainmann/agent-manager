@@ -1238,7 +1238,7 @@ func TestUpdateOnAWingetInstallShowsItsUpgradeCommand(t *testing.T) {
 	})
 	t.Run("enter on the version row in Settings", func(t *testing.T) {
 		m := footModel(t)
-		m.services.cfg = config.Config{Tools: map[string]config.Tool{"claude": {Command: "cat"}}}
+		m.services.cfg = config.Config{CLIs: map[string]config.CLI{"claude": {Command: "cat"}}}
 		m.layout.width, m.layout.height = 120, 30
 		m.release.Version, m.release.Latest = "v0.2.0", "v0.3.0"
 		m.openSettings()

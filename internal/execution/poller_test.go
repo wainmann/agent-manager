@@ -520,6 +520,8 @@ func TestHookWorkingReconcilesPastClaudeUpdateBanner(t *testing.T) {
 	for _, notice := range []string{
 		"✔ Update installed · Restart to update",
 		strings.Repeat(" ", 70) + "✔ Update installed · /restart to apply",
+		strings.Repeat(" ", 57) + "tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking",
+		"  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracki…",
 	} {
 		for _, c := range []struct {
 			hook, reply string
@@ -898,7 +900,7 @@ func TestCodexCutOffRowShimmerStaysWorkingPastStuckGrace(t *testing.T) {
 	}
 }
 
-func declaresWorking(tool config.Tool) bool {
+func declaresWorking(tool config.CLI) bool {
 	if tool.BusyLine != "" {
 		return true
 	}
@@ -936,7 +938,7 @@ func TestStuckGraceAcrossBuiltinTools(t *testing.T) {
 	shimmer := func(pane string, frame int) string {
 		return fmt.Sprintf("\x1b[38;5;%dm", 245+frame) + pane + "\x1b[39m"
 	}
-	for name, tool := range cfg.Tools {
+	for name, tool := range cfg.CLIs {
 		t.Run(name, func(t *testing.T) {
 			pane, ok := workingPanes[name]
 			if !ok {
@@ -1746,7 +1748,7 @@ func TestPendingInputWaitsForBetweenTurn(t *testing.T) {
 	for _, signal := range []string{"rule", "busy line"} {
 		t.Run(signal, func(t *testing.T) {
 			m := buildModel(t)
-			tool := m.cfg.Tools["ready-tool"]
+			tool := m.cfg.CLIs["ready-tool"]
 			tool.Command = `sh -c 'printf "\033[2J\033[H❯ /compact\n⠋ working\n❯ "; IFS= read -r line; printf "\033[2J\033[H❯ /compact\n❯ "; while IFS= read -r line; do printf "\n❯ "; done'`
 			if runtime.GOOS == "windows" {
 				tool.Command = testfixture.ModeCommand(`prompt-loop --first '\033[2J\033[H❯ /compact\n⠋ working\n❯ ' --then '\033[2J\033[H❯ /compact\n❯ '`)
@@ -1756,7 +1758,7 @@ func TestPendingInputWaitsForBetweenTurn(t *testing.T) {
 			} else {
 				tool.BusyLine = "^⠋ working$"
 			}
-			m.cfg.Tools["ready-tool"] = tool
+			m.cfg.CLIs["ready-tool"] = tool
 			engine, err := status.NewEngine(m.cfg)
 			testenv.Must(t, err)
 			m.poller.engine = engine
@@ -1822,13 +1824,13 @@ func TestPendingInputWaitsForTypedText(t *testing.T) {
 
 func TestPendingInputLandsOnAnErroredPane(t *testing.T) {
 	m := buildModel(t)
-	tool := m.cfg.Tools["ready-tool"]
+	tool := m.cfg.CLIs["ready-tool"]
 	tool.Command = `sh -c 'printf "error: boom\n❯ "; while IFS= read -r line; do printf "\n❯ "; done'`
 	if runtime.GOOS == "windows" {
 		tool.Command = testfixture.ModeCommand(`prompt-loop --first 'error: boom\n❯ '`)
 	}
 	tool.Rules = []config.Rule{{State: status.Errored, Pattern: "error: boom"}}
-	m.cfg.Tools["ready-tool"] = tool
+	m.cfg.CLIs["ready-tool"] = tool
 	engine, err := status.NewEngine(m.cfg)
 	testenv.Must(t, err)
 	m.poller.engine = engine
@@ -1858,7 +1860,7 @@ func launchReadyTool(t *testing.T, m *harness, prompt string, at time.Time) stor
 		ID: "launch01", Name: "agent", Tool: "ready-tool", Cwd: t.TempDir(),
 		Status: status.Starting, CreatedAt: at, LaunchPrompt: prompt, TmuxSocket: m.tmux.SocketPath(),
 	}
-	testenv.Must(t, m.tmux.Create(sess.ID, sess.Cwd, m.cfg.Tools[sess.Tool].Command, nil, 160, 30))
+	testenv.Must(t, m.tmux.Create(sess.ID, sess.Cwd, m.cfg.CLIs[sess.Tool].Command, nil, 160, 30))
 	testenv.Must(t, m.store.CreateSession(sess))
 	return sess
 }
@@ -1901,13 +1903,13 @@ func TestLaunchWithAPromptStaysStartingUntilItsTurn(t *testing.T) {
 func launchShowing(t *testing.T, marker, screen string) (*harness, store.Session) {
 	t.Helper()
 	m := buildModel(t)
-	tool := m.cfg.Tools["ready-tool"]
+	tool := m.cfg.CLIs["ready-tool"]
 	tool.Command = `sh -c 'printf "` + screen + `"; while IFS= read -r line; do :; done'`
 	if runtime.GOOS == "windows" {
 		tool.Command = testfixture.ModeCommand(`prompt-loop --first '` + screen + `'`)
 	}
 	tool.UserEcho, tool.MessageStart = "^> ", marker
-	m.cfg.Tools["ready-tool"] = tool
+	m.cfg.CLIs["ready-tool"] = tool
 	engine, err := status.NewEngine(m.cfg)
 	testenv.Must(t, err)
 	m.poller.engine = engine
@@ -1960,10 +1962,10 @@ func TestLaunchTurnThatEndedBeforeTheFirstPollFinishes(t *testing.T) {
 // Pi and Oh My Pi rest on finished, before their first turn as well as after.
 func TestLaunchRestingOnFinishedWaitsForItsPrompt(t *testing.T) {
 	m := buildModel(t)
-	tool := m.cfg.Tools["ready-tool"]
+	tool := m.cfg.CLIs["ready-tool"]
 	tool.DefaultStatus = status.Finished
 	tool.ActivityCutoff = `(?ms)\A.*^❯`
-	m.cfg.Tools["ready-tool"] = tool
+	m.cfg.CLIs["ready-tool"] = tool
 	engine, err := status.NewEngine(m.cfg)
 	testenv.Must(t, err)
 	m.poller.engine = engine

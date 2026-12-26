@@ -193,7 +193,7 @@ func TestBuildEnvironment(t *testing.T) {
 func TestAgentNamesAreOmitted(t *testing.T) {
 	cfg, err := config.Default()
 	testenv.Must(t, err)
-	private := append(cfg.AgentToolNames(), "private-agent-name", "private-session-name")
+	private := append(cfg.CLINames(), "private-agent-name", "private-session-name")
 	secret := strings.Join(private, " ")
 	reporter := New("1.2.3", nil)
 	event := &sentry.Event{

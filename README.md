@@ -42,9 +42,9 @@
 
 ![three agents spawned from the quick prompt bar, one each on Claude Code, Codex and Gemini CLI, tab picking the CLI each time, each new agent landing in the list](docs/demo.gif)
 
-Claude Code, Codex, OpenCode, Grok, Gemini CLI, Antigravity CLI, Pi, Command Code, Hermes Agent, Muse Code, Oh My Pi, Cursor CLI, Kiro CLI, and GitHub Copilot CLI run side by side. Each tool runs in its own persistent tmux session.
+Claude Code, Codex, OpenCode, Grok, Gemini CLI, Antigravity CLI, Pi, Command Code, Hermes Agent, Muse Code, Oh My Pi, Cursor CLI, Kiro CLI, and GitHub Copilot CLI run side by side. Each CLI runs in its own persistent tmux session.
 
-agent-manager is a thin layer over the CLIs you already have. Each session launches your own installed tool as-is: your login, your subscription, your config files, your MCP servers, and every feature the tool ships all carry over, exactly as they behave in a plain terminal.
+agent-manager is a thin layer over the CLIs you already have. Each session launches your own installed CLI as-is: your login, your subscription, your config files, your MCP servers, and every feature the CLI ships all carry over, exactly as they behave in a plain terminal.
 
 Instead of hunting through terminal tabs to see which agent is done and which is stuck, every session shows up in one list with live status, grouped into a project tree you can fold and reorder. You answer any of them without attaching: `space` sends a prompt straight into a session's pane, or spawns a new agent in the selected group. A dead session revives on its own conversation with `v`. And `ctrl+r` opens a full-file diff of what an agent changed, syntax-highlighted, where the comments you leave on lines go back to the agent's pane as one review prompt when you press `C`.
 
@@ -54,7 +54,7 @@ The mouse works across the whole manager. The wheel moves the cursor, a click on
 
 ![Mouse demo with the geometric marks used by Advanced mode: the wheel moves the cursor, clicks focus and leave sessions, the ⠿ handle drags rows, and […] opens row actions](docs/demo-mouse.gif)
 
-The tools you use alongside agents live in the same list: `T` opens a shell under the selected agent, or in the selected group, for builds, Git, and one-off commands.
+The tools you use alongside agents live in the same list: `t` opens a shell under the selected agent, or in the selected group, for builds, Git, and one-off commands.
 
 Save named instructions in Settings > Sessions > **saved prompts** and reuse them from the New Session form, the quick prompt, a focused session, `spawn --saved`, `send --saved`, or `create_session`. See [Saved prompts](docs/usage.md#saved-prompts).
 
@@ -64,7 +64,7 @@ Not here yet: cost tracking.
 
 ## Agents working together
 
-Agents can hand off work to each other, across CLIs. Ask in plain words, such as "start a Codex agent in its own worktree to fix the login bug, wait for it, then review its diff". Every MCP-capable CLI gets the tools for it on launch, and the same commands work in a terminal you open with `T`, from inside your project's Git repository:
+Agents can hand off work to each other, across CLIs. Ask in plain words, such as "start a Codex agent in its own worktree to fix the login bug, wait for it, then review its diff". Every MCP-capable CLI gets the tools for it on launch, and the same commands work in a terminal you open with `t`, from inside your project's Git repository:
 
 ```bash
 agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Fix the token expiry check in the login API"
@@ -96,7 +96,7 @@ Use accounts that are yours, and check each vendor's terms first, since some all
 
 Coming soon: adding and switching accounts from the UI ([#1324](https://github.com/wainmann/agent-manager/issues/1324)).
 
-## Supported tools
+## Supported CLIs
 
 Status detection supports **Claude Code**, **OpenCode**, **Codex**, **Grok Build**, **Gemini CLI**, **Antigravity CLI**, **Pi**, **Command Code**, **Hermes Agent**, **Muse Code**, **Oh My Pi**, **Cursor CLI**, **Kiro CLI**, and **GitHub Copilot CLI**. Each one's launch, revive, fork, and status rules ship in the binary (Hermes, Antigravity, Oh My Pi, Cursor CLI, Kiro CLI, and GitHub Copilot CLI have no fork), so an upgrade brings the current version of all of them (see [Configuration](docs/configuration.md#agent-clis)). A CLI that is not on the list is a [feature request](https://github.com/wainmann/agent-manager/issues/new/choose).
 
@@ -149,7 +149,7 @@ The full reference, every key, quick prompt mode, killing and reviving, diff rev
 
 | Key | Action |
 |-----|--------|
-| `n` | New session (name, tool, the model, effort and profile the tool reports, environment profile, directory, optional starting prompt, group) |
+| `n` | New session (name, CLI, the model, effort and profile the CLI reports, environment profile, directory, optional starting prompt, group) |
 | `space` | Quick prompt mode: answer the selected session, or spawn an agent in the selected group |
 | `enter` | Focus the session in place; keys go to the agent while the list stays |
 | click / double click | Focus a session from its row or its preview / fold or unfold a group. The full-screen layout selects on a click and focuses on a double click |
@@ -159,7 +159,7 @@ The full reference, every key, quick prompt mode, killing and reviving, diff rev
 | `→` / `←` | Step in and out: `→` focuses the session or opens the group, `←` closes the group and, at the start of a focused agent's prompt, comes back to the list. Settings > Input can turn the pair off, or set it to `attach`: `→` then attaches full screen and `←` at the prompt's start comes back from the attach (macOS and Linux hosts) |
 | `ctrl+r` | Review the session's changes as full-file diffs; `c` comments a line, `C` sends a numbered review round, and sent comments stay visible as open or handled |
 | `x` / `v` | Kill a session to free its RAM / revive it on its own conversation |
-| `R` | Restart a session on an empty context: same name, group, directory and tool, fresh conversation |
+| `R` | Restart a session on an empty context: same name, group, directory and CLI, fresh conversation |
 | `s` | Settings, in six sections: Theme / appearance, Review, Input, Sessions, Notifications, About / help |
 | `?` | The key map for the current screen; review shows only review bindings |
 

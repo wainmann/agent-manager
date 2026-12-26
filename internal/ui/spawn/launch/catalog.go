@@ -62,7 +62,7 @@ type CatalogMsg struct {
 // since an answer takes up to seconds. An environment's variables are read
 // first, since a shell can have edited them since the last look.
 func (s *State) EnsureCatalog(cfg config.Config, configDir string, st *store.Store, key CatalogKey, now time.Time) tea.Cmd {
-	if cfg.Tools[key.Tool].Catalog == "" {
+	if cfg.CLIs[key.Tool].Catalog == "" {
 		return nil
 	}
 	if s.Catalogs == nil {
@@ -104,7 +104,7 @@ func (s *State) ApplyProfile(msg ProfileMsg, cfg config.Config, configDir string
 }
 
 func (state *CatalogState) ask(cfg config.Config, configDir, toolName string, env store.EnvProfile, now time.Time) tea.Cmd {
-	tool := cfg.Tools[toolName]
+	tool := cfg.CLIs[toolName]
 	if state.Loading {
 		return nil
 	}
@@ -131,7 +131,7 @@ func (state *CatalogState) ask(cfg config.Config, configDir, toolName string, en
 	}
 }
 
-func refreshCatalog(configDir, toolName string, tool config.Tool, env store.EnvProfile) tea.Msg {
+func refreshCatalog(configDir, toolName string, tool config.CLI, env store.EnvProfile) tea.Msg {
 	cat, err := catalog.Refresh(context.Background(), configDir, toolName, tool, env)
 	return CatalogMsg{Tool: toolName, Env: env, Cat: cat, Err: err}
 }
@@ -164,7 +164,7 @@ func (s *State) Apply(msg CatalogMsg, cfg config.Config, configDir string, now t
 	if !msg.Stale {
 		return outdated, nil
 	}
-	tool := cfg.Tools[msg.Tool]
+	tool := cfg.CLIs[msg.Tool]
 	return outdated, func() tea.Msg { return refreshCatalog(configDir, msg.Tool, tool, msg.Env) }
 }
 

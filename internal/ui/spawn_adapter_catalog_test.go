@@ -27,9 +27,9 @@ func TestCatalogIsReadFromTheKeptAnswer(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	m.services.configDir = t.TempDir()
-	tool := m.services.cfg.Tools["claude"]
+	tool := m.services.cfg.CLIs["claude"]
 	tool.Catalog, tool.CatalogCommand, tool.ModelArgs = "claude", "sh", "--model {model}"
-	m.services.cfg.Tools["claude"] = tool
+	m.services.cfg.CLIs["claude"] = tool
 	if _, err := os.Stat(filepath.Join(m.services.configDir, "catalogs")); err == nil {
 		t.Fatal("a fresh config dir holds catalogs")
 	}
@@ -51,9 +51,9 @@ func TestQuickTabReadsTheModelsOfTheCLIItLandsOn(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	m.services.configDir = t.TempDir()
-	tool := m.services.cfg.Tools["claude-hooked"]
+	tool := m.services.cfg.CLIs["claude-hooked"]
 	tool.Catalog, tool.CatalogCommand, tool.ModelArgs = "claude", "sh", "--model {model}"
-	m.services.cfg.Tools["claude-hooked"] = tool
+	m.services.cfg.CLIs["claude-hooked"] = tool
 	testenv.Must(t, catalog.Keep(m.services.configDir, "claude-hooked", tool, store.EnvProfile{}, claudeAnswer))
 	m.openQuickMode()
 	_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyTab})
@@ -114,13 +114,13 @@ func TestAnOlderCLIOpensTheUpdateDialogInsteadOfListingModels(t *testing.T) {
 	bin := t.TempDir()
 	testenv.Must(t, os.WriteFile(filepath.Join(bin, "pi"), []byte("#!/bin/sh\necho 0.84.2\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	tool := config.Tool{
+	tool := config.CLI{
 		Command:        "pi",
 		Catalog:        "pi",
 		CatalogCommand: "pi --mode rpc --no-session",
 		MinimumVersion: "0.84.3",
 	}
-	m.services.cfg.Tools["pi"] = tool
+	m.services.cfg.CLIs["pi"] = tool
 	testenv.Must(t, catalog.Keep(m.services.configDir, "pi", tool, store.EnvProfile{}, catalog.Catalog{Models: []catalog.Model{{ID: "kept"}}}))
 	m.openForm()
 	m.form().Form = spawn.NewForm(m.spawnHost(), []string{"pi"}, 0)
@@ -149,13 +149,13 @@ func TestAnUpdatedCLIIsAskedAgainRightAway(t *testing.T) {
 	script := filepath.Join(bin, "pi")
 	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\necho 0.84.2\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	tool := config.Tool{
+	tool := config.CLI{
 		Command:        "pi",
 		Catalog:        "pi",
 		CatalogCommand: "pi --mode rpc --no-session",
 		MinimumVersion: "0.84.3",
 	}
-	m.services.cfg.Tools["pi"] = tool
+	m.services.cfg.CLIs["pi"] = tool
 	kept := catalog.Catalog{Models: []catalog.Model{{ID: "kept"}}}
 	testenv.Must(t, catalog.Keep(m.services.configDir, "pi", tool, store.EnvProfile{}, kept))
 	m.openForm()
@@ -231,7 +231,7 @@ func TestAMousePressLeavesTheQuickDraftUnderTheUpdateDialog(t *testing.T) {
 func TestAMissingCLIWithAFloorDoesNotOpenTheUpdateDialog(t *testing.T) {
 	m := buildModel(t)
 	t.Setenv("PATH", t.TempDir())
-	m.services.cfg.Tools["pi"] = config.Tool{
+	m.services.cfg.CLIs["pi"] = config.CLI{
 		Command:        "pi",
 		Catalog:        "pi",
 		CatalogCommand: "pi --mode rpc --no-session",

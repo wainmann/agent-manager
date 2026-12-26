@@ -430,7 +430,7 @@ func TestNoLaunchWritesOutsideTheHooksDir(t *testing.T) {
 	hooksDir := filepath.Join(home, ".config", "agent-manager", "hooks")
 	cfg, err := config.Default()
 	testenv.Must(t, err)
-	for name, tool := range cfg.Tools {
+	for name, tool := range cfg.CLIs {
 		target := Target{Exe: oddExe, HooksDir: hooksDir, TelemetryFile: filepath.Join(hooksDir, name+".otel"), Cwd: cwd}
 		if _, err := Apply(tool.SessionReport, target, "exec "+tool.Command, map[string]string{}); err != nil {
 			t.Fatalf("%s: %v", name, err)

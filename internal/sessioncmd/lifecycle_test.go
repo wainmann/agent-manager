@@ -30,7 +30,7 @@ func TestLifecycleLaunchRollsBackPaneAndHookWhenStoreRejectsRow(t *testing.T) {
 	testenv.Must(t, os.MkdirAll(runtime.Hooks.Dir(), 0o755))
 	testenv.Must(t, os.WriteFile(runtime.Hooks.StatusFile(sess.ID), []byte("stale"), 0o644))
 	if _, err := lifecycle.Launch(LaunchRequest{
-		Session: sess, Tool: runtime.Config.Tools[sess.Tool], BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24},
+		Session: sess, Tool: runtime.Config.CLIs[sess.Tool], BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24},
 	}); err == nil {
 		t.Fatal("duplicate row launch succeeded")
 	}
@@ -51,7 +51,7 @@ func TestLifecycleLaunchReturnsLabelFailureAfterPersisting(t *testing.T) {
 	lifecycle.setLabel = func(string, string) error { return want }
 	sess := store.Session{ID: "labelerr", Name: "label-error", Tool: "echoer", Cwd: t.TempDir(), Status: status.Starting}
 	result, err := lifecycle.Launch(LaunchRequest{
-		Session: sess, Tool: runtime.Config.Tools[sess.Tool], BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24},
+		Session: sess, Tool: runtime.Config.CLIs[sess.Tool], BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24},
 	})
 	testenv.Must(t, err)
 	if !errors.Is(result.LabelError, want) {
@@ -277,7 +277,7 @@ func TestLifecycleLaunchReportsFailedPaneRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess := store.Session{ID: "rollback-failure", Name: "rollback", Tool: "echoer", Cwd: t.TempDir(), Status: status.Starting}
-	_, err = lifecycle.Launch(LaunchRequest{Session: sess, Tool: runtime.Config.Tools[sess.Tool], BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24}})
+	_, err = lifecycle.Launch(LaunchRequest{Session: sess, Tool: runtime.Config.CLIs[sess.Tool], BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24}})
 	if !errors.Is(err, rollbackErr) || !strings.Contains(err.Error(), sess.ID) || !strings.Contains(err.Error(), "has no row") || !strings.Contains(err.Error(), "row persistence failed") {
 		t.Fatalf("rollback error omitted persistence or surviving pane context: %v", err)
 	}
@@ -352,7 +352,7 @@ func TestLifecycleSpawnHandsBackTheWorktreeWhenLaunchFails(t *testing.T) {
 	testenv.Must(t, h.store.CreateSession(taken))
 	_, err = lifecycle.Spawn(SpawnRequest{
 		Session:  store.Session{ID: taken.ID, Name: "spawned", Tool: "echoer", Cwd: repo.root},
-		Tool:     runtime.Config.Tools["echoer"],
+		Tool:     runtime.Config.CLIs["echoer"],
 		Plan:     launch.Plan{Command: "sleep 30"},
 		Pane:     PaneSize{Width: 80, Height: 24},
 		Worktree: &WorktreeRequest{Base: repo.baseRef},
@@ -376,7 +376,7 @@ func TestRelaunchKillsTheNewPaneWhenItsLaunchCannotPersist(t *testing.T) {
 	testenv.Must(t, err)
 	sess := store.Session{ID: "phoenix1", Name: "phoenix", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead}
 	testenv.Must(t, h.store.CreateSession(sess))
-	tool := runtime.Config.Tools[sess.Tool]
+	tool := runtime.Config.CLIs[sess.Tool]
 	bind := func(launchedAt time.Time) error {
 		if err := h.store.Delete(sess.ID); err != nil {
 			return err
@@ -550,9 +550,9 @@ func TestRestartKeepsThePaneOfAnOutdatedCLI(t *testing.T) {
 	testenv.Must(t, err)
 	cli := filepath.Join(t.TempDir(), "old-cli")
 	testenv.Must(t, os.WriteFile(cli, []byte("#!/bin/sh\necho 'old-cli 0.1.0'\n"), 0o755))
-	tool := runtime.Config.Tools[sess.Tool]
+	tool := runtime.Config.CLIs[sess.Tool]
 	tool.Command, tool.MinimumVersion = cli, "9.0.0"
-	runtime.Config.Tools[sess.Tool] = tool
+	runtime.Config.CLIs[sess.Tool] = tool
 
 	_, err = lifecycle.Restart(sess, PaneSize{80, 24})
 	var outdated config.OutdatedToolError

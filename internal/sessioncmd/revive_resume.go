@@ -22,7 +22,7 @@ type resumeOverride struct {
 // checkReviveResume admits a conversation the target's tool can resume by
 // id, saved where the target runs, and held by no other row of that tool.
 // The target's own conversation passes.
-func checkReviveResume(st *store.Store, sess store.Session, tool config.Tool, resume string) (resumeOverride, error) {
+func checkReviveResume(st *store.Store, sess store.Session, tool config.CLI, resume string) (resumeOverride, error) {
 	resume = strings.TrimSpace(resume)
 	if resume == "" {
 		return resumeOverride{}, nil

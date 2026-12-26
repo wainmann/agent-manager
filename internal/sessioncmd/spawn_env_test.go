@@ -132,7 +132,7 @@ func TestSessionsCreateChecksTheChoiceUnderItsEnvironment(t *testing.T) {
 	testenv.Must(t, h.store.CreateGroup("office", h.caller.Cwd))
 	testenv.Must(t, h.store.SetGroupEnvironment("office", "work"))
 	asked := 0
-	h.sessions.loadCatalog = func(_, _ string, _ config.Tool, env store.EnvProfile) (catalog.Catalog, error) {
+	h.sessions.loadCatalog = func(_, _ string, _ config.CLI, env store.EnvProfile) (catalog.Catalog, error) {
 		asked++
 		if env.Vars["AM_TEST_ENV"] != env.Name {
 			t.Errorf("asked under %+v", env)
@@ -177,9 +177,9 @@ func TestSessionsCreateAsksAgainBeforeRefusingAModelOnAKeptList(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cfg, err := h.sessions.loadConfig()
 	testenv.Must(t, err)
-	tool := cfg.Tools["echoer"]
+	tool := cfg.CLIs["echoer"]
 	tool.Catalog, tool.CatalogCommand = "opencode", "listing-cli"
-	cfg.Tools["echoer"] = tool
+	cfg.CLIs["echoer"] = tool
 	h.sessions.loadCatalog = loadCatalog
 	spawn := func(step, model, refusal string, wantAsks int) {
 		t.Helper()

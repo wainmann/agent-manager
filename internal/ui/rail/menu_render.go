@@ -145,6 +145,8 @@ func (r renderer) menuGlyph(item menuItem) string {
 		binding = keybind.Settings
 	case CancelEnd:
 		binding = keybind.CancelEnd
+	case MarkIdle:
+		binding = keybind.MarkIdle
 	}
 	if binding == "" {
 		return ""

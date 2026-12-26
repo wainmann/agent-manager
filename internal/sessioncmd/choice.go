@@ -16,13 +16,13 @@ import (
 
 // loadCatalog and refreshCatalog stop asking on ctrl+c, so the CLI never
 // outlives the command.
-func loadCatalog(configDir, toolName string, tool config.Tool, env store.EnvProfile) (catalog.Catalog, error) {
+func loadCatalog(configDir, toolName string, tool config.CLI, env store.EnvProfile) (catalog.Catalog, error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	return catalog.Load(ctx, configDir, toolName, tool, env)
 }
 
-func refreshCatalog(configDir, toolName string, tool config.Tool, env store.EnvProfile) (catalog.Catalog, error) {
+func refreshCatalog(configDir, toolName string, tool config.CLI, env store.EnvProfile) (catalog.Catalog, error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	return catalog.Refresh(ctx, configDir, toolName, tool, env)
@@ -30,7 +30,7 @@ func refreshCatalog(configDir, toolName string, tool config.Tool, env store.EnvP
 
 // choose refuses what the CLI does not list under environment, as the form
 // does.
-func (s *Sessions) choose(runtime *runtime, toolName string, tool config.Tool, environment string, opts CreateSessionOptions) (config.Choice, error) {
+func (s *Sessions) choose(runtime *runtime, toolName string, tool config.CLI, environment string, opts CreateSessionOptions) (config.Choice, error) {
 	model, effort, profile := strings.TrimSpace(opts.Model), strings.TrimSpace(opts.Effort), strings.TrimSpace(opts.Profile)
 	if model == "" && effort == "" && profile == "" {
 		return config.Choice{}, nil

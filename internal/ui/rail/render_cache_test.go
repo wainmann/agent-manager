@@ -1,7 +1,9 @@
 package rail
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -154,10 +156,10 @@ func TestRenderCacheEveryToolAndEquivalentReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Unix(1700000000, 0)
-	for name, tool := range cfg.Tools {
+	for _, name := range append(slices.Sorted(maps.Keys(cfg.CLIs)), cfg.ToolNames()...) {
 		m, ctx := cacheFixture(1, now)
 		m.snapshot.Sessions[0].Tool = name
-		m.snapshot.Sessions[0].IsShell = tool.Shell
+		m.snapshot.Sessions[0].IsShell = cfg.IsTool(name)
 		m.rebuildRows()
 		var cache RenderCache
 		frame := assertCachedFrame(t, &cache, m, ctx, Frame{}, now)

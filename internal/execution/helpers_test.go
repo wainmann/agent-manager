@@ -110,7 +110,7 @@ func buildModel(t *testing.T) *harness {
 		t.Skip(tmux.Binary + " not installed")
 	}
 	cfg := config.Config{
-		Tools: map[string]config.Tool{
+		CLIs: map[string]config.CLI{
 			"claude": {Command: "cat", DefaultStatus: status.Idle},
 			// Parks the terminal cursor below its footer and paints the
 			// composer's caret itself, so the arrow step reads the
@@ -134,13 +134,6 @@ func buildModel(t *testing.T) *harness {
 					{State: status.Waiting, Pattern: "Enter to confirm"},
 					{State: status.Errored, Pattern: `(?im)^\s*error:`},
 				},
-			},
-			// The terminal tab, carrying no command and the shell flag, the
-			// way the generated config ships it.
-			"terminal": {
-				Shell:         true,
-				DefaultStatus: status.Idle,
-				InputPrefix:   `(?m)^\s*(?:(?:\S+\s+){0,3}[❯>$#›»→%➜]|PS [^\n>]*>)\s`,
 			},
 			// Shows every control character it is sent as ^X, with the tty
 			// flow and line-editing keys turned off so ctrl+q and ctrl+r
@@ -253,24 +246,31 @@ func buildModel(t *testing.T) *harness {
 			"claude-slow-hook": fakeClaudeHooked(t, 2),
 			"claude-fast-hook": fakeClaudeHooked(t, 0),
 		},
+		// The terminal tab, carrying no command, the way the binary ships it.
+		Tools: map[string]config.Tool{
+			"terminal": {
+				DefaultStatus: status.Idle,
+				InputPrefix:   `(?m)^\s*(?:(?:\S+\s+){0,3}[❯>$#›»→%➜]|PS [^\n>]*>)\s`,
+			},
+		},
 	}
 	for _, frames := range composerFrames {
 		for _, start := range []string{"composer-empty", "composer-draft-start"} {
-			cfg.Tools[frames.replay(start)] = replayComposer(t, frames, start)
+			cfg.CLIs[frames.replay(start)] = replayComposer(t, frames, start)
 		}
 	}
 	for _, start := range []string{"composer-empty-no-color", "composer-draft-start-no-color"} {
-		cfg.Tools[claudeNoColor.replay(start)] = replayComposer(t, claudeNoColor, start)
+		cfg.CLIs[claudeNoColor.replay(start)] = replayComposer(t, claudeNoColor, start)
 	}
 	// Windows has no cat or sh: the tools run the test binary's stand-ins.
 	if runtime.GOOS == "windows" {
 		for _, name := range testfixture.Tools() {
-			tool, ok := cfg.Tools[name]
+			tool, ok := cfg.CLIs[name]
 			if !ok {
 				continue
 			}
 			tool.Command = testfixture.Command(name)
-			cfg.Tools[name] = tool
+			cfg.CLIs[name] = tool
 		}
 	}
 	dbPath := filepath.Join(t.TempDir(), "state.db")
@@ -319,7 +319,7 @@ func (h *harness) applyCmd(t *testing.T, cmd func() any) {
 }
 func (h *harness) sessionRows() []store.Session { return h.sessions }
 func (h *harness) spawnSession(toolName, name, dir, group, prompt string, autoNamed, worktree bool) error {
-	tool := h.cfg.Tools[toolName]
+	tool := h.cfg.CLIs[toolName]
 	id := uuid.NewString()[:8]
 	repo, branch := "", ""
 	if worktree {
@@ -578,7 +578,7 @@ func settle() {
 // built-in claude pane rules. submit is the Enter after a paste that submits
 // it, 0 for none; every other Enter leaves the paste in the composer with
 // the caret at its start.
-func fakeClaude(t *testing.T, layout string, submit int) config.Tool {
+func fakeClaude(t *testing.T, layout string, submit int) config.CLI {
 	t.Helper()
 	return claudeStandIn(t, "2.1.332", fmt.Sprintf("%s %d", layout, submit))
 }
@@ -588,7 +588,7 @@ func fakeClaude(t *testing.T, layout string, submit int) config.Tool {
 // seconds and blocks one carrying the word BLOCKME, and reports status
 // through the hooks the manager generates for the session, as Claude Code
 // does.
-func fakeClaudeHooked(t *testing.T, delay int) config.Tool {
+func fakeClaudeHooked(t *testing.T, delay int) config.CLI {
 	t.Helper()
 	tool := claudeStandIn(t, "2.1.335", fmt.Sprint(delay))
 	tool.StatusSource = hooks.StatusSourceClaude
@@ -597,21 +597,21 @@ func fakeClaudeHooked(t *testing.T, delay int) config.Tool {
 
 // claudeStandIn runs a release's fake-claude.sh under the built-in claude
 // pane rules.
-func claudeStandIn(t *testing.T, release, args string) config.Tool {
+func claudeStandIn(t *testing.T, release, args string) config.CLI {
 	t.Helper()
 	defaults, err := config.Default()
 	testenv.Must(t, err)
 	frames, err := filepath.Abs(filepath.Join("testdata", "claude", release))
 	testenv.Must(t, err)
 	command := fmt.Sprintf("sh %s %s %s", tmux.ShellQuote(filepath.Join(frames, "fake-claude.sh")), tmux.ShellQuote(frames), args)
-	return paneRules(defaults.Tools["claude"], command)
+	return paneRules(defaults.CLIs["claude"], command)
 }
 
 // paneRules is a built-in tool's pane rules under a stand-in command. The
 // whole tool would bring its hooks, session id flags and MCP launch
 // arguments, which no stand-in takes.
-func paneRules(tool config.Tool, command string) config.Tool {
-	return config.Tool{
+func paneRules(tool config.CLI, command string) config.CLI {
+	return config.CLI{
 		Command:          command,
 		DefaultStatus:    tool.DefaultStatus,
 		ActivityCutoff:   tool.ActivityCutoff,
@@ -663,7 +663,7 @@ func (f composerFrame) replay(start string) string {
 
 // replayComposer replays a tool's captured composer under its built-in pane
 // rules, starting on the frame start.
-func replayComposer(t *testing.T, frames composerFrame, start string) config.Tool {
+func replayComposer(t *testing.T, frames composerFrame, start string) config.CLI {
 	t.Helper()
 	defaults, err := config.Default()
 	testenv.Must(t, err)
@@ -671,7 +671,7 @@ func replayComposer(t *testing.T, frames composerFrame, start string) config.Too
 	testenv.Must(t, err)
 	script, err := filepath.Abs(filepath.Join("testdata", "replay-composer.sh"))
 	testenv.Must(t, err)
-	return paneRules(defaults.Tools[frames.tool], fmt.Sprintf("sh %s %s %s", tmux.ShellQuote(script), tmux.ShellQuote(dir), start))
+	return paneRules(defaults.CLIs[frames.tool], fmt.Sprintf("sh %s %s %s", tmux.ShellQuote(script), tmux.ShellQuote(dir), start))
 }
 
 func TestReplayComposerReadsAByteStream(t *testing.T) {
