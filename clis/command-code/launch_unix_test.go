@@ -19,5 +19,5 @@ func TestCommandCodeLoadsAModForTheSession(t *testing.T) {
 	if want := "cmd --session abc --mod mine.ts --mod " + tmux.ShellQuote(path); command != want {
 		t.Fatalf("command = %q, want %q", command, want)
 	}
-	clitest.WantGenerated(t, path, testenv.JSONString(clitest.OddExe), `"--tool", "command-code", "--spawned"`, "onSessionStart", "info.sessionId")
+	clitest.WantGenerated(t, path, testenv.JSONString(clitest.OddExe), `"--tool", "acme", "--spawned"`, "onSessionStart", "info.sessionId")
 }

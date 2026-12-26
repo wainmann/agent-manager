@@ -26,10 +26,10 @@ import (
 func logTelemetry(target sessionreport.Target, command string, env map[string]string) (string, error) {
 	inUse, err := telemetryInUse(target.Cwd)
 	if err != nil {
-		return sessionreport.Unwired("gemini", command, err.Error()), nil
+		return sessionreport.Unwired(target, command, err.Error()), nil
 	}
 	if inUse {
-		return sessionreport.Unwired("gemini", command, "its own telemetry settings are in use"), nil
+		return sessionreport.Unwired(target, command, "its own telemetry settings are in use"), nil
 	}
 	if err := os.Remove(target.TelemetryFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
@@ -39,7 +39,7 @@ func logTelemetry(target sessionreport.Target, command string, env map[string]st
 	env["GEMINI_TELEMETRY_OUTFILE"] = target.TelemetryFile
 	env["GEMINI_TELEMETRY_LOG_PROMPTS"] = "false"
 	env["GEMINI_TELEMETRY_TRACES_ENABLED"] = "false"
-	follower := tmux.ShellQuote(target.Exe) + " follow-telemetry --tool gemini --file " + tmux.ShellQuote(target.TelemetryFile)
+	follower := tmux.ShellQuote(target.Exe) + " follow-telemetry --tool " + target.CLI + " --file " + tmux.ShellQuote(target.TelemetryFile)
 	return follower + " </dev/null >/dev/null 2>&1 & " + command, nil
 }
 

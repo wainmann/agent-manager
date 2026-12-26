@@ -14,7 +14,7 @@ import (
 const oddExe = `/opt/a b/it's "here"/agent-manager`
 
 func TestHookCommandQuotesTheBinary(t *testing.T) {
-	got := HookCommand(oddExe, "codex", "session_id")
+	got := HookCommand(Target{CLI: "codex", Exe: oddExe}, "session_id")
 	if want := "exec " + tmux.ShellQuote(oddExe) + " track-conversation --tool codex --key session_id"; got != want {
 		t.Fatalf("HookCommand = %q, want %q", got, want)
 	}

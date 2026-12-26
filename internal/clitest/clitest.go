@@ -50,12 +50,15 @@ func Engine(t testing.TB, name string, load func() (config.CLI, error)) *status.
 // OddExe is an agent-manager path every generated command has to quote.
 const OddExe = `/opt/a b/it's "here"/agent-manager`
 
+// RowCLI is the name the row of a Target runs, which no folder has.
+const RowCLI = "acme"
+
 // Target is a launch to wire reporting into, over directories of its own.
 func Target(t testing.TB) sessionreport.Target {
 	t.Helper()
 	hooksDir := t.TempDir()
 	return sessionreport.Target{
-		Exe: OddExe, HooksDir: hooksDir, Cwd: t.TempDir(),
+		CLI: RowCLI, Exe: OddExe, HooksDir: hooksDir, Cwd: t.TempDir(),
 		SettingsFile: filepath.Join(hooksDir, "row.settings.json"), StatusFile: filepath.Join(hooksDir, "row.status"), TelemetryFile: filepath.Join(hooksDir, "row.otel"),
 		SessionID: "row", Launch: "1", Tracks: true,
 	}

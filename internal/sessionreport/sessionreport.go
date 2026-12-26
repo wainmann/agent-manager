@@ -11,6 +11,7 @@ package sessionreport
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/tmux"
 )
@@ -19,8 +20,8 @@ import (
 // input on stdin and reports the string field key. exec makes the CLI that
 // fired the hook the report's parent, which is how the report proves it
 // comes from the session's own agent.
-func HookCommand(exe, tool, key string) string {
-	return "exec " + tmux.ShellQuote(exe) + " track-conversation --tool " + tool + " --key " + key
+func HookCommand(target Target, key string) string {
+	return "exec " + tmux.ShellQuote(target.Exe) + " track-conversation --tool " + target.CLI + " --key " + key
 }
 
 // SpawnedFlag lets a report come from below the launched process, for the npm
@@ -29,6 +30,8 @@ const SpawnedFlag = "--spawned"
 
 // Target is the launch a CLI's folder wires its own reporting into.
 type Target struct {
+	// CLI is the name the session's row runs, which a report has to carry.
+	CLI string
 	// Exe is the agent-manager binary a report runs.
 	Exe string
 	// HooksDir is the manager's own directory for generated files.
@@ -52,8 +55,8 @@ type Target struct {
 // Unwired lets a launch go ahead when the tool cannot be wired: the
 // agent runs as it did before this wiring existed, and the pane says so
 // before the agent starts.
-func Unwired(tool, command, reason string) string {
-	notice := fmt.Sprintf("agent-manager: %s will not report conversation switches, so revive reopens the conversation it started with: %s", tool, reason)
+func Unwired(target Target, command, reason string) string {
+	notice := fmt.Sprintf("agent-manager: %s will not report conversation switches, so revive reopens the conversation it started with: %s", target.CLI, reason)
 	return "printf '%s\\n' " + tmux.ShellQuote(notice) + " >&2; " + command
 }
 
@@ -62,4 +65,13 @@ func Unwired(tool, command, reason string) string {
 func JSString(value any) string {
 	data, _ := json.Marshal(value)
 	return string(data)
+}
+
+// Fill puts the binary and the CLI's name in a generated source, where it
+// holds the strings "AGENT_MANAGER_EXE" and "AGENT_MANAGER_CLI".
+func (target Target) Fill(source string) string {
+	return strings.NewReplacer(
+		`"AGENT_MANAGER_EXE"`, JSString(target.Exe),
+		`"AGENT_MANAGER_CLI"`, JSString(target.CLI),
+	).Replace(source)
 }

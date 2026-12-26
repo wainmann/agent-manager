@@ -211,7 +211,7 @@ func TestAddHooksReportsConversationsOnlyWhenTheLaunchTracksThem(t *testing.T) {
 		}
 		raw, err := os.ReadFile(target.SettingsFile)
 		testenv.Must(t, err)
-		if got := strings.Contains(string(raw), " track-conversation --tool claude --key session_id --source source"); got != tracks {
+		if got := strings.Contains(string(raw), " track-conversation --tool acme --key session_id --source source"); got != tracks {
 			t.Fatalf("a launch that tracks = %v: settings report the conversation = %v:\n%s", tracks, got, raw)
 		}
 	}

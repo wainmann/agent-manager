@@ -42,7 +42,7 @@ func TestCodexAddsHooksForTheLaunchOnly(t *testing.T) {
 		}
 		groups := parsed.Hooks[event]
 		if len(groups) != 1 || len(groups[0].Hooks) != 1 || groups[0].Hooks[0].Type != "command" ||
-			groups[0].Hooks[0].Command != sessionreport.HookCommand(clitest.OddExe, "codex", "session_id")+" --spawned" {
+			groups[0].Hooks[0].Command != sessionreport.HookCommand(clitest.Target(t), "session_id")+" --spawned" {
 			t.Fatalf("-c %q = %+v, want our one handler for %s", words[2*i+1], parsed, event)
 		}
 	}

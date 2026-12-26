@@ -92,7 +92,7 @@ func writeSettings(target sessionreport.Target, trackCommand string) error {
 func addHooks(target sessionreport.Target, command string) (string, error) {
 	trackCommand := ""
 	if target.Tracks {
-		trackCommand = sessionreport.HookCommand(target.Exe, "claude", "session_id") + " --source source"
+		trackCommand = sessionreport.HookCommand(target, "session_id") + " --source source"
 	}
 	if err := writeSettings(target, trackCommand); err != nil {
 		return "", err

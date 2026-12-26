@@ -21,7 +21,7 @@ func addPlugin(target sessionreport.Target, command string, _ map[string]string)
 	}
 	// A subagent fires the same hooks under its own id, with an agentId the
 	// main agent's input never carries.
-	handler := []map[string]any{{"type": "command", "bash": sessionreport.HookCommand(target.Exe, "copilot", "sessionId") + " --unless agentId", "timeoutSec": 10}}
+	handler := []map[string]any{{"type": "command", "bash": sessionreport.HookCommand(target, "sessionId") + " --unless agentId", "timeoutSec": 10}}
 	config, _ := json.MarshalIndent(map[string]any{"version": 1, "hooks": map[string]any{"sessionStart": handler, "userPromptSubmitted": handler}}, "", "  ")
 	if err := atomicfile.WriteIfChanged(filepath.Join(dir, "hooks", "hooks.json"), config, 0o644); err != nil {
 		return "", err

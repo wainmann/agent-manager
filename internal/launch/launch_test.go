@@ -435,6 +435,11 @@ func TestEnvironmentWiresTheSessionReport(t *testing.T) {
 	if command != agentLaunch(manager, "cat") || env["OPENCODE_CLI_CONFIG_CONTENT"] != plugin {
 		t.Fatalf("opencode launch = %q %v, want the plugin in the environment", command, env)
 	}
+	source, err := os.ReadFile(filepath.Join(manager.Dir(), "agent-manager-opencode", "tui.ts"))
+	testenv.Must(t, err)
+	if !strings.Contains(string(source), `"--tool", "opencode"`) {
+		t.Fatalf("the plugin does not report under the row's own name:\n%s", source)
+	}
 
 	t.Setenv("OPENCODE_CLI_CONFIG_CONTENT", `{"plugins":["theirs"]}`)
 	_, env, _, err = Environment(manager, "opencode", opencode, opencode.Command, "abcd1234", t.TempDir(), time.Time{}, nil)

@@ -20,7 +20,7 @@ func TestGeminiLogsTelemetryToAFileOfTheManagers(t *testing.T) {
 	testenv.WriteFile(t, target.TelemetryFile, "from an earlier launch", time.Now())
 	env := map[string]string{}
 	command, err := clitest.Load(t, CLI).Report(target, "gemini --resume abc", env)
-	follower := tmux.ShellQuote(clitest.OddExe) + " follow-telemetry --tool gemini --file " + tmux.ShellQuote(target.TelemetryFile) + " </dev/null >/dev/null 2>&1 & "
+	follower := tmux.ShellQuote(clitest.OddExe) + " follow-telemetry --tool acme --file " + tmux.ShellQuote(target.TelemetryFile) + " </dev/null >/dev/null 2>&1 & "
 	if err != nil || command != follower+"gemini --resume abc" {
 		t.Fatalf("Report = %q, %v; want the follower started beside the agent", command, err)
 	}

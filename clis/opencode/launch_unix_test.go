@@ -31,7 +31,7 @@ func TestOpencodeLoadsACLIPluginThroughItsEnvironment(t *testing.T) {
 	if got, want := env["OPENCODE_CLI_CONFIG_CONTENT"], `{"plugins":["file://`+dir+`"]}`; got != want {
 		t.Fatalf("OPENCODE_CLI_CONFIG_CONTENT = %s, want %s", got, want)
 	}
-	clitest.WantGenerated(t, filepath.Join(dir, "tui.ts"), testenv.JSONString(clitest.OddExe), "info.parentID", `from "@opencode/plugin/tui"`, "context.ui.router.current()")
+	clitest.WantGenerated(t, filepath.Join(dir, "tui.ts"), testenv.JSONString(clitest.OddExe), `"--tool", "acme"`, "info.parentID", `from "@opencode/plugin/tui"`, "context.ui.router.current()")
 }
 
 // opencode takes the plugin list in the variable over the one in cli.json

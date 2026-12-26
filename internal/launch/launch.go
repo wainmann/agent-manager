@@ -281,7 +281,7 @@ func Environment(manager *hooks.Manager, toolName string, tool config.CLI, baseC
 		command = registered
 	}
 	target := sessionreport.Target{
-		Exe: Executable(), HooksDir: manager.Dir(), Cwd: cwd,
+		CLI: toolName, Exe: Executable(), HooksDir: manager.Dir(), Cwd: cwd,
 		SettingsFile: manager.SettingsFile(id), StatusFile: manager.StatusFile(id), TelemetryFile: manager.TelemetryFile(id, stamp),
 		SessionID: id, Launch: launch, Tracks: tracksConversations,
 	}

@@ -29,18 +29,18 @@ const cliConfigVar = "OPENCODE_CLI_CONFIG_CONTENT"
 // along, from the variable when they set it and from the file otherwise.
 func addPlugin(target sessionreport.Target, command string, env map[string]string) (string, error) {
 	dir := filepath.Join(target.HooksDir, "agent-manager-opencode")
-	source := strings.Replace(plugin, `"AGENT_MANAGER_EXE"`, sessionreport.JSString(target.Exe), 1)
+	source := target.Fill(plugin)
 	if err := atomicfile.WriteIfChanged(filepath.Join(dir, "tui.ts"), []byte(source), 0o644); err != nil {
 		return "", err
 	}
 	config, err := cliConfig()
 	if err != nil {
-		return sessionreport.Unwired("opencode", command, err.Error()), nil
+		return sessionreport.Unwired(target, command, err.Error()), nil
 	}
 	var plugins []json.RawMessage
 	if raw, listed := config["plugins"]; listed {
 		if err := json.Unmarshal(raw, &plugins); err != nil {
-			return sessionreport.Unwired("opencode", command, "its plugins setting is not a list"), nil
+			return sessionreport.Unwired(target, command, "its plugins setting is not a list"), nil
 		}
 	}
 	plugins = append(plugins, json.RawMessage(sessionreport.JSString(fileURL(dir))))

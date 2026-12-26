@@ -3,7 +3,6 @@ package commandcode
 import (
 	_ "embed"
 	"path/filepath"
-	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/atomicfile"
 	"github.com/YoanWai/agent-manager/internal/sessionreport"
@@ -19,7 +18,7 @@ var mod string
 // process, which /reload respawns as a child in the same process group.
 func addMod(target sessionreport.Target, command string, _ map[string]string) (string, error) {
 	path := filepath.Join(target.HooksDir, "agent-manager-command-code.ts")
-	source := strings.Replace(mod, `"AGENT_MANAGER_EXE"`, sessionreport.JSString(target.Exe), 1)
+	source := target.Fill(mod)
 	if err := atomicfile.WriteIfChanged(path, []byte(source), 0o644); err != nil {
 		return "", err
 	}

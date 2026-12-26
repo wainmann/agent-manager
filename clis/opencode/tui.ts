@@ -12,7 +12,7 @@ export default Plugin.define({
       const info = context.data.session.get(sessionID);
       if (!info || info.parentID) return;
       try {
-        execFileSync("AGENT_MANAGER_EXE", ["track-conversation", "--tool", "opencode", "--id", sessionID], { stdio: ["ignore", "ignore", "pipe"] });
+        execFileSync("AGENT_MANAGER_EXE", ["track-conversation", "--tool", "AGENT_MANAGER_CLI", "--id", sessionID], { stdio: ["ignore", "ignore", "pipe"] });
         last = sessionID;
       } catch {}
     };

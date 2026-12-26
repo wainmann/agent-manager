@@ -20,7 +20,7 @@ func prepare(command string) (string, error) {
 // which spawns the native binary that fires the hooks as its child in the
 // same process group; the commands Codex runs get a group of their own.
 func addHooks(target sessionreport.Target, command string, _ map[string]string) (string, error) {
-	handler := fmt.Sprintf(`[{hooks=[{type="command",command=%q}]}]`, sessionreport.HookCommand(target.Exe, "codex", "session_id")+" "+sessionreport.SpawnedFlag)
+	handler := fmt.Sprintf(`[{hooks=[{type="command",command=%q}]}]`, sessionreport.HookCommand(target, "session_id")+" "+sessionreport.SpawnedFlag)
 	for _, event := range []string{"SessionStart", "UserPromptSubmit"} {
 		command += " -c " + tmux.ShellQuote("hooks."+event+"="+handler)
 	}

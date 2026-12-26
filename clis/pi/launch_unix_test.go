@@ -9,5 +9,5 @@ import (
 )
 
 func TestPiLoadsAnExtensionBesideTheUsers(t *testing.T) {
-	clitest.WantExtension(t, addExtension, "agent-manager-pi.ts", `["session_start"]`, `...["--tool","pi","--spawned"]`)
+	clitest.WantExtension(t, addExtension, "agent-manager-pi.ts", `["session_start"]`, `...["--tool","acme","--spawned"]`)
 }

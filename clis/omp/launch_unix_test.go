@@ -9,5 +9,5 @@ import (
 )
 
 func TestOmpLoadsAnExtensionBesideTheUsers(t *testing.T) {
-	clitest.WantExtension(t, addExtension, "agent-manager-omp.ts", `["session_start","session_switch","session_branch"]`, `...["--tool","omp"]`)
+	clitest.WantExtension(t, addExtension, "agent-manager-omp.ts", `["session_start","session_switch","session_branch"]`, `...["--tool","acme"]`)
 }
