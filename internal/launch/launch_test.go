@@ -423,6 +423,8 @@ func launchOpencode(t *testing.T, profile map[string]string, model string) (env 
 	testenv.Must(t, err)
 	manager := hooks.NewManager(t.TempDir())
 	tool := cfg.CLIs["opencode"].WithChoice(config.Choice{Model: model})
+	// The version check would run a real opencode.
+	tool.MinimumVersion = ""
 	_, env, _, err = Environment(manager, "opencode", tool, "cat", "abcd1234", t.TempDir(), time.Time{}, profile)
 	testenv.Must(t, err)
 	if file = env["OPENCODE_CONFIG"]; file == filepath.Join(manager.Dir(), "mcp-opencode.json") {
