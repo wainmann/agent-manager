@@ -148,6 +148,10 @@ func (w Writer) send(current store.Session, request Request) error {
 		err = fmt.Errorf("%w: %w", ErrUnreplayed, err)
 	}
 	if !available {
+		// The client can be lost after the write was queued uncounted.
+		if !request.Counted && w.Watch != nil && w.Watch.CountWrite(current.ID, true) {
+			defer w.Watch.WriteLanded(current.ID)
+		}
 		if guarded {
 			err = w.Driver.SendCommand(request.Args...)
 		} else {
@@ -165,7 +169,7 @@ func (w Writer) forward(request Request, blocks int) (bool, error) {
 	if request.GuardedFork() {
 		return false, nil
 	}
-	return w.Watch.ForwardBlocks(request.Command, blocks)
+	return w.Watch.ForwardBlocks(request.Session.ID, request.Command, blocks)
 }
 
 func (w Writer) echoed(id string, request Request, err error) {

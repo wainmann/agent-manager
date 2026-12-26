@@ -290,23 +290,24 @@ func (w *Watcher) Serving(id string) bool {
 	return w.id == id && (w.control != nil || w.polled)
 }
 
-// Forward sends one tmux command through the serving control client and
-// waits for its acknowledgement. Unavailable is the only result that lets a
+// Forward sends one tmux command for pane id through the control client
+// serving it and waits for its acknowledgement. Unavailable is the only result that lets a
 // caller safely use another transport: after Command starts, an error cannot
 // prove whether tmux applied the command before the acknowledgement was lost.
-func (w *Watcher) Forward(command string) (available bool, err error) {
-	return w.ForwardBlocks(command, 1)
+func (w *Watcher) Forward(id, command string) (available bool, err error) {
+	return w.ForwardBlocks(id, command, 1)
 }
 
 // ForwardBlocks is Forward for a command tmux answers with several reply
 // blocks, which the client has to be told to expect. A client whose server
 // does not answer writes is unavailable for them, though it still serves
-// the pane's frames.
-func (w *Watcher) ForwardBlocks(command string, blocks int) (available bool, err error) {
+// the pane's frames, and so is one that moved on to another pane: each psmux
+// session has a server of its own, which cannot reach the pane typed into.
+func (w *Watcher) ForwardBlocks(id, command string, blocks int) (available bool, err error) {
 	w.mu.Lock()
-	control := w.control
+	control, serves := w.control, w.id == id
 	w.mu.Unlock()
-	if control == nil || !control.CarriesWrites() {
+	if control == nil || !serves || !control.CarriesWrites() {
 		return false, nil
 	}
 	return true, control.SendBlocks(command, blocks)

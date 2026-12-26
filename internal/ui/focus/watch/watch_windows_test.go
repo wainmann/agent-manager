@@ -80,7 +80,7 @@ func TestFocusWatchServesAPsmuxPaneOverItsControlClient(t *testing.T) {
 	if counted && watch.CaughtUp(queued-1) {
 		t.Fatal("a frame from before the counted write reads as caught up")
 	}
-	available, err := watch.Forward(command)
+	available, err := watch.Forward(id, command)
 	if available != control.CarriesWrites() {
 		t.Fatalf("Forward available = %v, want the probe's answer %v", available, control.CarriesWrites())
 	}

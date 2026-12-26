@@ -23,7 +23,7 @@ func TestFocusWatchForwardDistinguishesUnavailableFromAdmitted(t *testing.T) {
 	driver := requireDriver(t)
 	watch := newTestWatcher(driver, func(any) {})
 	t.Cleanup(watch.Close)
-	if available, err := watch.Forward("display-message -p"); available || err != nil {
+	if available, err := watch.Forward("unserved", "display-message -p"); available || err != nil {
 		t.Fatalf("unserved forward = available %v, err %v", available, err)
 	}
 
@@ -38,11 +38,14 @@ func TestFocusWatchForwardDistinguishesUnavailableFromAdmitted(t *testing.T) {
 	}
 
 	command := `display-message -p -t ` + tmux.PaneTarget(id) + ` "#{session_name}"`
-	if available, err := watch.Forward(command); !available || err != nil {
+	if available, err := watch.Forward(id, command); !available || err != nil {
 		t.Fatalf("served forward = available %v, err %v", available, err)
 	}
-	if available, err := watch.Forward("not-a-real-tmux-command"); !available || err == nil {
+	if available, err := watch.Forward(id, "not-a-real-tmux-command"); !available || err == nil {
 		t.Fatalf("rejected forward = available %v, err %v", available, err)
+	}
+	if available, err := watch.Forward("left-behind", command); available || err != nil {
+		t.Fatalf("forward for a pane the watcher left = available %v, err %v", available, err)
 	}
 }
 
@@ -395,7 +398,7 @@ func TestFocusWatchForwardsInputAndCapturesReplyDuringOutput(t *testing.T) {
 	testenv.Must(t, driver.SendText(id, `stty -echo; (i=1; while [ "$i" -le 20 ]; do printf '%s-stream-%s\n' "$((6*7))" "$i"; i=$((i+1)); sleep 0.1; done) & `+
 		`IFS= read -r key; printf '%s-reply-%s\n' "$((6*7))" "$key"; wait`))
 	waitFocusArrival(t, arrivals, "42-stream-1")
-	if available, err := watch.Forward("send-keys -t " + tmux.PaneTarget(id) + " -- a Enter"); !available || err != nil {
+	if available, err := watch.Forward(id, "send-keys -t "+tmux.PaneTarget(id)+" -- a Enter"); !available || err != nil {
 		t.Fatalf("forwarded key = available %v, err %v", available, err)
 	}
 	watch.InputSent(id)
@@ -410,7 +413,7 @@ func TestFocusWatchWaitsForPaneOutputAfterInput(t *testing.T) {
 	for len(arrivals) > 0 {
 		<-arrivals
 	}
-	if available, err := watch.Forward("send-keys -t " + tmux.PaneTarget(id) + " -l a"); !available || err != nil {
+	if available, err := watch.Forward(id, "send-keys -t "+tmux.PaneTarget(id)+" -l a"); !available || err != nil {
 		t.Fatal("control client did not accept input")
 	}
 	watch.InputSent(id)
@@ -465,7 +468,7 @@ const heldEchoPane = `echo $((6*7))ready; while IFS= read -rsn1 key; do printf "
 // key costs no forked tmux client.
 func pressFocusKey(t *testing.T, watch *Watcher, id, key string) {
 	t.Helper()
-	if available, err := watch.Forward("send-keys -t " + tmux.PaneTarget(id) + " -l " + key); !available || err != nil {
+	if available, err := watch.Forward(id, "send-keys -t "+tmux.PaneTarget(id)+" -l "+key); !available || err != nil {
 		t.Fatalf("send-keys %s: available %v, err %v", key, available, err)
 	}
 }
