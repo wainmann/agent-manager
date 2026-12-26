@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/clis"
+	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/execution"
 	"github.com/YoanWai/agent-manager/internal/feed"
 	"github.com/YoanWai/agent-manager/internal/keybind"
