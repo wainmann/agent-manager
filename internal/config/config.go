@@ -194,7 +194,7 @@ type CLI struct {
 	ModelEnv string `toml:"model_env"`
 	// Env is the environment WithChoice gives every launch line.
 	Env map[string]string `toml:"-"`
-	// Order is the CLI's place in the pickers; those without one follow by name.
+	// Order is the CLI's place in the pickers.
 	Order int `toml:"-"`
 }
 

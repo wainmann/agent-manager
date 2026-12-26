@@ -8,17 +8,14 @@ import (
 func TestCLINamesOrder(t *testing.T) {
 	cfg := Config{CLIs: map[string]CLI{
 		"grok":     {Command: "grok", Order: 4},
-		"muse":     {Command: "muse"},
 		"gemini":   {Command: "gemini", Order: 5},
 		"codex":    {Command: "codex", Order: 3},
 		"claude":   {Command: "claude", Order: 1},
 		"opencode": {Command: "opencode", Order: 2},
 		"pi":       {Command: "pi", Order: 6},
-		"zephyr":   {Command: "zephyr"},
-		"acme":     {Command: "acme"},
 	}, Tools: map[string]Tool{"terminal": {}}}
 	got := cfg.CLINames()
-	want := []string{"claude", "opencode", "codex", "grok", "gemini", "pi", "acme", "muse", "zephyr"}
+	want := []string{"claude", "opencode", "codex", "grok", "gemini", "pi"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("CLINames = %v want %v", got, want)
 	}

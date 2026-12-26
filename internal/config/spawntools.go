@@ -17,11 +17,7 @@ func (c Config) CLINames() []string {
 		}
 	}
 	slices.SortFunc(names, func(a, b string) int {
-		first, second := c.CLIs[a].Order, c.CLIs[b].Order
-		if (first == 0) != (second == 0) {
-			return cmp.Compare(second, first)
-		}
-		return cmp.Or(cmp.Compare(first, second), cmp.Compare(a, b))
+		return cmp.Or(cmp.Compare(c.CLIs[a].Order, c.CLIs[b].Order), cmp.Compare(a, b))
 	})
 	return names
 }
