@@ -48,6 +48,22 @@ func stateDB(env agentsession.Env, profile string) string {
 	return filepath.Join(root, "state.db")
 }
 
+// madeByCLI is the condition on a sessions row that Hermes' CLI created it.
+// Hermes 1.x soon relabels a CLI conversation "local", as it does those of its
+// other apps, and keeps where it began in created_source, which older releases
+// do not have.
+func madeByCLI(ctx context.Context, db *sql.DB) (string, error) {
+	var recorded bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'created_source')`).Scan(&recorded)
+	if err != nil {
+		return "", err
+	}
+	if recorded {
+		return `'cli' IN (source, created_source)`, nil
+	}
+	return `source = 'cli'`, nil
+}
+
 // capture finds the CLI conversation Hermes created after first input.
 // Hermes records exact cwd and Unix creation time in state.db, which
 // distinguishes parallel sessions in the same project.
@@ -59,10 +75,14 @@ func capture(path, cwd string, launchedAt time.Time, claimed map[string]bool) (s
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	byCLI, err := madeByCLI(ctx, db)
+	if err != nil {
+		return "", false
+	}
 	rows, err := db.QueryContext(ctx, `
 		SELECT id, cwd, started_at
 		FROM sessions
-		WHERE source = 'cli' AND started_at >= ?
+		WHERE `+byCLI+` AND started_at >= ?
 		ORDER BY started_at ASC
 		LIMIT 200`, float64(launchedAt.UnixNano())/float64(time.Second))
 	if err != nil {
@@ -100,10 +120,14 @@ const activitySQL = `MAX(
 )`
 
 func queryActivity(ctx context.Context, db *sql.DB, add func(id string, sessionCwd sql.NullString, activity float64)) error {
+	byCLI, err := madeByCLI(ctx, db)
+	if err != nil {
+		return err
+	}
 	rows, err := db.QueryContext(ctx, `
 		SELECT s.id, s.cwd, `+activitySQL+`
 		FROM sessions s
-		WHERE s.source = 'cli'`)
+		WHERE `+byCLI)
 	if err != nil {
 		return err
 	}

@@ -307,6 +307,39 @@ func TestHermesStateDBIgnoresATrailingSeparator(t *testing.T) {
 	}
 }
 
+// Hermes 1.1.1 turns the source of a CLI or desktop conversation into "local"
+// moments after it starts, and only created_source still tells them apart.
+func TestHermesConversationRelabelledLocalIsStillFound(t *testing.T) {
+	cli := clitest.Load(t, CLI)
+	cwd, home, launchedAt := agentsession.ResolvePath(t.TempDir()), t.TempDir(), time.Now().Add(-time.Minute)
+	path := writeStateDBAt(t, filepath.Join(home, "state.db"),
+		sessionRow{id: "desktop-conv", source: "local", cwd: cwd, started: launchedAt.Add(time.Second)},
+		sessionRow{id: "cli-conv", source: "local", cwd: cwd, started: launchedAt.Add(2 * time.Second)},
+	)
+	db, err := sql.Open("sqlite", path)
+	testenv.Must(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec(`ALTER TABLE sessions ADD COLUMN created_source TEXT;
+		UPDATE sessions SET created_source = CASE id WHEN 'cli-conv' THEN 'cli' ELSE 'desktop' END`)
+	testenv.Must(t, err)
+
+	launch := agentsession.Launch{Cwd: cwd, Env: agentsession.Env{"HERMES_HOME": home}}
+	if id, ok := cli.Conversations.Capture(launch, launchedAt, map[string]bool{}, ""); !ok || id != "cli-conv" {
+		t.Errorf("captured %q %v, want cli-conv", id, ok)
+	}
+	for id, want := range map[string]bool{"cli-conv": true, "desktop-conv": false} {
+		if saved, err := cli.HasSaved("hermes", id, launch); err != nil || saved != want {
+			t.Errorf("%s saved = %v %v, want %v", id, saved, err, want)
+		}
+	}
+	snapshot, err := cli.Conversations.Snapshot(launch)
+	testenv.Must(t, err)
+	setActivity(t, path, "cli-conv", time.Now())
+	if id, ok := agentsession.Recapture(cli.Conversations, launch, snapshot, map[string]bool{}); !ok || id != "cli-conv" {
+		t.Errorf("recaptured %q %v, want cli-conv", id, ok)
+	}
+}
+
 func TestSavedReadsTheHomeAndProfileTheLaunchSelects(t *testing.T) {
 	cwd, hermesHome := agentsession.ResolvePath(t.TempDir()), t.TempDir()
 	writeStateDBAt(t, filepath.Join(hermesHome, "profiles", "work", "state.db"), sessionRow{id: "conv-hermes", source: "cli", cwd: cwd, started: time.Now()})
