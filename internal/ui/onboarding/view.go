@@ -281,7 +281,7 @@ func copyFor(step Step) (string, string) {
 	case Theme:
 		return "Pick a theme", "Try a few. The whole screen follows along."
 	case CrashReports:
-		return "Send crash reports?", "If agent-manager crashes, a report to Sentry gives its version, your system and where the code failed. Prompts, session contents and your paths stay out. Sentry sees your IP address."
+		return "Send agent-manager crash reports?", "Each tells Sentry your version, system, IP address and where the code failed. Prompts, session contents and paths stay out."
 	case QuickPrompt:
 		return "Start an agent in one line", "Pick a group, type the task, done."
 	case Sessions:

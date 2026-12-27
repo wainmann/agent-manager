@@ -413,3 +413,23 @@ func TestCrashReportStepShowsWhatACrashSends(t *testing.T) {
 		t.Fatalf("a short preview lost its top:\n%s", short)
 	}
 }
+
+func TestShortTerminalsShowTheWholeCrashReportStep(t *testing.T) {
+	m := setupModel(t)
+	for setupState(t, m).Step() != uionboarding.CrashReports {
+		pressKeys(m, enterKey)
+	}
+	m.layout.width, m.layout.height = 80, 14
+	text := strings.Join(strings.Fields(ansi.Strip(preparedView(m))), " ")
+	for _, want := range []string{"IP address", "paths stay out", "send nothing", "send one per crash"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("80x14 lost %q:\n%s", want, text)
+		}
+	}
+	clickSetup(t, m, "send one per crash")
+	pressKeys(m, enterKey)
+	m.drainEffects(t)
+	if got := storedSetting(t, m, uisettings.CrashReportsSetting); got != "on" {
+		t.Errorf("a click on On at 80x14 stored %q", got)
+	}
+}
