@@ -23,6 +23,8 @@ func setupModel(t *testing.T) *Model {
 	t.Helper()
 	previous := uitheme.Current()
 	t.Cleanup(func() { applyTheme(previous) })
+	t.Setenv(crashreport.EnvVar, "")
+	testenv.Must(t, os.Unsetenv(crashreport.EnvVar))
 	m := buildModel(t)
 	m.layout.width, m.layout.height = 120, 36
 	m.openSetup(true)

@@ -240,9 +240,10 @@ func (m *Model) Click(col, line int) Outcome {
 	return Outcome{}
 }
 
-// Wheel moves through the options the way ↑↓ do.
+// Wheel moves through the options the way ↑↓ do, except on the crash
+// report step, where a scroll must not turn reports on.
 func (m *Model) Wheel(step int) Outcome {
-	if m.leaving {
+	if m.leaving || m.Step() == CrashReports {
 		return Outcome{}
 	}
 	m.move(step)

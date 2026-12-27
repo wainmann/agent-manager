@@ -267,6 +267,7 @@ func TestHintsUsePortableDirectionsInCompatible(t *testing.T) {
 func TestCrashReportsStayOffUntilPicked(t *testing.T) {
 	m := New(agents, defaults(), true)
 	walkTo(t, &m, CrashReports)
+	m.Wheel(1)
 	if out := m.Key(press("enter")); out.Action != Save || out.Choices.CrashReports {
 		t.Fatalf("enter without a pick = %+v", out)
 	}
