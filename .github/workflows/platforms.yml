@@ -107,10 +107,11 @@ jobs:
           sudo make install
           hash -r
           test "$(tmux -V)" = "tmux $VERSION"
+      # -p 2 keeps the heavy packages from starving the timing-sensitive ones, as on Windows.
       - name: Tests
         run: |
           mkdir -p /tmp/am/zsh
-          env -u TMUX -u TMUX_PANE TMUX_TMPDIR=/tmp/am ZDOTDIR=/tmp/am/zsh SHELL=/bin/sh go test -timeout 40m ./...
+          env -u TMUX -u TMUX_PANE TMUX_TMPDIR=/tmp/am ZDOTDIR=/tmp/am/zsh SHELL=/bin/sh go test -p 2 -timeout 40m ./...
       - name: Terminal and SSH scenarios
         if: always()
         run: bash tools/e2e/all_scenarios.sh
@@ -169,7 +170,7 @@ jobs:
       - name: Tests
         if: matrix.suite == 'tests'
         run: |
-          as-tester 'mkdir -p /tmp/am-wsl/zsh && go vet ./... && TMUX_TMPDIR=/tmp/am-wsl ZDOTDIR=/tmp/am-wsl/zsh SHELL=/bin/sh go test -timeout 40m ./...'
+          as-tester 'mkdir -p /tmp/am-wsl/zsh && go vet ./... && TMUX_TMPDIR=/tmp/am-wsl ZDOTDIR=/tmp/am-wsl/zsh SHELL=/bin/sh go test -p 2 -timeout 40m ./...'
       - name: Terminal and SSH scenarios
         if: matrix.suite == 'scenarios'
         run: as-tester bash tools/e2e/all_scenarios.sh
