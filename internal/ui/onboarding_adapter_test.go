@@ -426,6 +426,13 @@ func TestShortTerminalsShowTheWholeCrashReportStep(t *testing.T) {
 			t.Errorf("80x14 lost %q:\n%s", want, text)
 		}
 	}
+	t.Run("environment override", func(t *testing.T) {
+		t.Setenv(crashreport.EnvVar, "1")
+		text := ansi.Strip(preparedView(m))
+		if strings.Contains(text, "send nothing") || !strings.Contains(text, "set by environment") {
+			t.Errorf("80x14 hides the override:\n%s", text)
+		}
+	})
 	clickSetup(t, m, "send one per crash")
 	pressKeys(m, enterKey)
 	m.drainEffects(t)

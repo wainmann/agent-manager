@@ -234,8 +234,12 @@ func (m *Model) column(ctx ViewContext, p palette, width, rows int) ([]string, [
 			add(m.themeRow(p, i, width), i+1)
 		}
 	case CrashReports:
-		add(radioRow(p, !m.chosen.CrashReports, "Off", "send nothing", width), 0)
-		add(radioRow(p, m.chosen.CrashReports, "On", "send one per crash", width), 1)
+		off, on := "send nothing", "send one per crash"
+		if ctx.CrashOverride != "" {
+			off, on = "set by environment", "set by environment"
+		}
+		add(radioRow(p, !m.chosen.CrashReports, "Off", off, width), 0)
+		add(radioRow(p, m.chosen.CrashReports, "On", on, width), 1)
 		if ctx.CrashOverride != "" {
 			add("", -1)
 			for _, line := range strings.Split(ansi.Wordwrap(ctx.CrashOverride, width-2, ""), "\n") {
