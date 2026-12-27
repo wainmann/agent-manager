@@ -18,7 +18,7 @@ jobs:
   real-clis:
     name: real-clis (${{ matrix.os }})
     runs-on: ${{ matrix.os }}-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +49,10 @@ jobs:
           "$env:RUNNER_TEMP\psmux" >> $env:GITHUB_PATH
       - name: Build
         run: go build -o bin/am-real.exe .
+      # In this job, since GitHub is short of macOS machines.
+      - name: Terminal and SSH scenarios
+        if: matrix.os == 'macos'
+        run: bash tools/e2e/all_scenarios.sh
       - name: Install every agent CLI
         run: python tools/e2e/install_clis.py
         env:
@@ -109,21 +113,6 @@ jobs:
           env -u TMUX -u TMUX_PANE TMUX_TMPDIR=/tmp/am ZDOTDIR=/tmp/am/zsh SHELL=/bin/sh go test -timeout 40m ./...
       - name: Terminal and SSH scenarios
         if: always()
-        run: bash tools/e2e/all_scenarios.sh
-
-  scenarios-macos:
-    runs-on: macos-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Install tmux
-        run: brew install tmux
-      - name: Terminal and SSH scenarios
         run: bash tools/e2e/all_scenarios.sh
 
   wsl2:

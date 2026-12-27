@@ -32,6 +32,8 @@ def install_command(install):
         command = install['windows']
         if command.startswith('winget '):
             command += ' --accept-source-agreements --accept-package-agreements --disable-interactivity'
+        # Drawing its progress makes Windows PowerShell's downloads many times slower.
+        command = "$ProgressPreference = 'SilentlyContinue'; " + command
         return ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command]
     return ['bash', '-c', install.get('unix_run') or install['unix']]
 
