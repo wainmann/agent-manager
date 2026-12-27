@@ -84,12 +84,13 @@ var (
 // running manager takes it at once.
 func TestSetupWritesWhatSettingsWrites(t *testing.T) {
 	m := setupModel(t)
-	pressKeys(m, enterKey, downKey, enterKey, downKey, enterKey, downKey, downKey, enterKey)
+	pressKeys(m, enterKey, downKey, enterKey, downKey, enterKey, downKey, downKey, enterKey, downKey, enterKey)
 	m.drainEffects(t)
 	for key, want := range map[string]string{
 		uisettings.SessionLayoutSetting: "full",
 		uisettings.ListDensitySetting:   "comfortable",
 		uisettings.ThemeSetting:         uitheme.Palettes[2].Name,
+		uisettings.CrashReportsSetting:  "on",
 	} {
 		if got := storedSetting(t, m, key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
@@ -126,7 +127,7 @@ func TestSkippingFromTheWelcomeWritesNothing(t *testing.T) {
 	if !m.listClear() {
 		t.Fatalf("a click on leave left mode %v", m.screenID())
 	}
-	for _, key := range []string{uisettings.ThemeSetting, uisettings.SessionLayoutSetting, uisettings.ListDensitySetting, uisettings.HiddenToolsSetting} {
+	for _, key := range []string{uisettings.ThemeSetting, uisettings.SessionLayoutSetting, uisettings.ListDensitySetting, uisettings.HiddenToolsSetting, uisettings.CrashReportsSetting} {
 		if got := storedSetting(t, m, key); got != "" {
 			t.Errorf("skipping wrote %s = %q", key, got)
 		}

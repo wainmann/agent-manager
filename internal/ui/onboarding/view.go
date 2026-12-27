@@ -230,6 +230,13 @@ func (m *Model) column(ctx ViewContext, p palette, width, rows int) ([]string, [
 		for i := m.themeFirst; i < m.themeFirst+visible; i++ {
 			add(m.themeRow(p, i, width), i+1)
 		}
+	case CrashReports:
+		add(radioRow(p, !m.chosen.CrashReports, "Off", "send nothing", width), 0)
+		add(radioRow(p, m.chosen.CrashReports, "On", "send one per crash", width), 1)
+		add("", -1)
+		for _, line := range strings.Split(ansi.Wordwrap(crashReportContents, width-2, ""), "\n") {
+			add("  "+p.dim.Render(line), -1)
+		}
 	case Import:
 		m.importColumn(p, width, rows-len(lines), add)
 	default:
@@ -268,6 +275,8 @@ func copyFor(step Step) (string, string) {
 		return "How much per row?", "Compact fits more agents. Comfortable gives each one room to breathe."
 	case Theme:
 		return "Pick a theme", "Try a few. The whole screen follows along."
+	case CrashReports:
+		return "Send crash reports?", "When agent-manager itself crashes, a report helps get it fixed."
 	case QuickPrompt:
 		return "Start an agent in one line", "Pick a group, type the task, done."
 	case Sessions:
@@ -281,6 +290,8 @@ func copyFor(step Step) (string, string) {
 	}
 	return "Change anything later", "Every choice here lives in Settings, and so does this setup."
 }
+
+const crashReportContents = "Holds the version, your system and where the code failed. Prompts, session contents and your paths stay out. Goes to Sentry, which sees your IP address."
 
 // selectable draws a row the cursor can rest on: a marker, then a band
 // under the whole row while the cursor is on it.
