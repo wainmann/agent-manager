@@ -87,12 +87,7 @@ type sendSessionArgs struct {
 
 type archiveSessionArgs struct {
 	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions"`
-	Archived  *bool  `json:"archived,omitempty" jsonschema:"true archives the session out of the active list, false restores it; defaults to true"`
-}
-
-type moveSessionArgs struct {
-	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions"`
-	Group     string `json:"group" jsonschema:"existing group path to file it under, from list_groups; empty for the root group"`
+	Archived  *bool  `json:"archived,omitempty" jsonschema:"true stops the session and the terminals nested under it and archives them, false restores it and starts it again; defaults to true"`
 }
 
 type endSelfArgs struct {
@@ -210,6 +205,7 @@ type sessionCommands interface {
 	Delete(sessionID, targetID string) (sessioncmd.Deletion, error)
 	Archive(sessionID, targetID string, archived bool) (sessioncmd.Session, error)
 	Move(sessionID, targetID, group string) (sessioncmd.Session, error)
+	Reorder(sessionID, target string, delta, to int) (sessioncmd.Reordered, error)
 	EndAfterTurn(sessionID, action string) (sessioncmd.AfterTurn, error)
 	CancelAfterTurn(sessionID string) (sessioncmd.AfterTurn, error)
 	Tasks(sessionID string) ([]sessioncmd.Task, error)
@@ -443,6 +439,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		Name: "read_session",
 		Description: "Read what another agent's screen currently shows: call it after create_session to confirm the agent started on the task, and again to check progress, read an answer, or see why a session is waiting. " +
 			"Returns the plain text visible in that session's pane, which is the current screen rather than its full history. " +
+			"A running session's screen leaves out the hint its CLI draws into an empty prompt, so text there is a draft nobody sent. " +
 			"A stopped session returns the last screen Agent Manager captured.",
 		Annotations: toolAnnotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args sessionTargetArgs) (*mcp.CallToolResult, sessioncmd.SessionScreen, error) {
@@ -565,10 +562,10 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 
 	addTool(server, noCaller, &mcp.Tool{
 		Name: "archive_session",
-		Description: "File a finished session out of the active list, or restore an archived one with archived false. " +
-			"Use it to keep the user's list readable once a session's work is done; the row and its last screen are kept, and a running pane keeps running. " +
-			"To archive yourself, call archive_self.",
-		Annotations: toolAnnotations(false, false, false),
+		Description: "Archive another session the way the user's archive key does: Agent Manager keeps its last screen, stops its agent and the terminals nested under it, and files the row out of the active list. " +
+			"Pass archived false to restore an archived session the way the restore key does, starting it again on the conversation it held. " +
+			"Archiving interrupts work in progress, so use it once a session's work is done. To archive yourself, call archive_self.",
+		Annotations: toolAnnotations(false, true, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args archiveSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
 		archived := true
 		if args.Archived != nil {
@@ -585,23 +582,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		return textContent(sessioncmd.FormatArchiveState(updated)), updated, nil
 	})
 
-	addTool(server, noCaller, &mcp.Tool{
-		Name: "move_session",
-		Description: "File a session under another group, the way the user's move key does; terminals nested under it go with it. " +
-			"Use it when the user asks to file or tidy sessions into the group their work belongs to. The group must already exist: call list_groups, or create_group first. " +
-			"Only where the row is filed changes; the agent keeps running.",
-		Annotations: toolAnnotations(false, false, false),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args moveSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
-		move := func() (sessioncmd.Session, error) { return sessions.Move(sessionID, args.SessionID, args.Group) }
-		if ref, ok := remote.ParseRef(args.SessionID); ok {
-			move = func() (sessioncmd.Session, error) { return remotes.move(ctx, ref, args.Group) }
-		}
-		moved, err := move()
-		if err != nil {
-			return nil, sessioncmd.Session{}, err
-		}
-		return textContent("moved " + sessioncmd.FormatSession(moved)), moved, nil
-	})
+	addPlacementTools(server, noCaller, sessions, remotes, sessionID)
 
 	endSelf := func(action string) func(context.Context, *mcp.CallToolRequest, endSelfArgs) (*mcp.CallToolResult, sessioncmd.AfterTurn, error) {
 		return func(ctx context.Context, req *mcp.CallToolRequest, args endSelfArgs) (*mcp.CallToolResult, sessioncmd.AfterTurn, error) {

@@ -327,7 +327,7 @@ func (h *remoteHosts) sender() (string, error) {
 }
 
 func (h *remoteHosts) callerName() (string, error) {
-	// An archived agent's pane keeps running, so its own row may be archived.
+	// The caller can still be running on a row that was archived.
 	listed, err := h.sessions.List(h.sessionID, true)
 	if err != nil {
 		return "", err

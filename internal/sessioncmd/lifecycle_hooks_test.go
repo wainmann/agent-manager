@@ -37,7 +37,7 @@ func TestLifecycleHooksCoverSpawnKillForkAndAFailedLaunch(t *testing.T) {
 	h := newSessionHarness(t)
 	lifecycle, rec := recordingLifecycle(t, h)
 	runtime := harnessRuntime(t, h)
-	tool := runtime.Config.Tools["echoer"]
+	tool := runtime.Config.CLIs["echoer"]
 	sess := store.Session{ID: "hooked", Name: "hooked", Tool: "echoer", Cwd: t.TempDir(), Status: status.Starting}
 	launched, err := lifecycle.Launch(LaunchRequest{
 		Session: sess, Tool: tool, BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24}, Reason: lifecyclehook.ReasonSpawn,
@@ -90,7 +90,7 @@ func TestLifecycleHooksCoverSpawnKillForkAndAFailedLaunch(t *testing.T) {
 	rec.Reset()
 	shell := store.Session{ID: "shell-hook", Name: "shell", Tool: "terminal", Cwd: t.TempDir(), Status: status.Starting}
 	if _, err := lifecycle.Launch(LaunchRequest{
-		Session: shell, Tool: runtime.Config.Tools["terminal"], BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24}, Reason: lifecyclehook.ReasonSpawn,
+		Session: shell, Tool: runtime.Config.Tools["terminal"].AsCLI(), BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24}, Reason: lifecyclehook.ReasonSpawn,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -103,10 +103,10 @@ func TestLifecycleHooksCoverReviveRestartArchiveRestoreDeleteAndAfterTurn(t *tes
 	h := newSessionHarness(t)
 	lifecycle, rec := recordingLifecycle(t, h)
 	runtime := harnessRuntime(t, h)
-	tool := runtime.Config.Tools["echoer"]
+	tool := runtime.Config.CLIs["echoer"]
 	tool.SessionIDFlag = "--session"
-	runtime.Config.Tools["echoer"] = tool
-	lifecycle.runtime.Config.Tools["echoer"] = tool
+	runtime.Config.CLIs["echoer"] = tool
+	lifecycle.runtime.Config.CLIs["echoer"] = tool
 
 	sess := store.Session{ID: "again", Name: "again", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead, AgentSessionID: "old-conv"}
 	testenv.Must(t, h.store.CreateSession(sess))
@@ -118,8 +118,13 @@ func TestLifecycleHooksCoverReviveRestartArchiveRestoreDeleteAndAfterTurn(t *tes
 	}
 
 	rec.Reset()
+	testenv.Must(t, h.store.UpdateStatus(sess.ID, status.Idle))
+	testenv.Must(t, h.store.Flag(sess.ID))
 	restarted, err := lifecycle.Restart(sess, PaneSize{Width: 80, Height: 24})
 	testenv.Must(t, err)
+	if restarted.Session.Flagged {
+		t.Fatalf("a restart returned the flag it cleared: %+v", restarted.Session)
+	}
 	got := rec.Events()
 	if len(got) != 3 || got[0].Reason != lifecyclehook.ReasonRestart || got[0].Name != lifecyclehook.EventSessionKill || got[1].Name != lifecyclehook.EventSessionState || got[2].Name != lifecyclehook.EventSessionStart || got[2].Reason != lifecyclehook.ReasonRestart {
 		t.Fatalf("restart events = %v", eventNames(got))
@@ -139,7 +144,7 @@ func TestLifecycleHooksCoverReviveRestartArchiveRestoreDeleteAndAfterTurn(t *tes
 	}
 
 	rec.Reset()
-	if _, err := lifecycle.RestoreForHuman(ArchiveSelection{Sessions: []store.Session{sess}}, PaneSize{Width: 80, Height: 24}); err != nil {
+	if _, err := lifecycle.RestoreForHuman(ArchiveSelection{Sessions: []store.Session{sess}, Reason: lifecyclehook.ReasonUser}, PaneSize{Width: 80, Height: 24}); err != nil {
 		t.Fatal(err)
 	}
 	got = rec.Events()
@@ -162,8 +167,18 @@ func TestLifecycleHooksCoverReviveRestartArchiveRestoreDeleteAndAfterTurn(t *tes
 	if _, err := lifecycle.SetArchivedForSession(h.caller.ID, sess.ID, false, MCPVocabulary()); err != nil {
 		t.Fatal(err)
 	}
-	if got := rec.Events(); len(got) != 1 || got[0].Name != lifecyclehook.EventSessionRestore || got[0].Reason != lifecyclehook.ReasonAgent {
+	got = rec.Events()
+	if len(got) < 2 || got[0].Name != lifecyclehook.EventSessionStart || got[0].Reason != lifecyclehook.ReasonRestore || got[len(got)-1].Name != lifecyclehook.EventSessionRestore || got[len(got)-1].Reason != lifecyclehook.ReasonAgent {
 		t.Fatalf("agent restore = %v", eventNames(got))
+	}
+
+	rec.Reset()
+	if _, err := lifecycle.SetArchivedForSession(h.caller.ID, sess.ID, true, MCPVocabulary()); err != nil {
+		t.Fatal(err)
+	}
+	got = rec.Events()
+	if len(got) != 3 || got[0].Name != lifecyclehook.EventSessionKill || got[0].Reason != lifecyclehook.ReasonArchive || got[1].Name != lifecyclehook.EventSessionState || got[2].Name != lifecyclehook.EventSessionArchive || got[2].Reason != lifecyclehook.ReasonAgent {
+		t.Fatalf("agent archive = %v", eventNames(got))
 	}
 
 	rec.Reset()
@@ -241,7 +256,7 @@ func TestLifecycleHooksRollBackTheConversationTheStartAnnounced(t *testing.T) {
 	if _, err := db.Exec("CREATE TRIGGER refuse_ack BEFORE UPDATE OF acked ON sessions WHEN NEW.id = 'restarted' BEGIN SELECT RAISE(ABORT, 'ack write refused'); END"); err != nil {
 		t.Fatal(err)
 	}
-	tool := lifecycle.runtime.Config.Tools[sess.Tool]
+	tool := lifecycle.runtime.Config.CLIs[sess.Tool]
 	bind := func(time.Time) error { return nil }
 	if _, err := lifecycle.launchExisting(sess, tool, "sleep 30", PaneSize{Width: 80, Height: 24}, false, false, lifecyclehook.ReasonRestart, "new-conversation", bind); err == nil {
 		t.Fatal("a launch whose ack write failed succeeded")

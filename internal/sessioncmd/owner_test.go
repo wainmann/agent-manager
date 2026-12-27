@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/store"
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
@@ -40,32 +41,32 @@ func TestSessionsOwnerFailureDoesNotOpenLocalRuntime(t *testing.T) {
 	}
 }
 
-func TestSessionOwnerPreservesArchiveAndRestore(t *testing.T) {
+func TestSessionOwnerArchivesAndRestoresLikeTheKeys(t *testing.T) {
 	h := newSessionHarness(t)
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker", Prompt: "OWNER-SNAPSHOT"})
 	testenv.Must(t, err)
 	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "OWNER-SNAPSHOT")
 	cfg, err := h.sessions.loadConfig()
 	testenv.Must(t, err)
-	owner := NewSessionOwner(cfg, h.store, h.driver)
+	owner := NewSessionOwner(cfg, h.store, h.driver, hooks.NewManager(h.sessions.configDir))
 	h.sessions.archiveOwner = owner
 	archived, err := h.sessions.Archive(h.caller.ID, created.ID, true)
 	testenv.Must(t, err)
-	if !archived.Archived || !archived.Running || !h.driver.Exists(created.ID) {
-		t.Fatalf("archive changed pane lifetime: %+v", archived)
+	if !archived.Archived || archived.Running || h.driver.Exists(created.ID) {
+		t.Fatalf("archive left the pane running: %+v", archived)
 	}
 	snapshot, err := h.store.Snapshot(created.ID)
 	testenv.Must(t, err)
-	if snapshot == "" {
-		t.Fatal("live pane was not snapshotted")
+	if !strings.Contains(snapshot, "OWNER-SNAPSHOT") {
+		t.Fatalf("archive did not keep the last screen, got %q", snapshot)
 	}
 	if _, err := h.sessions.Archive(h.caller.ID, h.caller.ID, true); err == nil || !strings.Contains(err.Error(), "archive_self") {
 		t.Fatalf("self archive = %v", err)
 	}
 	restored, err := h.sessions.Archive(h.caller.ID, created.ID, false)
 	testenv.Must(t, err)
-	if restored.Archived || !restored.Running {
-		t.Fatalf("restore = %+v", restored)
+	if restored.Archived || !restored.Running || !h.driver.Exists(created.ID) {
+		t.Fatalf("restore = %+v, want it unarchived with its pane back", restored)
 	}
 	if _, err := h.store.ListSessions(true); err != nil {
 		t.Fatalf("borrowed store closed: %v", err)

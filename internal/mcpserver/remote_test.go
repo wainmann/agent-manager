@@ -282,15 +282,17 @@ func TestListSessionsLeavesArchivedRemoteRowsOutUnlessAsked(t *testing.T) {
 		args map[string]any
 		want bool
 	}{{map[string]any{}, false}, {map[string]any{"include_archived": true}, true}} {
-		text, _ := callText(t, f.session, "list_sessions", testCase.args)
+		text, isError := callText(t, f.session, "list_sessions", testCase.args)
+		if isError || !strings.Contains(text, "gpu::r1") {
+			t.Fatalf("list_sessions %v left the active row out:\n%s", testCase.args, text)
+		}
 		if f.local.listAll != testCase.want || strings.Contains(text, "gpu::r2") != testCase.want {
 			t.Fatalf("list_sessions %v: local asked = %t, text:\n%s", testCase.args, f.local.listAll, text)
 		}
 	}
 }
 
-// Archiving leaves the pane running, so an archived agent still sends and is
-// named by its own row.
+// An archived agent whose pane still runs sends under the name on its own row.
 func TestAnArchivedCallerStillSendsToAHost(t *testing.T) {
 	hostname, err := os.Hostname()
 	if err != nil {
