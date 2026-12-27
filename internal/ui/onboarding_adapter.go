@@ -4,6 +4,7 @@ import (
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
 	"strings"
 
+	"github.com/YoanWai/agent-manager/internal/crashreport"
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/systheme"
 	uionboarding "github.com/YoanWai/agent-manager/internal/ui/onboarding"
@@ -196,6 +197,18 @@ func (m *Model) setupKeys() uionboarding.Keys {
 	return keys
 }
 
+func crashOverride() string {
+	on, set := crashreport.EnvOverride()
+	if !set {
+		return ""
+	}
+	state := "off"
+	if on {
+		state = "on"
+	}
+	return crashreport.EnvVar + " keeps reports " + state + " here, whatever you pick."
+}
+
 // setupMargin is the footer's inset when the setup's content is narrower.
 const setupMargin = 4
 
@@ -219,6 +232,8 @@ func (m *Model) viewSetup(setup *uionboarding.Surface) string {
 		Keys:      m.setupKeys(),
 		Status:    m.statusRow(),
 		Preview:   m.setupPreview,
+
+		CrashOverride: crashOverride(),
 	})
 	indent := strings.Repeat(" ", frame.Left)
 	lines := make([]string, 0, height)

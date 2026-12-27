@@ -136,3 +136,14 @@ func TestAgentsScrollOnShortTerminals(t *testing.T) {
 		t.Fatalf("the agent under the cursor is off screen:\n%s", body)
 	}
 }
+
+func TestShortTerminalsKeepTheCrashReportDisclosure(t *testing.T) {
+	m := New(agents, defaults(), false)
+	walkTo(t, &m, CrashReports)
+	text := strings.Join(strings.Fields(ansi.Strip(strings.Join(m.View(viewContext(80, 14)).Lines, "\n"))), " ")
+	for _, want := range []string{"IP address", "send nothing", "send one per crash"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("80x14 lost %q:\n%s", want, text)
+		}
+	}
+}

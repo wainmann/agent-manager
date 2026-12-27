@@ -29,6 +29,9 @@ type ViewContext struct {
 	Keys          Keys
 	// Status is the status bar's message, already styled.
 	Status string
+	// CrashOverride says the environment decides crash reports, empty when
+	// the choice on screen does.
+	CrashOverride string
 	// Preview draws the live window beside the step, nil to leave it out.
 	Preview func(Preview) []string
 }
@@ -233,9 +236,11 @@ func (m *Model) column(ctx ViewContext, p palette, width, rows int) ([]string, [
 	case CrashReports:
 		add(radioRow(p, !m.chosen.CrashReports, "Off", "send nothing", width), 0)
 		add(radioRow(p, m.chosen.CrashReports, "On", "send one per crash", width), 1)
-		add("", -1)
-		for _, line := range strings.Split(ansi.Wordwrap(crashReportContents, width-2, ""), "\n") {
-			add("  "+p.dim.Render(line), -1)
+		if ctx.CrashOverride != "" {
+			add("", -1)
+			for _, line := range strings.Split(ansi.Wordwrap(ctx.CrashOverride, width-2, ""), "\n") {
+				add("  "+p.warn.Render(line), -1)
+			}
 		}
 	case Import:
 		m.importColumn(p, width, rows-len(lines), add)
@@ -276,7 +281,7 @@ func copyFor(step Step) (string, string) {
 	case Theme:
 		return "Pick a theme", "Try a few. The whole screen follows along."
 	case CrashReports:
-		return "Send crash reports?", "When agent-manager itself crashes, a report helps get it fixed."
+		return "Send crash reports?", "If agent-manager crashes, a report to Sentry gives its version, your system and where the code failed. Prompts, session contents and your paths stay out. Sentry sees your IP address."
 	case QuickPrompt:
 		return "Start an agent in one line", "Pick a group, type the task, done."
 	case Sessions:
@@ -290,8 +295,6 @@ func copyFor(step Step) (string, string) {
 	}
 	return "Change anything later", "Every choice here lives in Settings, and so does this setup."
 }
-
-const crashReportContents = "Holds the version, your system and where the code failed. Prompts, session contents and your paths stay out. Goes to Sentry, which sees your IP address."
 
 // selectable draws a row the cursor can rest on: a marker, then a band
 // under the whole row while the cursor is on it.

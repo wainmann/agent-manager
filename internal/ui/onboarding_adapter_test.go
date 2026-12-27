@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/YoanWai/agent-manager/internal/crashreport"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uionboarding "github.com/YoanWai/agent-manager/internal/ui/onboarding"
 	onboardingruntime "github.com/YoanWai/agent-manager/internal/ui/onboarding/runtime"
@@ -381,5 +384,32 @@ func TestCompatibleSetupUsesPortableKeysAndFooter(t *testing.T) {
 	view := ansi.Strip(m.viewSetup(setupState(t, m)))
 	if !strings.Contains(view, "up/down move") || strings.Contains(view, "↑↓") {
 		t.Fatalf("Compatible setup footer: %s", view)
+	}
+}
+
+func TestCrashReportStepShowsWhatACrashSends(t *testing.T) {
+	m := buildModel(t)
+	body := func(on bool, height int) string {
+		return ansi.Strip(strings.Join(m.crashReportBody(on, 70, height), "\n"))
+	}
+	for _, test := range []struct {
+		env    string
+		picked bool
+		sends  bool
+	}{{"", false, false}, {"", true, true}, {"1", false, true}, {"0", true, false}} {
+		t.Setenv(crashreport.EnvVar, test.env)
+		if test.env == "" {
+			testenv.Must(t, os.Unsetenv(crashreport.EnvVar))
+		}
+		if got := strings.Contains(body(test.picked, 14), "Sample crash report"); got != test.sends {
+			t.Errorf("env %q, picked %v shows a report = %v, want %v", test.env, test.picked, got, test.sends)
+		}
+		if got := crashOverride() != ""; got != (test.env != "") {
+			t.Errorf("env %q names an override = %v", test.env, got)
+		}
+	}
+	testenv.Must(t, os.Unsetenv(crashreport.EnvVar))
+	if short := body(true, 9); !strings.Contains(short, "Sample crash report") || !strings.Contains(short, "version") {
+		t.Fatalf("a short preview lost its top:\n%s", short)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/crashreport"
 	"github.com/YoanWai/agent-manager/internal/status"
 	uionboarding "github.com/YoanWai/agent-manager/internal/ui/onboarding"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
@@ -60,6 +61,9 @@ func welcomeScene(scene *previewScene, p uionboarding.Preview) {
 
 // crashReportBody is what a crash would send under the choice on screen.
 func (m *Model) crashReportBody(on bool, width, height int) []string {
+	if override, set := crashreport.EnvOverride(); set {
+		on = override
+	}
 	if !on {
 		return m.paneBody([]contentLine{{}, m.stateLine(status.Idle, "A crash sends nothing.")}, width, height)
 	}
@@ -70,7 +74,7 @@ func (m *Model) crashReportBody(on bool, width, height int) []string {
 	if update.IsRelease(m.release.Version) {
 		build = "release build"
 	}
-	return m.paneBody([]contentLine{
+	lines := []contentLine{
 		{},
 		m.stateLine(status.Errored, "Sample crash report"),
 		{},
@@ -84,7 +88,8 @@ func (m *Model) crashReportBody(on bool, width, height int) []string {
 		field("", "  main.go:412"),
 		field("", "internal/ui.(*Model).Update"),
 		field("", "  internal/ui/updates.go:96"),
-	}, width, height)
+	}
+	return m.paneBody(lines[:min(len(lines), height)], width, height)
 }
 
 func sessionSelection(id, group string) uirail.Selection {
