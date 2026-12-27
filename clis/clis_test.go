@@ -23,7 +23,7 @@ func clisWhere(t *testing.T, match func(config.CLI) bool) []string {
 func TestDefaultCLINamesOrder(t *testing.T) {
 	cfg, err := Default()
 	testenv.Must(t, err)
-	want := []string{"claude", "opencode", "codex", "grok", "gemini", "pi", "antigravity", "command-code", "copilot", "cursor", "hermes", "kiro", "muse", "omp"}
+	want := []string{"claude", "opencode", "codex", "grok", "gemini", "pi", "antigravity", "command-code", "copilot", "cursor", "hermes", "kiro", "muse", "omp", "crush"}
 	if runtime.GOOS == "windows" {
 		want = slices.DeleteFunc(want, func(name string) bool { return name == "command-code" })
 	}
@@ -66,13 +66,16 @@ func TestOnlyPiAndOmpTakeNoMCPServer(t *testing.T) {
 }
 
 // Tools that accept a chosen id launch with it and resume by it. Tools that
-// mint their own id declare a store to capture it from.
+// mint their own id declare a store to capture it from, or a way to say
+// whether a conversation is theirs.
 func TestEveryCLIResumesAConversationByItsID(t *testing.T) {
 	if got := clisWhere(t, func(cli config.CLI) bool { return !strings.Contains(cli.ResumeByIDCommand, "{id}") }); len(got) > 0 {
 		t.Errorf("no {id} template in resume_by_id_command: %v", got)
 	}
-	if got := clisWhere(t, func(cli config.CLI) bool { return cli.SessionIDFlag == "" && cli.Conversations == nil }); len(got) > 0 {
-		t.Errorf("no session_id_flag and no conversations to read an id back from: %v", got)
+	if got := clisWhere(t, func(cli config.CLI) bool {
+		return cli.SessionIDFlag == "" && cli.Conversations == nil && cli.Saved == nil
+	}); len(got) > 0 {
+		t.Errorf("no session_id_flag, no conversations to read an id back from and no saved check: %v", got)
 	}
 }
 

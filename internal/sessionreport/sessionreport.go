@@ -3,9 +3,11 @@
 // conversation the agent was on rather than the one it launched with. A CLI is
 // wired through a launch flag or environment variable naming a file in the
 // manager's own hooks directory, never through a file the user or the CLI
-// owns. The tool name a report carries is the CLI's own, which the store
-// matches against the session's row. A CLI with no such flag is followed
-// instead, through what it keeps for itself.
+// owns but for one: Crush takes its hooks from no launch flag, so they go
+// into its global configuration, in a marked block. The tool name a report
+// carries is the CLI's own, which the store matches against the session's
+// row. A CLI with no such flag is followed instead, through what it keeps
+// for itself.
 package sessionreport
 
 import (

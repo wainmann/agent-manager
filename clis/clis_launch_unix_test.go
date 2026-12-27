@@ -24,9 +24,11 @@ func wired(cli config.CLI) config.CLI {
 	return cli
 }
 
-// No launch writes a file the user or a CLI owns. Every shipped tool is
-// wired under a home that holds each CLI's own settings, and afterwards
-// only the hooks directory has changed.
+// No launch writes a file the user or a CLI owns, but Crush's global
+// configuration: Crush takes its hooks from no launch flag, so they go
+// into its crushrc in a marked block, beside what the user wrote. Every
+// shipped tool is wired under a home that holds each CLI's own settings,
+// and afterwards only the hooks directory and that file have changed.
 func TestNoLaunchWritesOutsideTheHooksDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -38,7 +40,7 @@ func TestNoLaunchWritesOutsideTheHooksDir(t *testing.T) {
 	for _, path := range []string{
 		".gemini/settings.json", ".gemini/config/hooks.json", ".grok/config.toml", ".commandcode/settings.json",
 		".hermes/config.yaml", ".codex/config.toml", ".config/opencode/cli.json", ".pi/agent/settings.json",
-		".omp/agent/config.yml", ".claude/settings.json", "project/.gemini/settings.json",
+		".omp/agent/config.yml", ".claude/settings.json", "project/.gemini/settings.json", ".config/crush/crushrc",
 	} {
 		testenv.WriteFile(t, filepath.Join(home, path), "{}", time.Now())
 	}
@@ -55,6 +57,9 @@ func TestNoLaunchWritesOutsideTheHooksDir(t *testing.T) {
 	after := filesUnder(t, home)
 	for path, stamp := range after {
 		if strings.HasPrefix(path, hooksDir+string(filepath.Separator)) || path == hooksDir || strings.HasPrefix(hooksDir, path+string(filepath.Separator)) {
+			continue
+		}
+		if crushConfig := filepath.Join(home, ".config", "crush"); path == crushConfig || strings.HasPrefix(path, crushConfig+string(filepath.Separator)) {
 			continue
 		}
 		if was, existed := before[path]; !existed || was != stamp {
@@ -105,7 +110,8 @@ func TestCLIsWithNoReportLeaveTheLaunchAlone(t *testing.T) {
 		}
 		manager := hooks.NewManager(t.TempDir())
 		tool := wired(cli)
-		tool.StatusHooks = nil
+		// StatusHooks and Leave touch the CLI's own configuration as well.
+		tool.StatusHooks, tool.Leave = nil, nil
 		command, env, _, err := launch.Environment(manager, name, tool, "cat --resume x", "abcd1234", t.TempDir(), time.Time{}, nil, "")
 		testenv.Must(t, err)
 		untouched, _, _, err := launch.Environment(manager, name, config.CLI{}, "cat --resume x", "abcd1234", t.TempDir(), time.Time{}, nil, "")
