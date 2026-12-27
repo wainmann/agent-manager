@@ -53,18 +53,6 @@ jobs:
         run: python tools/e2e/install_clis.py
         env:
           PYTHONUTF8: '1'
-      - name: DIAG
-        if: matrix.os == 'windows'
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          Get-ChildItem "$env:LOCALAPPDATA\Programs\muse" -Recurse -Depth 2 | Select-Object FullName, Length
-          Get-Content "$env:LOCALAPPDATA\Programs\muse\muse.cmd" -TotalCount 60
-          Get-ChildItem "$env:LOCALAPPDATA\Programs\OpenAI\Codex" -Recurse -Depth 3 | Select-Object FullName, Length, LinkType, Target
-          codex --version; "exit $LASTEXITCODE"
-          $env:AGENT_MANAGER_CONFIG_DIR = "$env:RUNNER_TEMP\diag"
-          bin/am-real.exe spawn --tool codex --name diag --json; "exit $LASTEXITCODE"
-          Get-ChildItem "$HOME\.codex" -Force -ErrorAction SilentlyContinue | Select-Object FullName
       - name: Drive every agent CLI
         run: python tools/e2e/real_clis.py --own-home --binary bin/am-real.exe --evidence real-cli-evidence
         env:

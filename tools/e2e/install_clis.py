@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -47,7 +48,9 @@ def install(entry):
     if command[0] == 'npm':
         command[0] = shutil.which('npm')
     code, output = 1, ''
-    for _ in range(2):
+    for wait in (0, 20, 60):
+        # A vendor's download server can be busy for a moment.
+        time.sleep(wait)
         with tempfile.TemporaryFile() as log:
             # A session of its own has no terminal to ask questions on.
             running = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
