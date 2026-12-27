@@ -1,6 +1,7 @@
 package sessioncmd
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -187,4 +188,46 @@ func testConfigTool(t *testing.T, name string) config.CLI {
 	cfg, err := testConfigLoader(t, sessionConfig)()
 	testenv.Must(t, err)
 	return cfg.CLIs[name]
+}
+
+// A revive starts the CLI in the shell the pane kept, and that shell may
+// have changed directory since the session launched. A registrar resolving a
+// configuration path relative to the session's directory must see where the
+// CLI starts now.
+func TestRelaunchInPaneHandsTheRegistrarThePanesDirectory(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	h := newSessionHarness(t)
+	launched := t.TempDir()
+	created, err := h.sessions.Create("", CreateSessionOptions{Name: "mover", Tool: "echoer", Directory: launched})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	waitForAgentGone(t, h.driver, created.ID)
+	moved, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve moved dir: %v", err)
+	}
+	testenv.Must(t, h.driver.SendKeys(created.ID, "cd "+tmux.ShellQuote(moved), "Enter"))
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if path, err := h.driver.PaneCurrentPath(created.ID); err == nil && path == moved {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the pane never moved to %s", moved)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	tool := testConfigTool(t, "echoer")
+	var seen string
+	tool.MCP = func(_ context.Context, _, _, command string, _ map[string]string, cwd string) (string, error) {
+		seen = cwd
+		return command, nil
+	}
+	if _, _, err := RelaunchInPane(h.driver, h.store, hooks.NewManager(t.TempDir()), nil, created.ID, tool, "", resumeOverride{}); err != nil {
+		t.Fatalf("RelaunchInPane: %v", err)
+	}
+	if seen != moved {
+		t.Fatalf("registrar saw the directory %q, want the pane's %q", seen, moved)
+	}
 }

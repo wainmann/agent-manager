@@ -89,13 +89,13 @@ func writeSettings(target sessionreport.Target, trackCommand string) error {
 
 // addHooks has Claude Code run the hooks in a settings file of the manager's
 // own, beside the user's.
-func addHooks(target sessionreport.Target, command string) (string, error) {
+func addHooks(target sessionreport.Target, command string, _ map[string]string) (string, string, error) {
 	trackCommand := ""
 	if target.Tracks {
 		trackCommand = sessionreport.HookCommand(target, "session_id") + " --source source"
 	}
 	if err := writeSettings(target, trackCommand); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return command + " --settings " + tmux.ShellQuote(target.SettingsFile), nil
+	return command + " --settings " + tmux.ShellQuote(target.SettingsFile), "", nil
 }

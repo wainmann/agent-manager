@@ -9,7 +9,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
-func addMCP(_ context.Context, exe, _, command string, _ map[string]string) (string, error) {
+func addMCP(_ context.Context, exe, _, command string, _ map[string]string, _ string) (string, error) {
 	overrides := []string{
 		fmt.Sprintf(`mcp_servers.%s.command=%q`, mcpreg.ServerName, exe),
 		fmt.Sprintf(`mcp_servers.%s.args=["mcp"]`, mcpreg.ServerName),

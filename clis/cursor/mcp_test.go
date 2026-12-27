@@ -56,7 +56,7 @@ func TestApplyCursorWritesTheUserFileAndEnables(t *testing.T) {
 	original := "{\n  \"other\": true,\n  \"mcpServers\": {\n    \"github\": {\"command\": \"npx\"}\n  }\n}\n"
 	testenv.Must(t, os.WriteFile(path, []byte(original), 0o640))
 	env := map[string]string{}
-	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", env)
+	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", env, t.TempDir())
 	testenv.Must(t, err)
 	if command != "cursor-agent" || len(env) != 0 {
 		t.Fatalf("command = %q, env = %v", command, env)
@@ -92,13 +92,13 @@ func TestApplyCursorWritesTheUserFileAndEnables(t *testing.T) {
 func TestApplyCursorEnablesAgainWhenTheEntryMatches(t *testing.T) {
 	home := cursorHome(t)
 	logPath := stubCursorAgent(t, 0)
-	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}); err != nil {
+	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(home, ".cursor", "mcp.json")
 	first, err := os.ReadFile(path)
 	testenv.Must(t, err)
-	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}); err != nil {
+	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	second, err := os.ReadFile(path)
@@ -121,7 +121,7 @@ func TestApplyCursorWritesThroughASymlink(t *testing.T) {
 	path := filepath.Join(home, ".cursor", "mcp.json")
 	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	testenv.Must(t, os.Symlink(target, path))
-	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}); err != nil {
+	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -141,7 +141,7 @@ func TestApplyCursorAcceptsJSONC(t *testing.T) {
 	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	original := "{\n  // user note\n  \"url\": \"http://example.com/a/*still*/b\",\n  \"mcpServers\": {\n    \"github\": {\"command\": \"npx\", \"args\": [\"mcp\",]},\n  },\n}\n"
 	testenv.Must(t, os.WriteFile(path, []byte(original), 0o600))
-	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}); err != nil {
+	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	settings := readCursorMCP(t, path)
@@ -168,7 +168,7 @@ func TestApplyCursorTreatsNullServersAsEmpty(t *testing.T) {
 	path := filepath.Join(home, ".cursor", "mcp.json")
 	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	testenv.Must(t, os.WriteFile(path, []byte("{\"other\": true, \"mcpServers\": null}\n"), 0o600))
-	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}); err != nil {
+	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	settings := readCursorMCP(t, path)
@@ -192,7 +192,7 @@ func TestApplyCursorRefusesUnreadableJSON(t *testing.T) {
 	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	const content = "{ not json"
 	testenv.Must(t, os.WriteFile(path, []byte(content), 0o600))
-	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}); err == nil {
+	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}, t.TempDir()); err == nil {
 		t.Fatal("expected an error for mcp.json that does not parse")
 	}
 	data, err := os.ReadFile(path)
@@ -207,7 +207,7 @@ func TestApplyCursorRefusesUnreadableJSON(t *testing.T) {
 func TestApplyCursorReportsEnableFailure(t *testing.T) {
 	cursorHome(t)
 	stubCursorAgent(t, 1)
-	_, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{})
+	_, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}, t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "cursor-agent mcp enable") {
 		t.Fatalf("error = %v", err)
 	}
@@ -221,7 +221,7 @@ func TestApplyGivesUpOnACursorEnableThatNeverReturns(t *testing.T) {
 	clitest.ShortenRegistration(t, 300*time.Millisecond)
 
 	start := time.Now()
-	_, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{})
+	_, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "cursor-agent", map[string]string{}, t.TempDir())
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("Apply waited %s on a hung enable", elapsed)
 	}

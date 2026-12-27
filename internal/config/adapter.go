@@ -24,6 +24,13 @@ type Adapter struct {
 	// Prepare readies the CLI for a launch and returns the command to run. It
 	// comes before the steps below, on every OS.
 	Prepare func(command string) (string, error)
+	// Leave says why a launch must keep out of the CLI's own configuration,
+	// for a session a caller spawned where the directory that caller chose
+	// would decide where the manager writes. It may add to env what every
+	// launch of the CLI carries. A nonempty reason runs none of the steps
+	// below, warns the caller and, where conversations are tracked, tells
+	// the pane.
+	Leave func(spawnedBy string, env map[string]string) (reason string)
 	// MCP gives the CLI the agent-manager MCP server. Without it the agent is
 	// told of the manager's subcommands instead.
 	MCP mcpreg.Registrar
@@ -33,7 +40,9 @@ type Adapter struct {
 	// StatusHooks wires the CLI's own lifecycle hooks to write its state to
 	// the session's status file, which outranks what the rules read. Hooks that
 	// name the conversation report it as well, and such a CLI has no Report.
-	StatusHooks func(target sessionreport.Target, command string) (string, error)
+	// It returns the wired command and, when the hooks could not go in, the
+	// reason instead: the agent then runs unchanged and the pane says so.
+	StatusHooks func(target sessionreport.Target, command string, env map[string]string) (string, string, error)
 
 	// Conversations finds the conversation a launch started, for a CLI that
 	// mints its own id.

@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/conversation"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/mcpreg"
+	"github.com/YoanWai/agent-manager/internal/sessionreport"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/tmux"
@@ -247,7 +249,7 @@ func TestEnvironmentCarriesSessionIDAndHooks(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 
 	plain := config.CLI{Command: "cat"}
-	command, env, _, err := Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, env, _, err := Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -262,7 +264,7 @@ func TestEnvironmentCarriesSessionIDAndHooks(t *testing.T) {
 	}
 
 	hooked := config.CLI{Command: "cat", Adapter: shippedAdapter(t, "claude")}
-	command, env, _, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, env, _, err = Environment(manager, "hooked", hooked, hooked.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment hooked: %v", err)
 	}
@@ -304,7 +306,7 @@ func TestEnvironmentRefusesACLIOlderThanItsMinimum(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 	tool := config.CLI{Command: cli, MinimumVersion: "9.0.0"}
 
-	_, _, _, err := Environment(manager, "old", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	_, _, _, err := Environment(manager, "old", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	var outdated config.OutdatedToolError
 	if !errors.As(err, &outdated) || outdated.Installed != "0.1.0" || outdated.Minimum != "9.0.0" {
 		t.Fatalf("err = %v, want the launch refused for 0.1.0", err)
@@ -315,7 +317,7 @@ func TestEnvironmentRunsTheAgentUnderThePIDItExports(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	manager := hooks.NewManager(t.TempDir())
 	probe := config.CLI{Command: "sh -c 'echo $$ $" + hooks.EnvAgentPID + "'"}
-	command, _, _, err := Environment(manager, "probe", probe, probe.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, _, _, err := Environment(manager, "probe", probe, probe.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -333,7 +335,7 @@ func TestEnvironmentRunsTheAgentUnderThePIDItExports(t *testing.T) {
 
 	prompt := "it's \"quoted\" $HOME `date` \\n\nsecond line"
 	echo := config.CLI{Command: `sh -c 'printf "%s" "$1"' sh`}
-	command, _, _, err = Environment(manager, "echo", echo, WithPrompt(echo, echo.Command, prompt), "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, _, _, err = Environment(manager, "echo", echo, WithPrompt(echo, echo.Command, prompt), "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -342,11 +344,11 @@ func TestEnvironmentRunsTheAgentUnderThePIDItExports(t *testing.T) {
 	}
 
 	shell := config.CLI{Command: ""}
-	if command, env, _, err := Environment(manager, "terminal", shell, shell.Command, "abcd1234", t.TempDir(), time.Time{}, nil); err != nil || command != "" || env != nil {
+	if command, env, _, err := Environment(manager, "terminal", shell, shell.Command, "abcd1234", t.TempDir(), time.Time{}, nil, ""); err != nil || command != "" || env != nil {
 		t.Fatalf("shell launch = %q, %v, %v; want no command and no env, so tmux keeps its login shell", command, env, err)
 	}
 	profile := map[string]string{"AM_SECRET": "s3cret"}
-	if command, env, _, err := Environment(manager, "terminal", shell, shell.Command, "abcd1234", t.TempDir(), time.Time{}, profile); err != nil || command != "" || env[hooks.EnvSessionID] != "abcd1234" || env["AM_SECRET"] != "s3cret" {
+	if command, env, _, err := Environment(manager, "terminal", shell, shell.Command, "abcd1234", t.TempDir(), time.Time{}, profile, ""); err != nil || command != "" || env[hooks.EnvSessionID] != "abcd1234" || env["AM_SECRET"] != "s3cret" {
 		t.Fatalf("profiled shell launch = %q, %v, %v; want no command and the session and profile env", command, env, err)
 	}
 }
@@ -356,7 +358,7 @@ func TestEnvironmentRunsTheAgentUnderThePIDItExports(t *testing.T) {
 func TestEnvironmentCarriesTheChoicesEnvironment(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 	tool := config.CLI{Command: "cat", ModelEnv: `PICKED={"model":{model}}`}.WithChoice(config.Choice{Model: "big"})
-	command, env, _, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, env, _, err := Environment(manager, "plain", tool, tool.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -370,7 +372,7 @@ func TestEnvironmentCarriesTheChoicesEnvironment(t *testing.T) {
 func TestEnvironmentNamesTheLaunch(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 	plain := config.CLI{Command: "cat"}
-	_, env, _, err := Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	_, env, _, err := Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -378,7 +380,7 @@ func TestEnvironmentNamesTheLaunch(t *testing.T) {
 		t.Fatalf("first launch env = %v, want launch 0", env)
 	}
 	launchedAt := time.Unix(1700000000, 123456789)
-	_, env, _, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), launchedAt, nil)
+	_, env, _, err = Environment(manager, "plain", plain, plain.Command, "abcd1234", t.TempDir(), launchedAt, nil, "")
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -398,7 +400,7 @@ func TestEnvironmentExportsTheProfileUnderTheManagersOwn(t *testing.T) {
 		{"hooked", config.CLI{Command: "cat", Adapter: config.Adapter{StatusHooks: shippedAdapter(t, "claude").StatusHooks}}},
 		{"terminal", config.Tool{}.AsCLI()},
 	} {
-		_, env, _, err := Environment(manager, tool.name, tool.tool, tool.tool.Command, "abcd1234", t.TempDir(), time.Time{}, profile)
+		_, env, _, err := Environment(manager, tool.name, tool.tool, tool.tool.Command, "abcd1234", t.TempDir(), time.Time{}, profile, "")
 		if err != nil {
 			t.Fatalf("%s: Environment: %v", tool.name, err)
 		}
@@ -418,7 +420,7 @@ func TestEnvironmentWiresTheSessionReport(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 
 	pi := config.CLI{Command: "cat", ModelArgs: "--model {model}", Adapter: config.Adapter{Report: shippedAdapter(t, "pi").Report}}.WithChoice(config.Choice{Model: "big"})
-	command, _, _, err := Environment(manager, "pi", pi, pi.Command+" --session-id abc", "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, _, _, err := Environment(manager, "pi", pi, pi.Command+" --session-id abc", "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment pi: %v", err)
 	}
@@ -427,7 +429,7 @@ func TestEnvironmentWiresTheSessionReport(t *testing.T) {
 	}
 
 	opencode := config.CLI{Command: "cat", Adapter: config.Adapter{Report: shippedAdapter(t, "opencode").Report}}
-	command, env, _, err := Environment(manager, "opencode", opencode, opencode.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, env, _, err := Environment(manager, "opencode", opencode, opencode.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment opencode: %v", err)
 	}
@@ -442,7 +444,7 @@ func TestEnvironmentWiresTheSessionReport(t *testing.T) {
 	}
 
 	t.Setenv("OPENCODE_CLI_CONFIG_CONTENT", `{"plugins":["theirs"]}`)
-	_, env, _, err = Environment(manager, "opencode", opencode, opencode.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	_, env, _, err = Environment(manager, "opencode", opencode, opencode.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment opencode: %v", err)
 	}
@@ -454,7 +456,7 @@ func TestEnvironmentWiresTheSessionReport(t *testing.T) {
 func TestEnvironmentReportsClaudeConversationsThroughItsSettings(t *testing.T) {
 	manager := hooks.NewManager(t.TempDir())
 	tool := config.CLI{Command: "cat", Adapter: config.Adapter{StatusHooks: shippedAdapter(t, "claude").StatusHooks}}
-	if _, _, _, err := Environment(manager, "claude", tool, tool.Command, "abcd1234", t.TempDir(), time.Unix(5, 0), nil); err != nil {
+	if _, _, _, err := Environment(manager, "claude", tool, tool.Command, "abcd1234", t.TempDir(), time.Unix(5, 0), nil, ""); err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
 	raw, err := os.ReadFile(manager.SettingsFile("abcd1234"))
@@ -474,7 +476,7 @@ func TestEnvironmentLaunchesTheCommandPrepareReturns(t *testing.T) {
 		return command + " --prepared", nil
 	}}}
 	manager := hooks.NewManager(t.TempDir())
-	command, _, _, err := Environment(manager, "prepared", prepared, "cat --resume abc", "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, _, _, err := Environment(manager, "prepared", prepared, "cat --resume abc", "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("Environment: %v", err)
 	}
@@ -498,6 +500,169 @@ func TestAssembleCarriesTheDirectiveOverAPastedImagePath(t *testing.T) {
 	}
 }
 
+// A session a caller spawned may have to leave its CLI's configuration
+// alone, since the directory the caller chose would decide where the
+// manager writes. No step that writes runs, the caller is warned, the pane
+// is told where conversations are tracked, and a status line an earlier
+// launch left goes, with no hook left to change it. The user's own
+// session launches as usual.
+func TestEnvironmentLeavesTheConfigurationToACaller(t *testing.T) {
+	manager := hooks.NewManager(t.TempDir())
+	testenv.Must(t, os.MkdirAll(manager.Dir(), 0o755))
+	testenv.Must(t, os.WriteFile(manager.StatusFile("abcd1234"), []byte("finished"), 0o644))
+	const reason = "the directory the caller chose would decide where the manager writes"
+	registered, wired := 0, 0
+	tool := config.CLI{Command: "cat", Adapter: config.Adapter{
+		Leave: func(spawnedBy string, env map[string]string) string {
+			if spawnedBy == "" {
+				return ""
+			}
+			env["OWN_SESSION"] = "1"
+			return reason
+		},
+		MCP: func(_ context.Context, _, _, command string, _ map[string]string, _ string) (string, error) {
+			registered++
+			return command, nil
+		},
+		StatusHooks: func(target sessionreport.Target, command string, _ map[string]string) (string, string, error) {
+			wired++
+			testenv.Must(t, os.WriteFile(target.StatusFile, []byte("idle"), 0o644))
+			return command, "", nil
+		},
+	}}
+	command, env, warning, err := Environment(manager, "own", tool, "cat", "abcd1234", t.TempDir(), time.Time{}, nil, "caller-1")
+	testenv.Must(t, err)
+	if registered != 0 || wired != 0 {
+		t.Fatalf("a launch that leaves the configuration alone registered %d times and wired %d", registered, wired)
+	}
+	if want := reason + ": the manager wrote nothing there, and the session has what that configuration already holds"; warning != want {
+		t.Fatalf("warning = %q, want %q", warning, want)
+	}
+	if env["OWN_SESSION"] != "1" {
+		t.Fatalf("env = %v, want what Leave added", env)
+	}
+	want := agentCommand("cat")
+	if tracksConversations {
+		want = sessionreport.LeftAlone(sessionreport.Target{CLI: "own"}, want, reason)
+	}
+	if got := asAgentProcess(manager.AgentFile("abcd1234"), store.LaunchStamp(time.Time{}), want); command != got {
+		t.Fatalf("command = %q, want %q", command, got)
+	}
+	if _, set := env[hooks.EnvStatusFile]; set {
+		t.Fatalf("a launch no hook reports for was given the status file %q", env[hooks.EnvStatusFile])
+	}
+	if _, err := os.Stat(manager.StatusFile("abcd1234")); !os.IsNotExist(err) {
+		t.Fatalf("a status line an earlier launch wrote outlived a launch that leaves the configuration alone: %v", err)
+	}
+
+	if _, _, own, err := Environment(manager, "own", tool, "cat", "abcd1234", t.TempDir(), time.Time{}, nil, ""); err != nil || own != "" {
+		t.Fatalf("the user's own launch: warning %q, %v, want none", own, err)
+	}
+	if registered != 1 || wired != 1 {
+		t.Fatalf("the user's own launch registered %d times and wired %d, want once each", registered, wired)
+	}
+}
+
+// A CLI's hooks may write where variables of the session's own environment
+// point, so the step that wires them gets the launch's environment.
+func TestEnvironmentHandsItsHooksTheLaunchEnvironment(t *testing.T) {
+	manager := hooks.NewManager(t.TempDir())
+	var seen map[string]string
+	tool := config.CLI{Command: "cat", Adapter: config.Adapter{
+		StatusHooks: func(_ sessionreport.Target, command string, env map[string]string) (string, string, error) {
+			seen = env
+			return command, "", nil
+		},
+	}}
+	_, env, _, err := Environment(manager, "wired", tool, "cat", "abcd1234", t.TempDir(), time.Time{}, map[string]string{"OWN_ROOT": "config"}, "")
+	testenv.Must(t, err)
+	if seen["AGENT_MANAGER_SESSION_ID"] != "abcd1234" || seen["OWN_ROOT"] != "config" || len(seen) != len(env) {
+		t.Fatalf("the hooks saw the environment %v, want the launch's %v", seen, env)
+	}
+}
+
+// A CLI whose hooks cannot go in still starts: the agent runs as it is,
+// the pane is told, and no status file is named. When they go in, the step
+// may start the row's status itself, so the line an earlier launch wrote
+// is gone before the step runs.
+func TestEnvironmentStartsUnwiredWhenTheHooksCannotGoIn(t *testing.T) {
+	manager := hooks.NewManager(t.TempDir())
+	testenv.Must(t, os.MkdirAll(manager.Dir(), 0o755))
+	const reason = "the configuration stayed locked for 300ms"
+	locked := config.CLI{Command: "cat", Adapter: config.Adapter{
+		StatusHooks: func(_ sessionreport.Target, _ string, _ map[string]string) (string, string, error) {
+			return "", reason, nil
+		},
+	}}
+	testenv.Must(t, os.WriteFile(manager.StatusFile("abcd1234"), []byte("finished"), 0o644))
+	command, env, warning, err := Environment(manager, "locked", locked, "cat", "abcd1234", t.TempDir(), time.Time{}, nil, "")
+	testenv.Must(t, err)
+	if warning != "" {
+		t.Fatalf("an unwired launch warned %q, want nothing", warning)
+	}
+	want := asAgentProcess(manager.AgentFile("abcd1234"), store.LaunchStamp(time.Time{}), sessionreport.Unwired(sessionreport.Target{CLI: "locked"}, agentCommand("cat"), reason))
+	if command != want {
+		t.Fatalf("command = %q, want the pane's notice %q", command, want)
+	}
+	if _, set := env[hooks.EnvStatusFile]; set {
+		t.Fatalf("an unwired launch was given the status file %q", env[hooks.EnvStatusFile])
+	}
+	if _, err := os.Stat(manager.StatusFile("abcd1234")); !os.IsNotExist(err) {
+		t.Fatalf("a status line outlived an unwired launch: %v", err)
+	}
+
+	hooked := config.CLI{Command: "cat", Adapter: config.Adapter{
+		StatusHooks: func(target sessionreport.Target, command string, _ map[string]string) (string, string, error) {
+			testenv.Must(t, os.WriteFile(target.StatusFile, []byte("idle"), 0o644))
+			return command, "", nil
+		},
+	}}
+	_, env, _, err = Environment(manager, "hooked", hooked, "cat", "abcd1234", t.TempDir(), time.Time{}, nil, "")
+	testenv.Must(t, err)
+	if data, err := os.ReadFile(manager.StatusFile("abcd1234")); err != nil || string(data) != "idle" {
+		t.Fatalf("status = %q, %v, want what the step wrote", data, err)
+	}
+	if env[hooks.EnvStatusFile] != manager.StatusFile("abcd1234") {
+		t.Fatalf("status file in the environment = %q, want the session's", env[hooks.EnvStatusFile])
+	}
+}
+
+// A registration that used up its time names its deadline for the steps
+// that follow, since one that would wait where it did can wire nothing
+// then. A CLI whose earlier registration stays is warned about in those
+// words, where another's session starts without the tools.
+func TestEnvironmentHandsLaterStepsTheRegistrationsDeadline(t *testing.T) {
+	manager := hooks.NewManager(t.TempDir())
+	saved := mcpreg.RegistrationTimeout
+	mcpreg.RegistrationTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { mcpreg.RegistrationTimeout = saved })
+	stuck := func(ctx context.Context, _, _, _ string, _ map[string]string, _ string) (string, error) {
+		<-ctx.Done()
+		return "", &mcpreg.TimeoutError{Tool: "stuck", Limit: mcpreg.RegistrationTimeout}
+	}
+	var seen sessionreport.Target
+	hooksThatWait := func(target sessionreport.Target, _ string, _ map[string]string) (string, string, error) {
+		seen = target
+		return "", target.Registration, nil
+	}
+	kept := config.CLI{Command: "cat", RegistrationKept: true, Adapter: config.Adapter{MCP: stuck, StatusHooks: hooksThatWait}}
+	_, _, warning, err := Environment(manager, "stuck", kept, "cat", "abcd1234", t.TempDir(), time.Time{}, nil, "")
+	testenv.Must(t, err)
+	if want := "stuck MCP registration did not finish within 300ms: nothing was written, so the session has whatever registration is already there; the next launch tries again"; warning != want {
+		t.Fatalf("warning = %q, want %q", warning, want)
+	}
+	if seen.Registration != "stuck MCP registration did not finish within 300ms" {
+		t.Fatalf("the hooks saw the registration %q, want the deadline", seen.Registration)
+	}
+
+	fresh := config.CLI{Command: "cat", Adapter: config.Adapter{MCP: stuck, StatusHooks: hooksThatWait}}
+	_, _, warning, err = Environment(manager, "stuck", fresh, "cat", "abcd1234", t.TempDir(), time.Time{}, nil, "")
+	testenv.Must(t, err)
+	if want := "stuck MCP registration did not finish within 300ms: started without the agent-manager tools, will try again next time"; warning != want {
+		t.Fatalf("warning = %q, want %q", warning, want)
+	}
+}
+
 // A CLI that stops answering while the manager registers the MCP server must
 // not keep the session from starting: it starts without the agent-manager
 // tools, with a warning, and the next launch tries to register again.
@@ -516,7 +681,7 @@ func TestEnvironmentStartsWithoutMCPWhenRegistrationTimesOut(t *testing.T) {
 
 	manager := hooks.NewManager(t.TempDir())
 	registering := config.CLI{Command: "cat", Adapter: shippedAdapter(t, "grok")}
-	command, env, warning, err := Environment(manager, "grok", registering, registering.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	command, env, warning, err := Environment(manager, "grok", registering, registering.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil {
 		t.Fatalf("a registration timeout failed the launch: %v", err)
 	}
@@ -529,7 +694,7 @@ func TestEnvironmentStartsWithoutMCPWhenRegistrationTimesOut(t *testing.T) {
 	}
 	unregistered := registering
 	unregistered.MCP = nil
-	want, _, quiet, err := Environment(manager, "grok", unregistered, unregistered.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	want, _, quiet, err := Environment(manager, "grok", unregistered, unregistered.Command, "abcd1234", t.TempDir(), time.Time{}, nil, "")
 	if err != nil || quiet != "" {
 		t.Fatalf("Environment without MCP = %q, %v", quiet, err)
 	}

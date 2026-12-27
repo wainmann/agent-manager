@@ -50,6 +50,10 @@ type Target struct {
 	Tracks bool
 	// Cwd is the directory the agent starts in.
 	Cwd string
+	// Registration is the deadline the launch's MCP registration named when
+	// it ran out of its time, empty when the session has its tools. A step
+	// that would wait where the registration did can wire nothing then.
+	Registration string
 }
 
 // Unwired lets a launch go ahead when the tool cannot be wired: the
@@ -57,6 +61,14 @@ type Target struct {
 // before the agent starts.
 func Unwired(target Target, command, reason string) string {
 	notice := fmt.Sprintf("agent-manager: %s will not report conversation switches, so revive reopens the conversation it started with: %s", target.CLI, reason)
+	return "printf '%s\\n' " + tmux.ShellQuote(notice) + " >&2; " + command
+}
+
+// LeftAlone lets a launch go ahead when the manager kept out of the CLI's
+// own configuration: the session gets whatever that configuration already
+// holds, and the pane says so before the agent starts.
+func LeftAlone(target Target, command, reason string) string {
+	notice := fmt.Sprintf("agent-manager: %s's configuration was left as it is, so this session gets what it already holds: %s", target.CLI, reason)
 	return "printf '%s\\n' " + tmux.ShellQuote(notice) + " >&2; " + command
 }
 

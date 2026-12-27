@@ -14,7 +14,7 @@ import (
 func TestApplyClaudeWritesConfigAndFlag(t *testing.T) {
 	dir := t.TempDir()
 	env := map[string]string{}
-	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "claude", env)
+	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "claude", env, t.TempDir())
 	testenv.Must(t, err)
 	path := filepath.Join(dir, "mcp-claude.json")
 	if !strings.Contains(command, "--mcp-config") || !strings.Contains(command, path) {

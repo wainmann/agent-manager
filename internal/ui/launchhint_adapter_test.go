@@ -152,7 +152,7 @@ func TestHermesCardNamesThePipCommandAndItsAbsence(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	card := func() uiinstall.Fix {
 		t.Helper()
-		_, err := shippedCLI(t, "hermes").MCP(context.Background(), "/opt/bin/agent-manager", t.TempDir(), "hermes --cli", nil)
+		_, err := shippedCLI(t, "hermes").MCP(context.Background(), "/opt/bin/agent-manager", t.TempDir(), "hermes --cli", nil, t.TempDir())
 		fix, ok := uiinstall.FixFor(err)
 		if !ok {
 			t.Fatalf("a Hermes without its MCP SDK gave %v, want a card", err)

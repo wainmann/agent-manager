@@ -100,9 +100,13 @@ type CLI struct {
 	DefaultStatus  string   `toml:"default_status"`
 	ActivityCutoff string   `toml:"activity_cutoff"`
 	TurnEnd        string   `toml:"turn_end"`
-	ChromeLine     string   `toml:"chrome_line"`
-	BlockedLine    string   `toml:"blocked_line"`
-	TrailingNote   string   `toml:"trailing_note"`
+	// TurnEndOutlivesRevive says a revived conversation still shows how its
+	// last turn ended while the first new turn runs, so that line must not
+	// outrank the hook that began the turn.
+	TurnEndOutlivesRevive bool   `toml:"turn_end_outlives_revive"`
+	ChromeLine            string `toml:"chrome_line"`
+	BlockedLine           string `toml:"blocked_line"`
+	TrailingNote          string `toml:"trailing_note"`
 	// ChromeBlock marks a row that owns the rows drawn under it, up to the
 	// next blank row. Prompt echoes also own deeper-indented rows across
 	// blank paragraphs. Quotes step over the whole block.
@@ -153,6 +157,11 @@ type CLI struct {
 	// so the question sits under the input marker rather than above it. Its
 	// first group is what a quote of the session's last reply shows.
 	DialogQuestion string `toml:"dialog_question"`
+	// DialogBox matches both borders of a dialog box the CLI draws over
+	// its transcript. While one is on screen the rules read the box's rows
+	// before the turn's own. A turn's end below the box that does not come
+	// directly under it marks the box as one a reply printed.
+	DialogBox string `toml:"dialog_box"`
 	// BusyFooter is a line the CLI draws under its activity cutoff only
 	// while a turn runs, so it reads as working on its own. A working rule
 	// that matches without it belongs to a turn that died before printing
@@ -179,6 +188,10 @@ type CLI struct {
 	// preview's height, not only grow it. A CLI opts in once a height
 	// shrink is measured to keep its scrollback. Codex clears it (#369).
 	FitsHeight bool `toml:"fits_height"`
+	// RegistrationKept says a registration an earlier launch wrote keeps
+	// serving the session when this launch's own runs out of its time, so the
+	// launch's warning says what stays rather than that the tools are gone.
+	RegistrationKept bool `toml:"registration_kept"`
 	// CatalogCommand is what Models starts to ask for models, efforts and
 	// profiles.
 	CatalogCommand string `toml:"catalog_command"`

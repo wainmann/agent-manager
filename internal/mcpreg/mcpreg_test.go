@@ -12,7 +12,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
-func addToAcme(ctx context.Context, exe, hooksDir, command string, _ map[string]string) (string, error) {
+func addToAcme(ctx context.Context, exe, hooksDir, command string, _ map[string]string, _ string) (string, error) {
 	return command, RegisterOnce(ctx, "acme", exe, hooksDir, Command{Name: "acme-cli", Args: []string{"mcp", "add", ServerName, "--", exe, "mcp"}})
 }
 
@@ -27,6 +27,20 @@ func TestRegisterOnceNamesFailedCommand(t *testing.T) {
 	}
 }
 
+// A registrar gets the directory the session starts in, where a CLI may
+// keep its configuration under a path relative to it.
+func TestApplyHandsTheRegistrarTheSessionsDirectory(t *testing.T) {
+	var seen string
+	_, err := Apply(func(_ context.Context, _, _, _ string, _ map[string]string, cwd string) (string, error) {
+		seen = cwd
+		return "", nil
+	}, "/opt/bin/agent-manager", t.TempDir(), "acme-cli", nil, "/sessions/one")
+	testenv.Must(t, err)
+	if seen != "/sessions/one" {
+		t.Fatalf("registrar saw the directory %q, want the session's", seen)
+	}
+}
+
 // Registration runs on the spawn path, where an add that never returns
 // would hold every later spawn and kill behind it, so it has to become a
 // TimeoutError the caller can start the session through.
@@ -37,7 +51,7 @@ func TestApplyGivesUpOnAnAddThatNeverReturns(t *testing.T) {
 	t.Cleanup(func() { RegistrationTimeout = saved })
 
 	start := time.Now()
-	_, err := Apply(addToAcme, "/opt/bin/agent-manager", dir, "acme-cli", map[string]string{})
+	_, err := Apply(addToAcme, "/opt/bin/agent-manager", dir, "acme-cli", map[string]string{}, t.TempDir())
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("Apply waited %s on a hung add", elapsed)
 	}
@@ -61,7 +75,7 @@ func TestApplyGivesUpOnAnAddThatNeverReturns(t *testing.T) {
 func TestApplyErrorHasNoDanglingColonWhenTheCommandPrintsNothing(t *testing.T) {
 	dir := testenv.FakeCLI(t, "acme-cli", "exit 3\n")
 
-	_, err := Apply(addToAcme, "/opt/bin/agent-manager", dir, "acme-cli", map[string]string{})
+	_, err := Apply(addToAcme, "/opt/bin/agent-manager", dir, "acme-cli", map[string]string{}, t.TempDir())
 	if err == nil {
 		t.Fatal("expected the failed add to be an error")
 	}
@@ -76,7 +90,7 @@ func TestApplyErrorHasNoDanglingColonWhenTheCommandPrintsNothing(t *testing.T) {
 func TestApplyErrorKeepsTheOutputOfAFailedCommand(t *testing.T) {
 	dir := testenv.FakeCLI(t, "acme-cli", "echo 'no such scope' >&2\nexit 3\n")
 
-	_, err := Apply(addToAcme, "/opt/bin/agent-manager", dir, "acme-cli", map[string]string{})
+	_, err := Apply(addToAcme, "/opt/bin/agent-manager", dir, "acme-cli", map[string]string{}, t.TempDir())
 	if err == nil || !strings.HasSuffix(err.Error(), ": no such scope") {
 		t.Fatalf("err = %v, want the command's output at the end", err)
 	}
@@ -88,7 +102,7 @@ func TestApplyDoesNotWaitOnAChildHoldingTheAddsOutput(t *testing.T) {
 	dir := testenv.FakeCLI(t, "acme-cli", "sleep 30 &\nexit 0\n")
 
 	start := time.Now()
-	if _, err := Apply(addToAcme, "/opt/bin/agent-manager", dir, "acme-cli", map[string]string{}); err != nil {
+	if _, err := Apply(addToAcme, "/opt/bin/agent-manager", dir, "acme-cli", map[string]string{}, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(start); elapsed > registrationWaitDelay+5*time.Second {

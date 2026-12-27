@@ -24,7 +24,7 @@ exit 1
 	t.Setenv("FAKE_AGY_ARGS", argsPath)
 
 	env := map[string]string{hooks.EnvSessionID: "sess-abcd"}
-	command, err := mcpreg.Apply(addMCP, exe, dir, "agy", env)
+	command, err := mcpreg.Apply(addMCP, exe, dir, "agy", env, t.TempDir())
 	testenv.Must(t, err)
 	if command != "agy" || env[hooks.EnvSessionID] != "sess-abcd" || len(env) != 1 {
 		t.Fatalf("command = %q, env = %v", command, env)

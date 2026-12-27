@@ -108,6 +108,6 @@ func enableServer(ctx context.Context) error {
 	return nil
 }
 
-func addMCP(ctx context.Context, exe, _, command string, _ map[string]string) (string, error) {
+func addMCP(ctx context.Context, exe, _, command string, _ map[string]string, _ string) (string, error) {
 	return command, register(ctx, exe)
 }

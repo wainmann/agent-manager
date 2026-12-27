@@ -48,7 +48,7 @@ func TestNoLaunchWritesOutsideTheHooksDir(t *testing.T) {
 	cfg, err := Default()
 	testenv.Must(t, err)
 	for name, cli := range cfg.CLIs {
-		if _, _, _, err := launch.Environment(manager, name, wired(cli), "cat", "abcd1234", cwd, time.Time{}, nil); err != nil {
+		if _, _, _, err := launch.Environment(manager, name, wired(cli), "cat", "abcd1234", cwd, time.Time{}, nil, ""); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -106,9 +106,9 @@ func TestCLIsWithNoReportLeaveTheLaunchAlone(t *testing.T) {
 		manager := hooks.NewManager(t.TempDir())
 		tool := wired(cli)
 		tool.StatusHooks = nil
-		command, env, _, err := launch.Environment(manager, name, tool, "cat --resume x", "abcd1234", t.TempDir(), time.Time{}, nil)
+		command, env, _, err := launch.Environment(manager, name, tool, "cat --resume x", "abcd1234", t.TempDir(), time.Time{}, nil, "")
 		testenv.Must(t, err)
-		untouched, _, _, err := launch.Environment(manager, name, config.CLI{}, "cat --resume x", "abcd1234", t.TempDir(), time.Time{}, nil)
+		untouched, _, _, err := launch.Environment(manager, name, config.CLI{}, "cat --resume x", "abcd1234", t.TempDir(), time.Time{}, nil, "")
 		testenv.Must(t, err)
 		if command != untouched || !maps.Equal(env, map[string]string{hooks.EnvSessionID: "abcd1234", hooks.EnvLaunch: "0"}) {
 			t.Fatalf("%s launches as %q %v, want %q", name, command, env, untouched)

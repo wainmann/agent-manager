@@ -204,7 +204,7 @@ func TestAddHooksReportsConversationsOnlyWhenTheLaunchTracksThem(t *testing.T) {
 	for _, tracks := range []bool{true, false} {
 		target := clitest.Target(t)
 		target.Tracks = tracks
-		command, err := addHooks(target, "claude --resume x")
+		command, _, err := addHooks(target, "claude --resume x", nil)
 		testenv.Must(t, err)
 		if want := "claude --resume x --settings " + tmux.ShellQuote(target.SettingsFile); command != want {
 			t.Fatalf("command = %q, want %q", command, want)
