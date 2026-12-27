@@ -429,7 +429,7 @@ func TestShortTerminalsShowTheWholeCrashReportStep(t *testing.T) {
 	t.Run("environment override", func(t *testing.T) {
 		t.Setenv(crashreport.EnvVar, "1")
 		text := ansi.Strip(preparedView(m))
-		if strings.Contains(text, "send nothing") || !strings.Contains(text, "set by environment") {
+		if strings.Contains(text, "send nothing") || !strings.Contains(text, "environment: on") {
 			t.Errorf("80x14 hides the override:\n%s", text)
 		}
 	})

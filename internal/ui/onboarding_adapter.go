@@ -202,11 +202,10 @@ func crashOverride() string {
 	if !set {
 		return ""
 	}
-	state := "off"
 	if on {
-		state = "on"
+		return "on"
 	}
-	return crashreport.EnvVar + " keeps reports " + state + " here, whatever you pick."
+	return "off"
 }
 
 // setupMargin is the footer's inset when the setup's content is narrower.

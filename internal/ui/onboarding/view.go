@@ -29,8 +29,8 @@ type ViewContext struct {
 	Keys          Keys
 	// Status is the status bar's message, already styled.
 	Status string
-	// CrashOverride says the environment decides crash reports, empty when
-	// the choice on screen does.
+	// CrashOverride is "on" or "off" when the environment decides crash
+	// reports, and empty when the choice on screen does.
 	CrashOverride string
 	// Preview draws the live window beside the step, nil to leave it out.
 	Preview func(Preview) []string
@@ -236,13 +236,14 @@ func (m *Model) column(ctx ViewContext, p palette, width, rows int) ([]string, [
 	case CrashReports:
 		off, on := "send nothing", "send one per crash"
 		if ctx.CrashOverride != "" {
-			off, on = "set by environment", "set by environment"
+			off = "environment: " + ctx.CrashOverride
+			on = off
 		}
 		add(radioRow(p, !m.chosen.CrashReports, "Off", off, width), 0)
 		add(radioRow(p, m.chosen.CrashReports, "On", on, width), 1)
 		if ctx.CrashOverride != "" {
 			add("", -1)
-			for _, line := range strings.Split(ansi.Wordwrap(ctx.CrashOverride, width-2, ""), "\n") {
+			for _, line := range strings.Split(ansi.Wordwrap("AGENT_MANAGER_CRASH_REPORTS keeps reports "+ctx.CrashOverride+" here, whatever you pick.", width-2, ""), "\n") {
 				add("  "+p.warn.Render(line), -1)
 			}
 		}
