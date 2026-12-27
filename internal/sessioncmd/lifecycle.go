@@ -253,7 +253,7 @@ func (l *Lifecycle) Launch(request LaunchRequest) (LaunchResult, error) {
 		discard()
 		return LaunchResult{}, err
 	}
-	command, env, warning, err := launch.Environment(l.runtime.Hooks, sess.Tool, request.Tool, request.BaseCommand, sess.ID, sess.Cwd, time.Time{}, profile)
+	command, env, warning, err := launch.Environment(l.runtime.Hooks, sess.Tool, request.Tool, request.BaseCommand, sess.ID, sess.Cwd, time.Time{}, profile, sess.SpawnedBy)
 	if err != nil {
 		discard()
 		return LaunchResult{}, err
@@ -487,7 +487,7 @@ func (l *Lifecycle) launchExisting(sess store.Session, tool config.CLI, baseComm
 	if err != nil {
 		return RelaunchResult{}, err
 	}
-	command, env, warning, err := launch.Environment(l.runtime.Hooks, sess.Tool, tool, baseCommand, sess.ID, sess.Cwd, launchedAt, profile)
+	command, env, warning, err := launch.Environment(l.runtime.Hooks, sess.Tool, tool, baseCommand, sess.ID, sess.Cwd, launchedAt, profile, sess.SpawnedBy)
 	if err != nil {
 		return RelaunchResult{}, err
 	}

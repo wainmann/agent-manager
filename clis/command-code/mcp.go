@@ -7,7 +7,7 @@ import (
 )
 
 // Command Code overlays stored env onto process.env without expanding ${VAR}.
-func addMCP(ctx context.Context, exe, hooksDir, command string, _ map[string]string) (string, error) {
+func addMCP(ctx context.Context, exe, hooksDir, command string, _ map[string]string, _ string) (string, error) {
 	add := mcpreg.Command{Name: "cmd", Args: []string{"mcp", "add",
 		"--scope", "user",
 		mcpreg.ServerName, "--", exe, "mcp"}}

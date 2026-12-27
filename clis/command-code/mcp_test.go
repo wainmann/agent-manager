@@ -15,7 +15,7 @@ func TestApplyCommandCodeSkipsWhenMarkerMatches(t *testing.T) {
 	dir := t.TempDir()
 	testenv.Must(t, os.WriteFile(filepath.Join(dir, "mcp-command-code-registered"), []byte("/opt/bin/agent-manager"), 0o644))
 	env := map[string]string{hooks.EnvSessionID: "sess-abcd"}
-	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "cmd", env)
+	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "cmd", env, t.TempDir())
 	testenv.Must(t, err)
 	if command != "cmd" {
 		t.Fatalf("command = %q", command)
@@ -38,7 +38,7 @@ exit 1
 	t.Setenv(hooks.EnvSessionID, "parent-session")
 
 	env := map[string]string{hooks.EnvSessionID: "sess-abcd"}
-	command, err := mcpreg.Apply(addMCP, exe, dir, "cmd", env)
+	command, err := mcpreg.Apply(addMCP, exe, dir, "cmd", env, t.TempDir())
 	testenv.Must(t, err)
 	if command != "cmd" {
 		t.Fatalf("command = %q", command)

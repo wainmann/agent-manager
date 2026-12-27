@@ -50,6 +50,7 @@ var builtinKeyModes = map[string]struct {
 	"omp":          {legacyKeys, "not verified: not installed"},
 	"kiro":         {legacyKeys, "not verified: not installed"},
 	"copilot":      {extendedKeys, "Ext 2, Copilot CLI 1.0.114 under tmux 3.8"},
+	"crush":        {legacyKeys, "VT10x, Crush 1.1.0 under tmux 3.8a"},
 }
 
 // Shift+Enter and Ctrl+Enter reach a focused CLI as a new line when its pane

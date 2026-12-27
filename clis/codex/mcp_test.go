@@ -10,7 +10,7 @@ import (
 
 func TestApplyCodexAppendsOverrides(t *testing.T) {
 	env := map[string]string{}
-	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "codex", env)
+	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "codex", env, t.TempDir())
 	testenv.Must(t, err)
 	for _, want := range []string{
 		`mcp_servers.agent-manager.command="/opt/bin/agent-manager"`,

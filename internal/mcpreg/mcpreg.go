@@ -62,14 +62,14 @@ func formatLimit(d time.Duration) string {
 // environment variables, write a config file under hooksDir, or run the CLI's
 // own registration once. exe is the agent-manager binary the generated configs
 // point at.
-type Registrar func(ctx context.Context, exe, hooksDir, command string, env map[string]string) (string, error)
+type Registrar func(ctx context.Context, exe, hooksDir, command string, env map[string]string, cwd string) (string, error)
 
 // Apply readies a session launch so its CLI sees the MCP server.
-func Apply(register Registrar, exe, hooksDir, command string, env map[string]string) (string, error) {
+func Apply(register Registrar, exe, hooksDir, command string, env map[string]string, cwd string) (string, error) {
 	// Every command a registration runs shares this one deadline.
 	ctx, cancel := context.WithTimeout(context.Background(), RegistrationTimeout)
 	defer cancel()
-	return register(ctx, exe, hooksDir, command, env)
+	return register(ctx, exe, hooksDir, command, env, cwd)
 }
 
 // RegisterOnce runs a tool's own mcp-add command once per binary path. The

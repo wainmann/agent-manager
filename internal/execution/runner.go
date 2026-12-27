@@ -104,7 +104,7 @@ func New(deps Dependencies, opts Options) *Runner {
 	return &Runner{
 		store: deps.Store, tmux: deps.TMux, engine: deps.Engine, hooks: deps.Hooks,
 		gitDrv: deps.Git, inboxOwner: inbox, notifyFn: notifyFn, events: deps.Events, takeFocus: deps.TakeFocus,
-		clis: opts.CLIs, shellTools: opts.ShellTools, binaries: opts.Binaries,
+		clis: opts.CLIs, statusReports: map[string]reportOrigin{}, shellTools: opts.ShellTools, binaries: opts.Binaries,
 		interval: interval, poke: make(chan struct{}, 1), paneHashes: map[string]uint64{}, turnMarks: map[string]turnMark{},
 		transcripts: map[string]transcriptTailCache{}, quietSince: map[string]quietTimer{}, waitingScreens: map[string]uint64{},
 		recaptureSeen: map[string]recaptureSighting{},

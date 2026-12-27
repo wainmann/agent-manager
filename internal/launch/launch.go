@@ -235,10 +235,11 @@ func Of(st *store.Store, sess store.Session, tool config.CLI) (agentsession.Laun
 // starts. Tools backed by hooks additionally get the generated settings file
 // and their status-file path, plus a clean slate from any earlier files under
 // the same id. profile is the session's environment profile, under the
-// manager's own variables so it cannot unhook the session. The warning is
-// empty unless the tool's MCP registration timed out; the session then
-// starts without the agent-manager tools.
-func Environment(manager *hooks.Manager, toolName string, tool config.CLI, baseCommand, id, cwd string, launchedAt time.Time, profile map[string]string) (string, map[string]string, string, error) {
+// manager's own variables so it cannot unhook the session. spawnedBy names
+// the session that created this one, empty for the user's own. The warning
+// is empty unless the CLI kept the manager out of its configuration for a
+// caller, or its MCP registration timed out.
+func Environment(manager *hooks.Manager, toolName string, tool config.CLI, baseCommand, id, cwd string, launchedAt time.Time, profile map[string]string, spawnedBy string) (string, map[string]string, string, error) {
 	var warning string
 	if err := tool.CheckSupported(toolName); err != nil {
 		return "", nil, "", err
@@ -281,8 +282,32 @@ func Environment(manager *hooks.Manager, toolName string, tool config.CLI, baseC
 		return "", nil, "", err
 	}
 	command := agentCommand(baseCommand)
+	target := sessionreport.Target{
+		CLI: toolName, Exe: Executable(), HooksDir: manager.Dir(), Cwd: cwd,
+		SettingsFile: manager.SettingsFile(id), StatusFile: manager.StatusFile(id), TelemetryFile: manager.TelemetryFile(id, stamp),
+		SessionID: id, Launch: launch, Tracks: tracksConversations,
+	}
+	var left string
+	if tool.Leave != nil {
+		left = tool.Leave(spawnedBy, env)
+	}
+	if left != "" {
+		warning = left + ": the manager wrote nothing there, and the session has what that configuration already holds"
+		if tool.StatusHooks != nil {
+			// No hook is left to change a line an earlier launch wrote.
+			if err := manager.Remove(id); err != nil {
+				return "", nil, "", err
+			}
+		}
+		// The pane is told where its shell takes the notice. Elsewhere, as on
+		// Windows, the launch's warning says it instead.
+		if tracksConversations {
+			command = sessionreport.LeftAlone(target, command, left)
+		}
+		return asAgentProcess(manager.AgentFile(id), stamp, command), env, warning, nil
+	}
 	if tool.MCP != nil {
-		registered, err := mcpreg.Apply(tool.MCP, Executable(), manager.Dir(), command, env)
+		registered, err := mcpreg.Apply(tool.MCP, Executable(), manager.Dir(), command, env, cwd)
 		var timedOut *mcpreg.TimeoutError
 		if errors.As(err, &timedOut) {
 			// A CLI that stops answering must not keep the session from
@@ -290,16 +315,15 @@ func Environment(manager *hooks.Manager, toolName string, tool config.CLI, baseC
 			// was written, so the next launch registers again.
 			registered, err = command, nil
 			warning = timedOut.Error() + ": started without the agent-manager tools, will try again next time"
+			if tool.RegistrationKept {
+				warning = timedOut.Error() + ": nothing was written, so the session has whatever registration is already there; the next launch tries again"
+			}
+			target.Registration = timedOut.Error()
 		}
 		if err != nil {
 			return "", nil, "", err
 		}
 		command = registered
-	}
-	target := sessionreport.Target{
-		CLI: toolName, Exe: Executable(), HooksDir: manager.Dir(), Cwd: cwd,
-		SettingsFile: manager.SettingsFile(id), StatusFile: manager.StatusFile(id), TelemetryFile: manager.TelemetryFile(id, stamp),
-		SessionID: id, Launch: launch, Tracks: tracksConversations,
 	}
 	if tool.Report != nil && tracksConversations {
 		reporting, err := tool.Report(target, command, env)
@@ -309,14 +333,20 @@ func Environment(manager *hooks.Manager, toolName string, tool config.CLI, baseC
 		command = reporting
 	}
 	if tool.StatusHooks != nil {
-		hooked, err := tool.StatusHooks(target, command)
-		if err != nil {
-			return "", nil, "", err
-		}
+		// A line an earlier launch wrote would hold the row where it ended,
+		// so it goes before the step, which may start the row's status itself.
 		if err := manager.Remove(id); err != nil {
 			return "", nil, "", err
 		}
-		command, env[hooks.EnvStatusFile] = hooked, target.StatusFile
+		hooked, unwired, err := tool.StatusHooks(target, command, env)
+		if err != nil {
+			return "", nil, "", err
+		}
+		if unwired != "" {
+			command = sessionreport.Unwired(target, command, unwired)
+		} else {
+			command, env[hooks.EnvStatusFile] = hooked, target.StatusFile
+		}
 	}
 	return asAgentProcess(manager.AgentFile(id), stamp, command), env, warning, nil
 }

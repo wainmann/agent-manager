@@ -496,7 +496,7 @@ func TestRestoreKeyReportsAnAgentStartedWithoutTheTools(t *testing.T) {
 	m.services.cfg.CLIs["slowmcp"] = config.CLI{
 		Command:       testfixture.Cat(),
 		DefaultStatus: status.Idle,
-		Adapter: config.Adapter{MCP: func(context.Context, string, string, string, map[string]string) (string, error) {
+		Adapter: config.Adapter{MCP: func(context.Context, string, string, string, map[string]string, string) (string, error) {
 			return "", timedOut
 		}},
 	}

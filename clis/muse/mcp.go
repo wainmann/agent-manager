@@ -100,6 +100,6 @@ func register(exe string) error {
 	return atomicfile.WriteFile(path, append(out, '\n'), perm)
 }
 
-func addMCP(_ context.Context, exe, _, command string, _ map[string]string) (string, error) {
+func addMCP(_ context.Context, exe, _, command string, _ map[string]string, _ string) (string, error) {
 	return command, register(exe)
 }

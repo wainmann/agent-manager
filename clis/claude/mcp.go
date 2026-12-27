@@ -27,7 +27,7 @@ func mcpConfig(exe string) []byte {
 	return data
 }
 
-func addMCP(_ context.Context, exe, hooksDir, command string, _ map[string]string) (string, error) {
+func addMCP(_ context.Context, exe, hooksDir, command string, _ map[string]string, _ string) (string, error) {
 	path := filepath.Join(hooksDir, "mcp-claude.json")
 	if err := atomicfile.WriteIfChanged(path, mcpConfig(exe), 0o644); err != nil {
 		return "", err

@@ -34,7 +34,7 @@ func mcpConfig(exe string) []byte {
 	return data
 }
 
-func addMCP(_ context.Context, exe, hooksDir, command string, env map[string]string) (string, error) {
+func addMCP(_ context.Context, exe, hooksDir, command string, env map[string]string, _ string) (string, error) {
 	tmux.CarryUserEnv(env, configFileVar)
 	tmux.CarryUserEnv(env, configContentVar)
 	// OPENCODE_CONFIG names a single file. A user who has theirs there keeps

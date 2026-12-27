@@ -369,8 +369,10 @@ func (s *Store) SwapStatus(id, newStatus string) (previous string, err error) {
 // An idle verdict keeps a flag and is stored as flagged. Any other ends the
 // flag and counts as a move from idle. The flag is read here because the user
 // can set or clear it after the caller listed the row. stored is the status
-// written, empty when the write did not land.
-func (s *Store) UpdateStatusOnSocket(id, newStatus, socket string) (stored string, changed bool, previous string, err error) {
+// written, empty when the write did not land. A nonempty conversationID also
+// guards the write against a switch that happened after the report was read,
+// and a launch against a relaunch.
+func (s *Store) UpdateStatusOnSocket(id, newStatus, socket, conversationID string, launch *int64) (stored string, changed bool, previous string, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", false, "", err
@@ -390,10 +392,27 @@ func (s *Store) UpdateStatusOnSocket(id, newStatus, socket string) (stored strin
 	} else if flagged && !ended {
 		newStatus = status.Flagged
 	}
-	if _, err := tx.Exec(`UPDATE sessions SET status = ?, last_status_at = ?,
-		acked = CASE WHEN ? THEN 0 ELSE acked END, flagged = ? WHERE id = ?`,
-		newStatus, encodeTime(time.Now()), ended, boolToInt(flagged && !ended), id); err != nil {
+	query := `UPDATE sessions SET status = ?, last_status_at = ?,
+	acked = CASE WHEN ? THEN 0 ELSE acked END, flagged = ? WHERE id = ?`
+	args := []any{newStatus, encodeTime(time.Now()), ended, boolToInt(flagged && !ended), id}
+	if conversationID != "" {
+		query += ` AND agent_session_id = ?`
+		args = append(args, conversationID)
+	}
+	if launch != nil {
+		query += ` AND agent_launched_at = ?`
+		args = append(args, *launch)
+	}
+	result, err := tx.Exec(query, args...)
+	if err != nil {
 		return "", false, "", err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return "", false, "", err
+	}
+	if affected == 0 {
+		return "", false, "", nil
 	}
 	return newStatus, previous != newStatus, previous, tx.Commit()
 }

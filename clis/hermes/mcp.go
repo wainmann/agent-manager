@@ -134,6 +134,6 @@ func pipCommand(ctx context.Context) (string, error) {
 	return tmux.ShellInvoke(python) + " -m pip install mcp", nil
 }
 
-func addMCP(ctx context.Context, exe, hooksDir, command string, _ map[string]string) (string, error) {
+func addMCP(ctx context.Context, exe, hooksDir, command string, _ map[string]string, _ string) (string, error) {
 	return command, register(ctx, exe, hooksDir)
 }

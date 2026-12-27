@@ -14,7 +14,7 @@ func TestApplyOpencodeSetsEnvToConfigFile(t *testing.T) {
 	t.Setenv("AGENT_MANAGER_ENV_KEYS", "")
 	dir := t.TempDir()
 	env := map[string]string{}
-	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "opencode", env)
+	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "opencode", env, t.TempDir())
 	testenv.Must(t, err)
 	if command != "opencode" {
 		t.Fatalf("opencode style should not change the command, got %q", command)
@@ -48,7 +48,7 @@ func TestApplyOpencodeJoinsTheUsersInlineConfig(t *testing.T) {
   "mcp": {"servers": {"docs": {"type": "remote"}}, "agent-manager": {"enabled": false},},
 }`,
 	}
-	_, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "opencode", env)
+	_, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "opencode", env, t.TempDir())
 	testenv.Must(t, err)
 	if env["OPENCODE_CONFIG"] != "/work/opencode.json" {
 		t.Fatalf("OPENCODE_CONFIG = %q, want the user's", env["OPENCODE_CONFIG"])

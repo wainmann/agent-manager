@@ -60,6 +60,7 @@ type toolRules struct {
 	dialogFooter   *regexp.Regexp
 	inputBox       *regexp.Regexp
 	dialogAsks     *regexp.Regexp
+	dialogBox      *regexp.Regexp
 	busyFooter     *regexp.Regexp
 	// composerPlaceholder is the literal text a tool paints inside its
 	// empty composer; a draft replaces it. Searched in a stripped row.
@@ -67,6 +68,9 @@ type toolRules struct {
 	// screen is the CLI's own reading of its captured pane, nil for a plain one.
 	screen func(pane string) string
 	rules  []rule
+	// turnEndOutlivesRevive is set for a CLI whose revived conversation
+	// keeps the summary of its last turn on screen while a new turn runs.
+	turnEndOutlivesRevive bool
 }
 
 func NewEngine(cfg config.Config) (*Engine, error) {
@@ -112,6 +116,7 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.DialogFooter, &tr.dialogFooter},
 			{tool.InputBox, &tr.inputBox},
 			{tool.DialogQuestion, &tr.dialogAsks},
+			{tool.DialogBox, &tr.dialogBox},
 			{tool.BusyFooter, &tr.busyFooter},
 		}
 		for _, opt := range optional {
@@ -127,9 +132,18 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 		if tr.dialogAsks != nil && tr.dialogAsks.NumSubexp() == 0 {
 			return nil, fmt.Errorf("CLI %s: dialog_question needs a group for the question", name)
 		}
+		tr.turnEndOutlivesRevive = tool.TurnEndOutlivesRevive
 		engine.tools[name] = tr
 	}
 	return engine, nil
+}
+
+// TurnEndOutlivesRevive reports whether a revived conversation of the CLI
+// still shows how its last turn ended, so that line must not outrank a
+// hook that began a new turn.
+func (e *Engine) TurnEndOutlivesRevive(tool string) bool {
+	tr, ok := e.tools[tool]
+	return ok && tr.turnEndOutlivesRevive
 }
 
 // Match derives a status and reports whether any signal matched, so the

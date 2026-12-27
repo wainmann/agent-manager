@@ -12,7 +12,7 @@ import (
 func TestApplyGeminiSkipsWhenMarkerMatches(t *testing.T) {
 	dir := t.TempDir()
 	testenv.Must(t, os.WriteFile(filepath.Join(dir, "mcp-gemini-registered"), []byte("/opt/bin/agent-manager"), 0o644))
-	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "gemini", map[string]string{})
+	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "gemini", map[string]string{}, t.TempDir())
 	testenv.Must(t, err)
 	if command != "gemini" {
 		t.Fatalf("command = %q", command)

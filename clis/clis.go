@@ -11,6 +11,7 @@ import (
 	"github.com/YoanWai/agent-manager/clis/codex"
 	commandcode "github.com/YoanWai/agent-manager/clis/command-code"
 	"github.com/YoanWai/agent-manager/clis/copilot"
+	"github.com/YoanWai/agent-manager/clis/crush"
 	"github.com/YoanWai/agent-manager/clis/cursor"
 	"github.com/YoanWai/agent-manager/clis/gemini"
 	"github.com/YoanWai/agent-manager/clis/grok"
@@ -42,6 +43,7 @@ var folders = []struct {
 	{"kiro", kiro.CLI},
 	{"muse", muse.CLI},
 	{"omp", omp.CLI},
+	{"crush", crush.CLI},
 }
 
 // Default is the built-in configuration: these CLIs beside the manager's own

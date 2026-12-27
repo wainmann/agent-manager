@@ -41,7 +41,7 @@ func TestApplyMuseAddsServerAndKeepsSettings(t *testing.T) {
 	path := museSettingsFixture(t, `{"schema_version": 1, "theme": "dark",
   "mcpServers": {"github": {"type": "stdio", "command": "npx"}}}`)
 	env := map[string]string{}
-	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "muse", env)
+	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "muse", env, t.TempDir())
 	testenv.Must(t, err)
 	if command != "muse" || len(env) != 0 {
 		t.Fatalf("command = %q, env = %v; want both untouched", command, env)
@@ -69,7 +69,7 @@ func TestApplyMuseAddsServerAndKeepsSettings(t *testing.T) {
 
 func TestApplyMuseCreatesSettings(t *testing.T) {
 	path := museSettingsFixture(t, "")
-	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "muse", map[string]string{}); err != nil {
+	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "muse", map[string]string{}, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	settings := readMuseSettings(t, path)
@@ -82,7 +82,7 @@ func TestApplyMuseCreatesSettings(t *testing.T) {
 // Muse drops every server when both spellings are present.
 func TestApplyMuseKeepsTheLegacyServersKey(t *testing.T) {
 	path := museSettingsFixture(t, `{"mcp_servers": {"github": {"command": "npx"}}}`)
-	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "muse", map[string]string{}); err != nil {
+	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "muse", map[string]string{}, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	settings := readMuseSettings(t, path)
@@ -102,7 +102,7 @@ func TestApplyMuseWritesThroughASymlinkedSettingsFile(t *testing.T) {
 	testenv.Must(t, os.WriteFile(target, []byte(`{"theme": "dark"}`), 0o600))
 	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	testenv.Must(t, os.Symlink(target, path))
-	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "muse", map[string]string{}); err != nil {
+	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "muse", map[string]string{}, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -118,7 +118,7 @@ func TestApplyMuseWritesThroughASymlinkedSettingsFile(t *testing.T) {
 func TestApplyMuseRefusesUnreadableSettings(t *testing.T) {
 	const content = "{ not json"
 	path := museSettingsFixture(t, content)
-	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "muse", map[string]string{}); err == nil {
+	if _, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", t.TempDir(), "muse", map[string]string{}, t.TempDir()); err == nil {
 		t.Fatal("expected an error for settings that do not parse")
 	}
 	data, err := os.ReadFile(path)

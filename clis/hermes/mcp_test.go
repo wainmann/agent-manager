@@ -23,7 +23,7 @@ import (
 func TestApplyHermesSkipsWhenMarkerMatches(t *testing.T) {
 	dir := t.TempDir()
 	testenv.Must(t, os.WriteFile(filepath.Join(dir, "mcp-hermes-registered"), []byte("/opt/bin/agent-manager"), 0o644))
-	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "hermes --cli", map[string]string{})
+	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "hermes --cli", map[string]string{}, t.TempDir())
 	testenv.Must(t, err)
 	if command != "hermes --cli" {
 		t.Fatalf("command = %q", command)
@@ -78,7 +78,7 @@ exit 1
 	t.Setenv("FAKE_HERMES_EXE", exe)
 	t.Setenv(hooks.EnvSessionID, "parent-session")
 
-	command, err := mcpreg.Apply(addMCP, exe, dir, "hermes --cli", map[string]string{})
+	command, err := mcpreg.Apply(addMCP, exe, dir, "hermes --cli", map[string]string{}, t.TempDir())
 	testenv.Must(t, err)
 	if command != "hermes --cli" {
 		t.Fatalf("command = %q", command)
@@ -113,7 +113,7 @@ printf "Failed to connect: MCP server 'agent-manager' requires the 'mcp' Python 
 exit 0
 `)
 
-	_, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "hermes --cli", map[string]string{})
+	_, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "hermes --cli", map[string]string{}, t.TempDir())
 	var missing config.SetupError
 	if !errors.As(err, &missing) || missing.Binary != "hermes" {
 		t.Fatalf("err = %v, want a config.SetupError for hermes", err)
@@ -191,7 +191,7 @@ func TestApplySharesOneBudgetAcrossTheCommandsOfARegistration(t *testing.T) {
 	dir := testenv.FakeCLI(t, "hermes", "sleep 0.3\nexit 0\n")
 	clitest.ShortenRegistration(t, 500*time.Millisecond)
 
-	_, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "hermes", map[string]string{})
+	_, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "hermes", map[string]string{}, t.TempDir())
 	var timeout *mcpreg.TimeoutError
 	if !errors.As(err, &timeout) {
 		t.Fatalf("err = %v, want the whole registration timed out", err)
@@ -214,7 +214,7 @@ func TestApplyPreservesHermesSDKCheckTimeout(t *testing.T) {
 			}
 			dir := testenv.FakeCLI(t, "hermes", "case \"$1\" in\nconfig) exit 1 ;;\n--version) "+version+" ;;\n*) printf \"requires the 'mcp' Python SDK\\n\" ;;\nesac\n")
 			clitest.ShortenRegistration(t, 300*time.Millisecond)
-			_, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "hermes", map[string]string{})
+			_, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "hermes", map[string]string{}, t.TempDir())
 			var timeout *mcpreg.TimeoutError
 			if !errors.As(err, &timeout) || timeout.Tool != "hermes" {
 				t.Fatalf("err = %v, want a Hermes TimeoutError", err)

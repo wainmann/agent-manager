@@ -485,6 +485,7 @@ func TestToolLabelsMatchTheFormDropdown(t *testing.T) {
 		"cursor":   "Cursor CLI",
 		"kiro":     "Kiro CLI",
 		"copilot":  "GitHub Copilot CLI",
+		"crush":    "Crush",
 		"my-agent": "Not tool specific",
 	} {
 		if got := toolLabel(cfg.CLIs[tool]); got != want {
