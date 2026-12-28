@@ -111,18 +111,24 @@ func OpenerCommand(goos, target string) (*exec.Cmd, error) {
 		}
 		return revealCommand(goos, file)
 	}
+	return webCommand(goos, target), nil
+}
+
+// webCommand is the platform's own URL handler. A WSL distro has no browser
+// of its own, so the link goes to Windows when its handler is reachable.
+func webCommand(goos, target string) *exec.Cmd {
 	switch goos {
 	case "darwin":
-		return exec.Command("open", target), nil
+		return exec.Command("open", target)
 	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", target), nil
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", target)
 	default:
 		if goos == "linux" && underWSL() {
 			if opener, ok := windowsBinary("rundll32.exe"); ok {
-				return exec.Command(opener, "url.dll,FileProtocolHandler", target), nil
+				return exec.Command(opener, "url.dll,FileProtocolHandler", target)
 			}
 		}
-		return exec.Command("xdg-open", target), nil
+		return exec.Command("xdg-open", target)
 	}
 }
 
@@ -180,11 +186,8 @@ func OpenBrowserWith(goos, browser, target string, run func(*exec.Cmd) error) er
 }
 
 func BrowserCommands(goos, browser, target string) []*exec.Cmd {
-	if goos == "darwin" {
-		return []*exec.Cmd{exec.Command("open", target)}
-	}
-	if goos == "windows" {
-		return []*exec.Cmd{exec.Command("rundll32", "url.dll,FileProtocolHandler", target)}
+	if goos == "darwin" || goos == "windows" {
+		return []*exec.Cmd{webCommand(goos, target)}
 	}
 
 	var commands []*exec.Cmd
@@ -206,5 +209,5 @@ func BrowserCommands(goos, browser, target string) []*exec.Cmd {
 		}
 		commands = append(commands, exec.Command(argv[0], argv[1:]...))
 	}
-	return append(commands, exec.Command("xdg-open", target))
+	return append(commands, webCommand(goos, target))
 }

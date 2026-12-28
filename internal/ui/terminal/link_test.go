@@ -12,6 +12,7 @@ import (
 )
 
 func TestBrowserCommandsHonorBrowserCandidates(t *testing.T) {
+	onWSL(t, false, "")
 	target := "https://example.com/search?q=a b;still-an-argument"
 	commands := BrowserCommands("linux", `missing:'/opt/Remote Browser/bin/open' --new-tab=%s:remote`, target)
 	want := [][]string{
@@ -31,6 +32,7 @@ func TestBrowserCommandsHonorBrowserCandidates(t *testing.T) {
 }
 
 func TestOpenBrowserTriesCandidatesBeforeXDGOpen(t *testing.T) {
+	onWSL(t, false, "")
 	var attempted []string
 	err := OpenBrowserWith("linux", "missing:remote", "https://example.com", func(cmd *exec.Cmd) error {
 		attempted = append(attempted, cmd.Args[0])
@@ -48,6 +50,7 @@ func TestOpenBrowserTriesCandidatesBeforeXDGOpen(t *testing.T) {
 }
 
 func TestOpenBrowserFallsBackToXDGOpen(t *testing.T) {
+	onWSL(t, false, "")
 	var attempted []string
 	err := OpenBrowserWith("linux", "missing", "https://example.com", func(cmd *exec.Cmd) error {
 		attempted = append(attempted, cmd.Args[0])
@@ -65,6 +68,7 @@ func TestOpenBrowserFallsBackToXDGOpen(t *testing.T) {
 }
 
 func TestOpenBrowserReportsAllFailures(t *testing.T) {
+	onWSL(t, false, "")
 	missingErr := errors.New("missing")
 	xdgErr := errors.New("xdg failed")
 	var attempted []string
@@ -144,8 +148,6 @@ func TestOpenLinkCmdFailureDropsTheURL(t *testing.T) {
 	}
 }
 
-// A file link is revealed, never opened, so a click cannot run what an agent
-// linked to; a web link still goes to the platform's URL handler.
 func onWSL(t *testing.T, wsl bool, binary string) {
 	t.Helper()
 	detect, find := underWSL, windowsBinary
@@ -171,6 +173,23 @@ func TestOpenerCommandUsesWindowsUnderWSL(t *testing.T) {
 	}
 }
 
+func TestBrowserCommandsUseWindowsUnderWSL(t *testing.T) {
+	onWSL(t, true, "/mnt/c/Windows/System32/rundll32.exe")
+	commands := BrowserCommands("linux", "firefox", "https://example.com/docs")
+	want := [][]string{
+		{"firefox", "https://example.com/docs"},
+		{"/mnt/c/Windows/System32/rundll32.exe", "url.dll,FileProtocolHandler", "https://example.com/docs"},
+	}
+	if len(commands) != len(want) {
+		t.Fatalf("got %d commands, want %d", len(commands), len(want))
+	}
+	for i, cmd := range commands {
+		if !slices.Equal(cmd.Args, want[i]) {
+			t.Fatalf("command %d = %q, want %q", i, cmd.Args, want[i])
+		}
+	}
+}
+
 func TestOpenerCommandKeepsXDGOpenWithoutWindows(t *testing.T) {
 	onWSL(t, true, "")
 	cmd, err := OpenerCommand("linux", "https://example.com/a")
@@ -182,6 +201,8 @@ func TestOpenerCommandKeepsXDGOpenWithoutWindows(t *testing.T) {
 	}
 }
 
+// A file link is revealed, never opened, so a click cannot run what an agent
+// linked to; a web link still goes to the platform's URL handler.
 func TestOpenerCommandRevealsFiles(t *testing.T) {
 	onWSL(t, false, "")
 	type run struct {
