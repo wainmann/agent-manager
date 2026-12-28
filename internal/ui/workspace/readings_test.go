@@ -222,8 +222,8 @@ func TestComputerLinesLoadMeter(t *testing.T) {
 		t.Fatalf("wide rows = %q, want the meter and averages on one row between cpu and mem", wide)
 	}
 	narrow := strings.Join(plainRows(r, 30), "\n")
-	if want := "190%\n18.95/8.50/1.55\nmem"; !strings.Contains(narrow, want) {
-		t.Fatalf("narrow rows = %q, want the averages under the meter", narrow)
+	if want := "190% 18.95\nmem"; !strings.Contains(narrow, want) {
+		t.Fatalf("narrow rows = %q, want only the 1 minute average beside the meter", narrow)
 	}
 
 	r.LoadOK = false

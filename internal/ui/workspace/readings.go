@@ -49,7 +49,12 @@ func ComputerLines(r Readings, net Net, width int, mode presentation.GlyphMode) 
 	lines = append(lines, meter("cpu", r.CPUPercent, r.CPUOK, ""))
 	if r.LoadOK {
 		perCPU := r.Load1 / float64(r.LoadCPUs) * 100
-		lines = append(lines, wrapped("load", perCPU, loadAverages(r))...)
+		// Always one row, since each one here is a session less in the list.
+		line := meter("load", perCPU, true, loadAverages(r))
+		if ansi.StringWidth(line) > width {
+			line = meter("load", perCPU, true, fmt.Sprintf("%.2f", r.Load1))
+		}
+		lines = append(lines, line)
 	}
 	if r.MemOK {
 		lines = append(lines, wrapped("mem", r.MemPercent,
