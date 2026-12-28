@@ -11,6 +11,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/conversation"
 	"github.com/YoanWai/agent-manager/internal/hooks"
+	"github.com/YoanWai/agent-manager/internal/mcpreg"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/testenv"
@@ -64,8 +65,8 @@ func TestSessionsArchiveHidesAndRestores(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
-	if !archived.Archived || !archived.Running {
-		t.Fatalf("archiving must not stop the pane: %+v", archived)
+	if !archived.Archived || archived.Running {
+		t.Fatalf("archiving must stop the pane: %+v", archived)
 	}
 	stored, err := h.store.Get(created.ID)
 	if err != nil || !stored.Archived {
@@ -75,12 +76,155 @@ func TestSessionsArchiveHidesAndRestores(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}
-	if restored.Archived {
-		t.Fatalf("restored session = %+v", restored)
+	if restored.Archived || !restored.Running {
+		t.Fatalf("restoring must start the session again: %+v", restored)
 	}
 	if _, err := h.sessions.Archive(h.caller.ID, h.caller.ID, true); err == nil || !strings.Contains(err.Error(), "archive_self") {
 		t.Fatalf("archiving itself = %v, want archive_self named", err)
 	}
+}
+
+// A terminal nested under the target would stop its own pane mid-command.
+// archive_self refuses a terminal, so the refusal names where the archive
+// can run instead.
+func TestSessionsArchiveRefusesATerminalUnderTheTarget(t *testing.T) {
+	h := newSessionHarness(t)
+	worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"})
+	testenv.Must(t, err)
+	terminal, err := h.terminals.Create(worker.ID, CreateTerminalOptions{})
+	testenv.Must(t, err)
+
+	_, err = h.sessions.Archive(terminal.ID, worker.ID, true)
+	if err == nil || !strings.Contains(err.Error(), "from the manager or from a session outside it") || strings.Contains(err.Error(), "archive_self") {
+		t.Fatalf("archiving the agent a terminal is nested under = %v, want the way to archive it from outside named", err)
+	}
+	for _, id := range []string{worker.ID, terminal.ID} {
+		if !h.driver.Exists(id) {
+			t.Errorf("a refused archive stopped %s", id)
+		}
+		stored, err := h.store.Get(id)
+		testenv.Must(t, err)
+		if stored.Archived {
+			t.Errorf("a refused archive filed %s away", id)
+		}
+	}
+}
+
+// Restore is the restore key's no-op on a row that is not archived: it
+// starts nothing, even for a session that was stopped.
+func TestSessionsRestoreLeavesAnActiveSessionAlone(t *testing.T) {
+	h := newSessionHarness(t)
+	worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"})
+	testenv.Must(t, err)
+	if _, err := h.sessions.Kill(h.caller.ID, worker.ID); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+
+	restored, err := h.sessions.Archive(h.caller.ID, worker.ID, false)
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if restored.Archived || restored.Running {
+		t.Fatalf("restored = %+v, want it left unarchived and stopped", restored)
+	}
+	if h.driver.Exists(worker.ID) {
+		t.Fatal("restoring an active session started it")
+	}
+}
+
+// agent-manager archive and archive_session take the archive key's steps:
+// keep the last screen, then stop the session and the terminals under it.
+func TestSessionsArchiveStopsTheSessionLikeTheArchiveKey(t *testing.T) {
+	h := newSessionHarness(t)
+	worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker", Prompt: "ARCHIVE-SNAPSHOT"})
+	testenv.Must(t, err)
+	waitForSessionOutput(t, h.sessions, h.caller.ID, worker.ID, "ARCHIVE-SNAPSHOT")
+	terminal, err := h.terminals.Create(worker.ID, CreateTerminalOptions{})
+	testenv.Must(t, err)
+
+	archived, err := h.sessions.Archive(h.caller.ID, worker.ID, true)
+	if err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+	for _, id := range []string{worker.ID, terminal.ID} {
+		if h.driver.Exists(id) {
+			t.Errorf("archive left %s running", id)
+		}
+		stored, err := h.store.Get(id)
+		testenv.Must(t, err)
+		if !stored.Archived || stored.Status != status.Dead {
+			t.Errorf("stored %s = archived %v status %q, want archived and dead", id, stored.Archived, stored.Status)
+		}
+	}
+	if !archived.Archived || archived.Running {
+		t.Errorf("archived = %+v, want archived and not running", archived)
+	}
+	if snapshot, err := h.store.Snapshot(worker.ID); err != nil || !strings.Contains(snapshot, "ARCHIVE-SNAPSHOT") {
+		t.Errorf("archive must keep the last screen, got %q err=%v", snapshot, err)
+	}
+}
+
+// agent-manager archive --restore and archive_session with archived false
+// take the restore key's steps and start a stopped session again.
+func TestSessionsRestoreRevivesTheSessionLikeTheRestoreKey(t *testing.T) {
+	h := newSessionHarness(t)
+	worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"})
+	testenv.Must(t, err)
+	if _, err := h.sessions.Kill(h.caller.ID, worker.ID); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if _, err := h.sessions.Archive(h.caller.ID, worker.ID, true); err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+
+	restored, err := h.sessions.Archive(h.caller.ID, worker.ID, false)
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if restored.Archived || !restored.Running || !h.driver.Exists(worker.ID) {
+		t.Fatalf("restored = %+v, pane exists %v; want it unarchived and running again", restored, h.driver.Exists(worker.ID))
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, worker.ID, "resumed")
+}
+
+// Restore starts the session again, so a CLI that stops answering while the
+// manager registers the MCP server is reported the way a revive reports it:
+// agent-manager archive --restore and archive_session both print the result.
+func TestSessionsRestoreReportsAnMCPRegistrationThatTimesOut(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	bin := t.TempDir()
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "grok"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	saved := mcpreg.RegistrationTimeout
+	mcpreg.RegistrationTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { mcpreg.RegistrationTimeout = saved })
+
+	h := newSessionHarness(t)
+	h.sessions.loadConfig = testConfigLoader(t, sessionConfig+`
+[clis.slowmcp]
+command = "echo started"
+revive_command = "echo restarted"
+mcp = "grok"
+default_status = "idle"
+`)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "slow", Tool: "slowmcp"})
+	testenv.Must(t, err)
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "started")
+	if _, err := h.sessions.Archive(h.caller.ID, created.ID, true); err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+
+	restored, err := h.sessions.Archive(h.caller.ID, created.ID, false)
+	if err != nil {
+		t.Fatalf("restore failed on a registration timeout: %v", err)
+	}
+	if !strings.Contains(restored.Warning, "grok MCP registration did not finish within 300ms") {
+		t.Fatalf("restored.Warning = %q, want the timeout named", restored.Warning)
+	}
+	if !strings.Contains(FormatArchiveState(restored), "warning: "+restored.Warning) {
+		t.Fatalf("FormatArchiveState = %q, want the warning shown", FormatArchiveState(restored))
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "restarted")
 }
 
 // An agent that exits leaves its window open on the shell it was launched
@@ -263,7 +407,7 @@ func TestKillFollowsTheConversationTheAgentHolds(t *testing.T) {
 	held := filepath.Join(t.TempDir(), "muse", "sessions", "conv-held.json")
 	testenv.Must(t, os.MkdirAll(filepath.Dir(held), 0o755))
 	h.sessions.loadConfig = testConfigLoader(t, sessionConfig+`
-[tools.holder]
+[clis.holder]
 command = "sh -c 'exec 3>`+held+`; echo holding; exec cat'"
 resume_by_id_command = "echo resumed {id}"
 session_report = "muse"
@@ -286,6 +430,37 @@ default_status = "idle"
 	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "resumed conv-held")
 }
 
+// Archive stops the agent the way kill does, so it reads the conversation
+// the agent holds first, and restore resumes that conversation.
+func TestArchiveFollowsTheConversationTheAgentHolds(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	h := newSessionHarness(t)
+	held := filepath.Join(t.TempDir(), "muse", "sessions", "conv-held.json")
+	testenv.Must(t, os.MkdirAll(filepath.Dir(held), 0o755))
+	h.sessions.loadConfig = testConfigLoader(t, sessionConfig+`
+[clis.holder]
+command = "sh -c 'exec 3>`+held+`; echo holding; exec cat'"
+resume_by_id_command = "echo resumed {id}"
+session_report = "muse"
+default_status = "idle"
+`)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "holder", Tool: "holder"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "holding")
+	if _, err := h.sessions.Archive(h.caller.ID, created.ID, true); err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+	if got := storedConversation(t, h.store, created.ID); got != "conv-held" {
+		t.Fatalf("after the archive the row is on %q, want conv-held", got)
+	}
+	if _, err := h.sessions.Archive(h.caller.ID, created.ID, false); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "resumed conv-held")
+}
+
 // Grok's log keeps the last conversation each process was on after it has
 // quit, which a revive reads when no manager screen followed the switch.
 func TestReviveReadsTheConversationAQuitAgentLogged(t *testing.T) {
@@ -294,7 +469,7 @@ func TestReviveReadsTheConversationAQuitAgentLogged(t *testing.T) {
 	grokHome := t.TempDir()
 	t.Setenv("GROK_HOME", grokHome)
 	h.sessions.loadConfig = testConfigLoader(t, sessionConfig+`
-[tools.grokker]
+[clis.grokker]
 command = "echo started"
 resume_by_id_command = "echo resumed {id}"
 session_report = "grok"

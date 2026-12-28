@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	usageSessions      = "sessions [--json]"
+	usageSessions      = "sessions [--archived] [--json]"
 	usageSnapshot      = "snapshot --json"
 	usageSpawn         = "spawn [--name <name>] [--prompt <text>] [--saved <name>] [--tool <cli>] [--model <model>] [--effort <level>] [--profile <name>] [--env <name>] [--group <path>] [--directory <path>] [--worktree] [--resume <id>] [--json]"
 	usageSend          = `send <session-id> ["<message>"] [--saved <name>] [--from <name>] [--json]`
@@ -33,6 +33,7 @@ const (
 	usageRevive        = "revive <session-id> [--resume <conversation-id>] [--json]"
 	usageArchive       = "archive <session-id> [--restore] [--json]"
 	usageMove          = "move <session-id> <group> [--json]"
+	usageReorder       = "reorder <session-id|group-path> (--up | --down | --to <position>) [--json]"
 	usageRenameSession = `rename-session <session-id> "<name>" [--json]`
 	usageArchiveSelf   = "archive-self [--cancel] [--json]"
 	usageKillSelf      = "kill-self [--cancel] [--json]"
@@ -43,7 +44,7 @@ const (
 )
 
 type sessionCommands interface {
-	List(sessionID string) ([]sessioncmd.Session, error)
+	List(sessionID string, includeArchived bool) ([]sessioncmd.Session, error)
 	Snapshot(sessionID string) (sessioncmd.Snapshot, error)
 	Create(sessionID string, opts sessioncmd.CreateSessionOptions) (sessioncmd.Session, error)
 	Send(sessionID, targetID, message string) (sessioncmd.SendResult, error)
@@ -61,6 +62,7 @@ type sessionCommands interface {
 	ReviveConversation(sessionID, targetID, resume string) (sessioncmd.Session, error)
 	Archive(sessionID, targetID string, archived bool) (sessioncmd.Session, error)
 	Move(sessionID, targetID, group string) (sessioncmd.Session, error)
+	Reorder(sessionID, target string, delta, to int) (sessioncmd.Reordered, error)
 	RenameSession(sessionID, targetID, name string) (sessioncmd.Session, error)
 	EndAfterTurn(sessionID, action string) (sessioncmd.AfterTurn, error)
 	CancelAfterTurn(sessionID string) (sessioncmd.AfterTurn, error)
@@ -111,7 +113,7 @@ func sessionSectionWith(open func(string) sessionCommands) section {
 	return section{
 		title: "Agent sessions",
 		commands: []command{
-			{name: "sessions", usage: usageSessions, about: "list every agent session with its id, CLI, group, directory and status; call it before delegating anything", run: bind(open, runSessions)},
+			{name: "sessions", usage: usageSessions, about: "list the agent sessions with their id, CLI, group, directory and status, archived ones only with --archived, apart from your own row; call it before delegating anything", run: bind(open, runSessions)},
 			{name: "snapshot", usage: usageSnapshot, about: "print every session, terminal and group on this host, archived ones included, and whether a manager is running here, as one JSON document another manager reads over SSH", run: bind(open, runSnapshot)},
 			{name: "spawn", usage: usageSpawn, about: "start another agent CLI on a task of its own, so independent work runs beside you instead of queued behind you", run: bind(open, runSpawn)},
 			{name: "send", usage: usageSend, about: "queue a message for another agent; it is typed in once that agent is at rest, so it never lands on an approval prompt", run: bind(open, runSend)},
@@ -124,8 +126,9 @@ func sessionSectionWith(open func(string) sessionCommands) section {
 			{name: "kill", usage: usageKill, about: "stop another agent's process, ending whatever it is doing; its row keeps the last screen", run: bind(open, runKill)},
 			{name: "delete", usage: usageDelete, about: "remove a finished session the way the delete key does, its terminals, worktree and am/ branch included; a worktree with work that exists nowhere else stays, and the notice says so", run: bind(open, runDelete)},
 			{name: "revive", usage: usageRevive, about: "bring a dead session back on its old row, resuming the conversation it held; an agent that quit inside a live pane comes back there", run: bind(open, runRevive)},
-			{name: "archive", usage: usageArchive, about: "file a finished session out of the active list, or restore it with --restore", run: bind(open, runArchive)},
+			{name: "archive", usage: usageArchive, about: "archive a session the way the archive key does, keeping its last screen and stopping it and its nested terminals; --restore brings it back the way the restore key does, resuming its conversation", run: bind(open, runArchive)},
 			{name: "move", usage: usageMove, about: "file a session under another existing group, the way the move key does; an empty group is the root, and a host::id moves it on that SSH connection", run: bind(func(configDir string) moveLayer { return moveLayer{open(configDir), storedHosts(configDir)} }, runMove)},
+			{name: "reorder", usage: usageReorder, about: "move a session or a group one row up or down among its siblings, or to a 0-based position, the way K and J do; the order persists", run: bind(open, runReorder)},
 			{name: "rename-session", usage: usageRenameSession, about: "rename an agent or a terminal the way the rename key does, its worktree branch included; only for a caller with no session here, such as a manager on another machine over SSH", run: bind(open, runRenameSession)},
 			{name: "archive-self", usage: usageArchiveSelf, about: "archive this session once the current turn ends, the way the archive key does; --cancel withdraws a pending archive or kill", run: bind(open, runArchiveSelf)},
 			{name: "kill-self", usage: usageKillSelf, about: "stop this session's agent once the current turn ends, keeping its row for revive; --cancel withdraws a pending archive or kill", run: bind(open, runKillSelf)},
@@ -139,11 +142,12 @@ func sessionSectionWith(open func(string) sessionCommands) section {
 
 func runSessions(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
 	set := newFlagSet(usageSessions)
+	archived := set.Bool("archived", false, "list archived sessions too")
 	asJSON := jsonFlag(set)
 	if _, err := parseCommand(out, set, args, 0, 0); err != nil {
 		return err
 	}
-	listed, err := sessions.List(sessionID)
+	listed, err := sessions.List(sessionID, *archived)
 	if err != nil {
 		return err
 	}
@@ -414,7 +418,7 @@ func runRevive(out io.Writer, sessions sessionCommands, args []string, sessionID
 
 func runArchive(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
 	set := newFlagSet(usageArchive)
-	restore := set.Bool("restore", false, "put an archived session back on the active list")
+	restore := set.Bool("restore", false, "put an archived session back on the active list and start it again")
 	asJSON := jsonFlag(set)
 	operands, err := parseCommand(out, set, args, 1, 1)
 	if err != nil {
@@ -465,6 +469,41 @@ func moveOnHost(layer moveLayer, ref remote.Ref, group, sessionID string) (sessi
 		moved.SpawnedBy = remote.Ref{Host: ref.Host, ID: moved.SpawnedBy}.String()
 	}
 	return moved, nil
+}
+
+func runReorder(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
+	set := newFlagSet(usageReorder)
+	up := set.Bool("up", false, "move one row up")
+	down := set.Bool("down", false, "move one row down")
+	to := set.Int("to", -1, "move to this 0-based position among its siblings")
+	asJSON := jsonFlag(set)
+	operands, err := parseCommand(out, set, args, 1, 1)
+	if err != nil {
+		return err
+	}
+	delta, picked := 0, 0
+	if *up {
+		delta, picked = -1, picked+1
+	}
+	if *down {
+		delta, picked = 1, picked+1
+	}
+	set.Visit(func(f *flag.Flag) {
+		if f.Name == "to" {
+			picked++
+		}
+	})
+	if picked != 1 || (delta == 0 && *to < 0) {
+		return fmt.Errorf("pick exactly one of --up, --down or --to; usage: agent-manager %s", usageReorder)
+	}
+	if _, ok := remote.ParseRef(operands[0]); ok {
+		return errors.New("reorder works on this host's sessions and groups only")
+	}
+	result, err := sessions.Reorder(sessionID, operands[0], delta, *to)
+	if err != nil {
+		return err
+	}
+	return emit(out, *asJSON, result, sessioncmd.FormatReordered(result))
 }
 
 func runRenameSession(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {

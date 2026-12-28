@@ -71,8 +71,8 @@ func TestSendAndWaitRefuseATargetTheManagerNoLongerPolls(t *testing.T) {
 	if _, err := h.sessions.Archive(h.caller.ID, created.ID, true); err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
-	// The pane is still alive, so nothing else would catch this: an archived
-	// row is skipped by the poller, and the message would queue forever.
+	// The refusal names restore, which brings the session back, rather than
+	// revive, which refuses an archived row.
 	if _, err := h.sessions.Send(h.caller.ID, created.ID, "rebase on main"); err == nil ||
 		!strings.Contains(err.Error(), "archived") {
 		t.Fatalf("send to an archived session = %v", err)
@@ -433,7 +433,7 @@ func TestASenderIsToldWhenTheRecipientsToolIsOneThisBuildDoesNotShip(t *testing.
 		t.Fatalf("open: %v", err)
 	}
 	defer runtime.store.Close()
-	delete(runtime.cfg.Tools, "resting")
+	delete(runtime.cfg.CLIs, "resting")
 
 	reason, err := runtime.heldReason(worker.ID)
 	if err != nil {

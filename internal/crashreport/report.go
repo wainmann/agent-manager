@@ -17,6 +17,7 @@ import (
 )
 
 const Setting = "crash_reports"
+const EnvVar = "AGENT_MANAGER_CRASH_REPORTS"
 const DefaultDSN = "https://972393581bfd9e3297a38bb4847b9371@o4512463736930304.ingest.de.sentry.io/4512582378389584"
 
 // Reporter initializes a private SDK client only after an opted-in panic.
@@ -31,9 +32,15 @@ func New(release string, preference func() (bool, error)) *Reporter {
 	return &Reporter{release: release, preference: preference}
 }
 
+// EnvOverride reads the environment variable that outranks the stored setting.
+func EnvOverride() (on, set bool) {
+	value, set := os.LookupEnv(EnvVar)
+	return value == "1" || value == "true", set
+}
+
 func (reporter *Reporter) enabled() (bool, error) {
-	if value, set := os.LookupEnv("AGENT_MANAGER_CRASH_REPORTS"); set {
-		return value == "1" || value == "true", nil
+	if on, set := EnvOverride(); set {
+		return on, nil
 	}
 	return reporter.preference()
 }
@@ -79,7 +86,7 @@ func (reporter *Reporter) Capture() {
 	})
 }
 
-var appFunction = regexp.MustCompile(`^(main|github\.com/YoanWai/agent-manager/internal/[a-z/]+)\.[A-Za-z0-9_.*()]+$`)
+var appFunction = regexp.MustCompile(`^(main|github\.com/YoanWai/agent-manager/(?:clis|internal)(?:/[a-z-]+)*)\.[A-Za-z0-9_.*()]+$`)
 
 func (reporter *Reporter) environment() string {
 	if update.IsRelease(reporter.release) {

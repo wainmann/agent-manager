@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,10 +36,12 @@ type fakeSessions struct {
 	messageID int64
 	archived  bool
 	entered   bool
+	listAll   bool
 	action    string
 	canceled  bool
 	groupPath string
 	directory string
+	kind      string
 	taskID    string
 	title     string
 	body      string
@@ -50,6 +53,8 @@ type fakeSessions struct {
 	deleted   bool
 	notice    string
 	confirmed []string
+	delta     int
+	to        int
 
 	session   sessioncmd.Session
 	wait      sessioncmd.WaitResult
@@ -60,8 +65,9 @@ type fakeSessions struct {
 	callCount int
 }
 
-func (f *fakeSessions) List(sessionID string) ([]sessioncmd.Session, error) {
+func (f *fakeSessions) List(sessionID string, includeArchived bool) ([]sessioncmd.Session, error) {
 	f.callerID = sessionID
+	f.listAll = includeArchived
 	f.callCount++
 	return []sessioncmd.Session{f.session}, f.failWith
 }
@@ -163,6 +169,11 @@ func (f *fakeSessions) Move(sessionID, targetID, group string) (sessioncmd.Sessi
 	moved := f.session
 	moved.Group = group
 	return moved, f.failWith
+}
+
+func (f *fakeSessions) Reorder(sessionID, target string, delta, to int) (sessioncmd.Reordered, error) {
+	f.callerID, f.targetID, f.delta, f.to = sessionID, target, delta, to
+	return sessioncmd.Reordered{Kind: cmp.Or(f.kind, "session"), Target: target, Position: 0, Siblings: 2}, f.failWith
 }
 
 func (f *fakeSessions) RenameGroup(sessionID, path, name string) (sessioncmd.Group, error) {
@@ -335,6 +346,7 @@ func TestALayerFailureReachesTheCaller(t *testing.T) {
 		{"move", []string{"beef1234", "api/web"}, func(out io.Writer, args []string) error {
 			return runMove(out, moveLayer{sessionCommands: sessions}, args, "cafe0001")
 		}},
+		{"reorder", []string{"beef1234", "--up"}, func(out io.Writer, args []string) error { return runReorder(out, sessions, args, "cafe0001") }},
 		{"archive-self", nil, func(out io.Writer, args []string) error { return runArchiveSelf(out, sessions, args, "cafe0001") }},
 		{"kill-self", []string{"--cancel"}, func(out io.Writer, args []string) error { return runKillSelf(out, sessions, args, "cafe0001") }},
 		{"groups", nil, func(out io.Writer, args []string) error { return runGroups(out, sessions, args, "cafe0001") }},
@@ -384,6 +396,21 @@ func TestFocusJSONReportsARefusalAsAnObject(t *testing.T) {
 	}
 	if jsonErr := json.Unmarshal(out.Bytes(), &reported); jsonErr != nil || reported.Error != failure.Error() {
 		t.Fatalf("focus --json printed %q (%v), want the refusal as an object", out.String(), jsonErr)
+	}
+}
+
+func TestSessionsAsksForArchivedRowsOnlyWithTheFlag(t *testing.T) {
+	for _, testCase := range []struct {
+		args []string
+		want bool
+	}{{nil, false}, {[]string{"--archived"}, true}} {
+		fake := &fakeSessions{session: sampleSession()}
+		if err := runSessions(&bytes.Buffer{}, fake, testCase.args, "cafe0001"); err != nil {
+			t.Fatalf("sessions %v: %v", testCase.args, err)
+		}
+		if fake.listAll != testCase.want {
+			t.Fatalf("sessions %v asked for archived = %t", testCase.args, fake.listAll)
+		}
 	}
 }
 
@@ -446,6 +473,9 @@ func TestMissingSessionIDIsAUsageError(t *testing.T) {
 		},
 		"send": func(out *bytes.Buffer, f *fakeSessions, args []string) error {
 			return runSend(out, f, args, "cafe0001")
+		},
+		"reorder": func(out *bytes.Buffer, f *fakeSessions, args []string) error {
+			return runReorder(out, f, args, "cafe0001")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -627,7 +657,7 @@ func TestCommandsThatActAsNoSessionNeverResolveACaller(t *testing.T) {
 func TestCommandsAndHelpCoverEverySection(t *testing.T) {
 	table := Commands("dev", sampleSpecs)
 	registered := []string{
-		"sessions", "snapshot", "spawn", "send", "type", "read", "focus", "select", "wait", "message-status", "kill", "delete", "revive", "archive", "move", "rename-session", "archive-self", "kill-self", "prompts", "env",
+		"sessions", "snapshot", "spawn", "send", "type", "read", "focus", "select", "wait", "message-status", "kill", "delete", "revive", "archive", "move", "reorder", "rename-session", "archive-self", "kill-self", "prompts", "env",
 		"groups", "create-group", "delete-group", "rename-group", "task", "reserve", "release-files", "reservations", "terminal",
 		"rename", "review-repo", "review-base", "review-mode", "review-comment", "issue", "feature", "settings", "hooks", "export", "import", "update",
 	}
@@ -641,7 +671,7 @@ func TestCommandsAndHelpCoverEverySection(t *testing.T) {
 	}
 
 	help := Help("dev", false)
-	for _, line := range []string{usageSessions, usageReserve, usageTerminalSend, usageRename, usageReviewComment, usageIssue, usageFeature, usageUpdate, usageSettingsSet, usageHooks, usagePromptsAdd, usageEnvSet, "task <list|create|claim|finish|release|delete>", "settings <list|get|set>", "prompts <list|add|rm>", "env <list|show|set|unset|rm>", "update, settings, hooks, focus and select need no caller"} {
+	for _, line := range []string{usageSessions, usageReorder, usageReserve, usageTerminalSend, usageRename, usageReviewComment, usageIssue, usageFeature, usageUpdate, usageSettingsSet, usageHooks, usagePromptsAdd, usageEnvSet, "task <list|create|claim|finish|release|delete>", "settings <list|get|set>", "prompts <list|add|rm>", "env <list|show|set|unset|rm>", "update, settings, hooks, focus and select need no caller"} {
 		if !strings.Contains(help, line) {
 			t.Fatalf("help is missing %q:\n%s", line, help)
 		}
