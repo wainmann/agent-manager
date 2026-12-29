@@ -47,6 +47,21 @@ const ProactiveCoordinationNote = `Other agent sessions may be running beside yo
 
 const OnRequestCoordinationNote = `Other agent sessions may be running beside you in Agent Manager. Work with them only when the user asks: on your own, do not list, message, spawn or wait on sessions, or claim tasks from the shared list. When the user does ask, run "agent-manager help" in your shell for the subcommands.`
 
+// WithMCPSetting returns tool as the MCP setting leaves it: a CLI turned off
+// in Settings registers nothing, so it launches without the agent-manager
+// tools and is pointed at the subcommands instead. The store is read per
+// launch, so a change in Settings reaches the next session without a restart.
+func WithMCPSetting(st *store.Store, toolName string, tool config.CLI) (config.CLI, error) {
+	off, err := st.MCPDisabled()
+	if err != nil {
+		return tool, err
+	}
+	if off[toolName] {
+		tool.MCP = nil
+	}
+	return tool, nil
+}
+
 func coordinationNote(tool config.CLI, proactive bool) string {
 	if tool.MCP != nil {
 		return ""
@@ -280,6 +295,7 @@ func Environment(manager *hooks.Manager, toolName string, tool config.CLI, baseC
 	if err := os.MkdirAll(manager.Dir(), 0o755); err != nil {
 		return "", nil, "", err
 	}
+	registersMCP := tool.MCP != nil
 	command := agentCommand(tool.PaneCommand(baseCommand))
 	if tool.MCP != nil {
 		registered, err := mcpreg.Apply(tool.MCP, Executable(), manager.Dir(), command, env)
@@ -289,12 +305,16 @@ func Environment(manager *hooks.Manager, toolName string, tool config.CLI, baseC
 			// starting. It starts without the agent-manager tools, and no marker
 			// was written, so the next launch registers again.
 			registered, err = command, nil
+			registersMCP = false
 			warning = timedOut.Error() + ": started without the agent-manager tools, will try again next time"
 		}
 		if err != nil {
 			return "", nil, "", err
 		}
 		command = registered
+	}
+	if err := manager.SetNoMCP(id, !registersMCP); err != nil {
+		return "", nil, "", err
 	}
 	target := sessionreport.Target{
 		CLI: toolName, Exe: Executable(), HooksDir: manager.Dir(), Cwd: cwd,

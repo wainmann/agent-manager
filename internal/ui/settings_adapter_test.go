@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
@@ -3231,6 +3232,23 @@ func TestReopenedKeyPickerKeepsPendingSave(t *testing.T) {
 	m.drainEffects(t)
 	if got := storedSessionKeys(t, m).Binding(keybind.Detach).Label(); got != "f9" {
 		t.Fatalf("reopening and closing the picker reverted the accepted binding to %q", got)
+	}
+}
+
+func TestSettingsToolsNameTheCLIsThatRegisterNoMCPTools(t *testing.T) {
+	cfg, err := clis.Default()
+	if err != nil {
+		t.Fatalf("Default: %v", err)
+	}
+	tools := uipersist.Tools(cfg)
+	for _, name := range tools.Agents {
+		want := cfg.CLIs[name].MCP == nil
+		if tools.NoMCP[name] != want {
+			t.Errorf("%s: NoMCP = %v, want %v", name, tools.NoMCP[name], want)
+		}
+	}
+	if tools.NoMCP["claude"] || !tools.NoMCP["pi"] {
+		t.Errorf("claude registers the MCP tools and pi has no client, got NoMCP = %v", tools.NoMCP)
 	}
 }
 

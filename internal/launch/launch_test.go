@@ -590,3 +590,154 @@ func TestAssembleResumeQueuesTheNotesASlashCommandCannotCarry(t *testing.T) {
 		t.Fatalf("a slash-command resume = %q, want %q", slash.PendingInputs, want)
 	}
 }
+
+// mcpCLI is a stand-in command with the MCP registration name ships with.
+func mcpCLI(t *testing.T, name string) config.CLI {
+	t.Helper()
+	cfg, err := clis.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return config.CLI{Command: "cat", PromptFlag: "-p", Adapter: config.Adapter{MCP: cfg.CLIs[name].MCP}}
+}
+
+func TestWithMCPSettingLaunchesATurnedOffCLIWithoutRegistration(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	manager := hooks.NewManager(t.TempDir())
+	claude := mcpCLI(t, "claude")
+
+	on, err := WithMCPSetting(st, "claude", claude)
+	if err != nil {
+		t.Fatalf("WithMCPSetting: %v", err)
+	}
+	command, _, _, err := Environment(manager, "claude", on, on.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	if err != nil || !strings.Contains(command, "--mcp-config") {
+		t.Fatalf("claude with the setting unset launched %q, %v; want --mcp-config", command, err)
+	}
+
+	if err := st.SetMCPDisabled(map[string]bool{"claude": true}); err != nil {
+		t.Fatalf("SetMCPDisabled: %v", err)
+	}
+	off, err := WithMCPSetting(st, "claude", claude)
+	if err != nil {
+		t.Fatalf("WithMCPSetting: %v", err)
+	}
+	command, _, _, err = Environment(manager, "claude", off, off.Command, "abcd1234", t.TempDir(), time.Time{}, nil)
+	if err != nil || strings.Contains(command, "--mcp-config") {
+		t.Fatalf("claude turned off launched %q, %v; want no --mcp-config", command, err)
+	}
+	if plan := Assemble(off, "build the api", false, false); !strings.Contains(plan.Command, OnRequestCoordinationNote) {
+		t.Fatalf("a CLI turned off has no MCP descriptions, so it needs the subcommand note, got %q", plan.Command)
+	}
+
+	if other, err := WithMCPSetting(st, "codex", mcpCLI(t, "codex")); err != nil || other.MCP == nil {
+		t.Fatalf("turning claude off took codex's tools: %v", err)
+	}
+}
+
+func TestWithMCPSettingTurnsOffEveryToolThatRegisters(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cfg, err := clis.Default()
+	if err != nil {
+		t.Fatalf("Default: %v", err)
+	}
+	registering := 0
+	for name, tool := range cfg.CLIs {
+		if tool.MCP == nil {
+			continue
+		}
+		registering++
+		if err := st.SetMCPDisabled(map[string]bool{name: true}); err != nil {
+			t.Fatalf("SetMCPDisabled(%s): %v", name, err)
+		}
+		off, err := WithMCPSetting(st, name, tool)
+		if err != nil {
+			t.Fatalf("WithMCPSetting(%s): %v", name, err)
+		}
+		if off.MCP != nil {
+			t.Errorf("%s turned off still registers", name)
+		}
+	}
+	if registering < 10 {
+		t.Fatalf("only %d tools register MCP tools; the loop is not covering the shipped set", registering)
+	}
+}
+
+func TestWithMCPSettingReturnsAFailedReadAndLeavesTheToolAlone(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	tool := mcpCLI(t, "claude")
+	got, err := WithMCPSetting(st, "claude", tool)
+	if err == nil {
+		t.Fatal("a read on a closed store succeeded")
+	}
+	if got.MCP == nil || got.Command != tool.Command || got.PromptFlag != tool.PromptFlag {
+		t.Fatalf("a failed read changed the tool: got %+v, want %+v", got, tool)
+	}
+}
+
+// The marker follows the last launch: it exists exactly when that launch
+// registered no agent-manager tools, so a relaunch with them back on clears it.
+func TestEnvironmentMarksALaunchThatRegisteredNoMCPTools(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	manager := hooks.NewManager(t.TempDir())
+	const id = "abcd1234"
+	launchAs := func(toolName string) {
+		t.Helper()
+		tool, err := WithMCPSetting(st, toolName, mcpCLI(t, toolName))
+		if err != nil {
+			t.Fatalf("WithMCPSetting: %v", err)
+		}
+		if _, _, _, err := Environment(manager, toolName, tool, tool.Command, id, t.TempDir(), time.Time{}, nil); err != nil {
+			t.Fatalf("Environment(%s): %v", toolName, err)
+		}
+	}
+	marked := func() bool {
+		t.Helper()
+		none, err := manager.NoMCP(id)
+		if err != nil {
+			t.Fatalf("NoMCP: %v", err)
+		}
+		return none
+	}
+
+	launchAs("claude")
+	if marked() {
+		t.Fatal("a CLI left on registered its tools but was marked")
+	}
+	if err := st.SetMCPDisabled(map[string]bool{"claude": true}); err != nil {
+		t.Fatal(err)
+	}
+	launchAs("claude")
+	if !marked() {
+		t.Fatal("a CLI turned off registered nothing but was not marked")
+	}
+	if err := st.SetMCPDisabled(nil); err != nil {
+		t.Fatal(err)
+	}
+	launchAs("claude")
+	if marked() {
+		t.Fatal("a relaunch with the tools back on kept the marker")
+	}
+	launchAs("pi")
+	if !marked() {
+		t.Fatal("a CLI with no MCP client was not marked")
+	}
+}

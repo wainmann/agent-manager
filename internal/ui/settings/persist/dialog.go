@@ -8,10 +8,14 @@ import (
 // Tools is the configured CLI set the dialog offers, copied from the config.
 func Tools(cfg config.Config) uisettings.Tools {
 	known := make(map[string]bool, len(cfg.CLIs))
-	for name := range cfg.CLIs {
+	noMCP := make(map[string]bool)
+	for name, cli := range cfg.CLIs {
 		known[name] = true
+		if cli.MCP == nil {
+			noMCP[name] = true
+		}
 	}
-	return uisettings.Tools{Agents: cfg.CLINames(), Known: known}
+	return uisettings.Tools{Agents: cfg.CLINames(), Known: known, NoMCP: noMCP}
 }
 
 func (s State) FromCache(cfg config.Config, theme string) uisettings.State {

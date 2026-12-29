@@ -184,6 +184,10 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	if err != nil || typing {
 		return false, err
 	}
+	mcp, err := p.hasMCP(sess)
+	if err != nil {
+		return false, err
+	}
 	before, reporting, err := p.submitBaseline(sess)
 	if err != nil {
 		return false, err
@@ -200,7 +204,7 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	// because its sender must not be told it never reached the prompt.
 	ctx, cancel := context.WithTimeout(context.Background(), automaticDeliveryTimeout)
 	defer cancel()
-	envelope := inboxEnvelope(msg, p.clis[sess.Tool].MCP != nil, p.senderIsShell(msg.SenderID))
+	envelope := inboxEnvelope(msg, mcp, p.senderIsShell(msg.SenderID))
 	paste := p.watchPaste(sess)
 	sentAt := time.Now()
 	if _, err := p.tmux.SubmitTextContext(ctx, sess.ID, envelope, paste.drafted); err != nil {
@@ -430,6 +434,18 @@ func oneLine(name string) string {
 func (p *Runner) senderIsShell(senderID string) bool {
 	sender, err := p.store.Get(senderID)
 	return err == nil && p.shellTools[sender.Tool]
+}
+
+// hasMCP reports whether a session launched with the agent-manager tools. A
+// launch that registered none left a marker; without one the session holds
+// what its CLI registers, as one that predates the marker does. A failed read
+// is returned before the message is claimed, so the next poll retries it.
+func (p *Runner) hasMCP(sess store.Session) (bool, error) {
+	none, err := p.hooks.NoMCP(sess.ID)
+	if err != nil {
+		return false, err
+	}
+	return !none && p.clis[sess.Tool].MCP != nil, nil
 }
 
 // replyInstruction spells the answer in the words of the front the

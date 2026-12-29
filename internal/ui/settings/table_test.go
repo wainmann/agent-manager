@@ -15,7 +15,7 @@ var listOrder = []string{
 	ListDensitySetting, SessionLayoutSetting, HideHeaderSetting, HideStatsSetting, DiffLayoutSetting, ReviewScopeSetting,
 	FocusKeySetting, ArrowStepSetting, ScrollStepSetting, MouseSetting, WorktreeSetting, BaseFetchSetting,
 	CoordinationSetting, NotificationsSetting, NotifyFinishedSetting, CrashReportsSetting, NotifyCommandSetting,
-	EditorSetting, HiddenToolsSetting,
+	EditorSetting, MCPDisabledSetting, HiddenToolsSetting,
 }
 
 func TestSpecsKeepTheirOrder(t *testing.T) {

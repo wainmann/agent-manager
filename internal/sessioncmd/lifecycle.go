@@ -253,6 +253,10 @@ func (l *Lifecycle) Launch(request LaunchRequest) (LaunchResult, error) {
 		discard()
 		return LaunchResult{}, err
 	}
+	if request.Tool, err = launch.WithMCPSetting(l.runtime.Store, sess.Tool, request.Tool); err != nil {
+		discard()
+		return LaunchResult{}, err
+	}
 	command, env, warning, err := launch.Environment(l.runtime.Hooks, sess.Tool, request.Tool, request.BaseCommand, sess.ID, sess.Cwd, time.Time{}, profile)
 	if err != nil {
 		discard()
@@ -413,6 +417,9 @@ func (l *Lifecycle) revive(sess store.Session, pane PaneSize, reason string, ove
 		return RelaunchResult{}, err
 	}
 	tool = tool.WithChoice(sess.Choice)
+	if tool, err = launch.WithMCPSetting(l.runtime.Store, sess.Tool, tool); err != nil {
+		return RelaunchResult{}, err
+	}
 	conversation := override.conversation(sess.AgentSessionID)
 	if err := SnapshotRelaunch(l.runtime.Store, sess, tool, conversation); err != nil {
 		return RelaunchResult{}, err
@@ -454,12 +461,15 @@ func (l *Lifecycle) Restart(listed store.Session, pane PaneSize) (RelaunchResult
 	if err := config.CheckVersion(tool); err != nil {
 		return RelaunchResult{}, err
 	}
+	tool = tool.WithChoice(sess.Choice)
+	if tool, err = launch.WithMCPSetting(l.runtime.Store, sess.Tool, tool); err != nil {
+		return RelaunchResult{}, err
+	}
 	if l.runtime.Driver.Exists(sess.ID) {
 		if _, err := l.kill(sess, lifecyclehook.ReasonRestart); err != nil {
 			return RelaunchResult{}, err
 		}
 	}
-	tool = tool.WithChoice(sess.Choice)
 	baseCommand, agentSessionID := tool.Command, ""
 	if tool.SessionIDFlag != "" {
 		agentSessionID = uuid.NewString()
@@ -745,6 +755,7 @@ func (l *Lifecycle) DeleteForHuman(selection DeleteSelection) (DeleteResult, err
 			l.runtime.Hooks.RemoveReviewRepo,
 			l.runtime.Hooks.RemoveReviewBase,
 			l.runtime.Hooks.RemoveReviewScope,
+			l.runtime.Hooks.RemoveNoMCP,
 			l.runtime.Hooks.RemoveSettings,
 			l.runtime.Hooks.RemoveAgentFiles,
 		} {
