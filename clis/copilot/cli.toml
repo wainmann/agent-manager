@@ -38,7 +38,7 @@ rules = [
   # the session picker that --resume opens
   { state = "waiting", pattern = "(?m)^ / search · ↑/↓ navigate\\b" },
   # the footer under the composer while a turn runs, its spinner first
-  { state = "working", pattern = "(?m)^ \\S Working\\b[^\\n]*(?:\\n[ \\t]*)*\\z" },
+  { state = "working", pattern = "(?m)^ (?:\\S Working\\b|[^\\n]*\\bctrl\\+c interrupt\\b)[^\\n]*(?:\\n[ \\t]*)*\\z" },
   # a failed turn leaves its "✗" row as the last thing above the composer
   { state = "errored", pattern = "(?m)^ ✗ [^\\n]*(?:\\n   \\S[^\\n]*)*(?:\\n[ \\t]*)*\\n \\S[^\\n]*\\n─{8,}[ \\t]*\\n❯[^\\n]*(?:\\n[^─\\n][^\\n]*)*\\n─{8,}[ \\t]*\\n[^\\n]*(?:\\n[ \\t]*)*\\z" },
 ]
