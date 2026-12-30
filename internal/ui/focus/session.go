@@ -133,14 +133,15 @@ func (s *Model) KeyPress(h KeyHost, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // ExtendedKeyPress forwards a modified key to the pane. It never submits:
 // Shift+Enter is the agent's newline. A key a manager binding takes runs the
-// binding instead, as it does when the terminal sends its legacy form.
+// binding instead, as it does when the terminal sends its legacy form, and
+// ctrl+m is the carriage return Enter spells, so it submits as Enter does.
 func (s *Model) ExtendedKeyPress(h KeyHost, msg ExtendedKeyMsg) tea.Cmd {
 	id, ok := h.Session()
 	if !ok {
 		return h.Leave()
 	}
 	if key, ok := BindableKey(msg.Name); ok {
-		if keys := h.Bindings(key.String()); keys.Saved || keys.Detach || keys.Editor || keys.Review || keys.Resize {
+		if keys := h.Bindings(key.String()); keys.Saved || keys.Detach || keys.Editor || keys.Review || keys.Resize || key.Type == tea.KeyEnter {
 			_, cmd := s.KeyPress(h, key)
 			return cmd
 		}

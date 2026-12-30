@@ -22,6 +22,48 @@ var extendedKeyNames = map[int]string{
 	127: "BSpace",
 }
 
+// ctrlKeyChars are the keys a terminal reports with Ctrl held in CSI u or
+// modifyOtherKeys form: the letters and the six symbols that share the range
+// with the control codes. tmux names each one C-<char>. ctrl+i, ctrl+m and
+// ctrl+[ are among them: their control bytes are tab, enter and escape, and
+// C-i, C-m and C-[ reach the pane as those same bytes.
+func ctrlKeyChars(code int) (string, bool) {
+	switch {
+	case code >= 'a' && code <= 'z':
+		return string(rune(code)), true
+	case code == '@', code == '[', code == '\\', code == ']', code == '^', code == '_':
+		return string(rune(code)), true
+	}
+	return "", false
+}
+
+// bindableCtrlKey is the key Bubble Tea reads for a decoded C-<char> name,
+// so a table that names ctrl+<char> sees the key whichever form the terminal
+// sent.
+func bindableCtrlKey(name string) (tea.KeyMsg, bool) {
+	if len(name) != 3 || name[0] != 'C' || name[1] != '-' {
+		return tea.KeyMsg{}, false
+	}
+	c := name[2]
+	switch {
+	case c >= 'a' && c <= 'z':
+		return tea.KeyMsg{Type: tea.KeyCtrlA + tea.KeyType(c-'a')}, true
+	case c == '@':
+		return tea.KeyMsg{Type: tea.KeyCtrlAt}, true
+	case c == '[':
+		return tea.KeyMsg{Type: tea.KeyCtrlOpenBracket}, true
+	case c == '\\':
+		return tea.KeyMsg{Type: tea.KeyCtrlBackslash}, true
+	case c == ']':
+		return tea.KeyMsg{Type: tea.KeyCtrlCloseBracket}, true
+	case c == '^':
+		return tea.KeyMsg{Type: tea.KeyCtrlCaret}, true
+	case c == '_':
+		return tea.KeyMsg{Type: tea.KeyCtrlUnderscore}, true
+	}
+	return tea.KeyMsg{}, false
+}
+
 const (
 	shiftBit = 1 << iota
 	altBit
@@ -36,22 +78,26 @@ var bindableExtendedKeys = map[string]tea.KeyType{
 }
 
 // BindableKey is the key a decoded extended name stands for, when a table can
-// name it: Ctrl+Space arrives this way and is spelled ctrl+@.
+// name it: Ctrl+Space arrives this way and is spelled ctrl+@, and a Ctrl+
+// letter or symbol arrives as C-<char>.
 func BindableKey(name string) (tea.KeyMsg, bool) {
-	keyType, ok := bindableExtendedKeys[name]
-	if !ok {
-		return tea.KeyMsg{}, false
+	if keyType, ok := bindableExtendedKeys[name]; ok {
+		return tea.KeyMsg{Type: keyType}, true
 	}
-	return tea.KeyMsg{Type: keyType}, true
+	return bindableCtrlKey(name)
 }
 
 // reachesLegacyPane reports whether tmux delivers name intact to a pane that
 // never asked for extended keys. Alt alone arrives there as an ESC prefix on
-// the bare key. tmux 3.1 to 3.5 turn any other modified key into the bare key,
-// such as Enter for S-Enter, its name typed out, or nothing.
+// the bare key; a control key is one control byte on every terminal. tmux 3.1
+// to 3.5 turn any other modified key into the bare key, such as Enter for
+// S-Enter, its name typed out, or nothing.
 func reachesLegacyPane(name string) bool {
-	key, alt := strings.CutPrefix(name, "M-")
-	return alt && !strings.Contains(key, "-")
+	if key, alt := strings.CutPrefix(name, "M-"); alt {
+		return !strings.Contains(key, "-")
+	}
+	key, ctrl := strings.CutPrefix(name, "C-")
+	return ctrl && len(key) == 1
 }
 
 const teaPackage = "github.com/charmbracelet/bubbletea"
@@ -85,7 +131,8 @@ func unknownCSISequence(msg tea.Msg) ([]byte, bool) {
 
 // ExtendedKeyName decodes CSI <code>;<mods> u and the xterm form
 // CSI 27;<mods>;<code> ~ for Enter, Tab, Backspace, Escape and Space held
-// with Shift, Alt or Ctrl. Any other key, modifier or field is refused.
+// with Shift, Alt or Ctrl, and for a letter or one of @ [ \ ] ^ _ held with
+// Ctrl alone. Any other key, modifier or field is refused.
 func ExtendedKeyName(sequence []byte) (string, bool) {
 	body, ok := strings.CutPrefix(string(sequence), "\x1b[")
 	if !ok {
@@ -110,10 +157,6 @@ func ExtendedKeyName(sequence []byte) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	key, ok := extendedKeyNames[code]
-	if !ok {
-		return "", false
-	}
 	mods, ok := decimal(modsField)
 	if !ok {
 		return "", false
@@ -122,17 +165,26 @@ func ExtendedKeyName(sequence []byte) (string, bool) {
 	if bits <= 0 || bits&^(shiftBit|altBit|ctrlBit) != 0 {
 		return "", false
 	}
-	prefix := ""
-	if bits&ctrlBit != 0 {
-		prefix += "C-"
+	if key, named := extendedKeyNames[code]; named {
+		prefix := ""
+		if bits&ctrlBit != 0 {
+			prefix += "C-"
+		}
+		if bits&altBit != 0 {
+			prefix += "M-"
+		}
+		if bits&shiftBit != 0 {
+			prefix += "S-"
+		}
+		return prefix + key, true
 	}
-	if bits&altBit != 0 {
-		prefix += "M-"
+	// A Ctrl+<printable> key arrives as its own code point with the ctrl bit
+	// set, such as 113 for ctrl+q, and tmux names those C-<char>.
+	char, printable := ctrlKeyChars(code)
+	if !printable || bits != ctrlBit {
+		return "", false
 	}
-	if bits&shiftBit != 0 {
-		prefix += "S-"
-	}
-	return prefix + key, true
+	return "C-" + char, true
 }
 
 func decimal(field string) (int, bool) {

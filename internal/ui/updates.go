@@ -7,7 +7,7 @@ import (
 )
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if key, ok := msg.(tea.KeyMsg); ok && m.routeQuit(key) == quitNow {
+	if key, ok := quitKey(msg); ok && m.routeQuit(key) == quitNow {
 		model, cmd := m.requestQuit()
 		m.prepareFrame()
 		return model, cmd
@@ -40,6 +40,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.prepareFrame()
 	m.syncPointerShape()
 	return model, tea.Batch(cmd, m.syncMouseCapture(), m.nextEffectCmd())
+}
+
+// quitKey is the key a message's press stands for: the legacy key itself, or
+// the key a decoded CSI u ctrl key reads as. Update asks routeQuit with it
+// before its guards, so ctrl+c sent either way quits and abandons a drain.
+func quitKey(msg tea.Msg) (tea.KeyMsg, bool) {
+	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		return msg, true
+	case uifocus.ExtendedKeyMsg:
+		return uifocus.BindableKey(msg.Name)
+	}
+	return tea.KeyMsg{}, false
 }
 
 var messageRoutes = []func(*Model, tea.Msg) (tea.Model, tea.Cmd, bool){

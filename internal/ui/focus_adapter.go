@@ -70,15 +70,14 @@ func (m *Model) routeFocusMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 // sequence.
 func ReadExtendedKey(msg tea.Msg) tea.Msg { return uifocus.ExtendedKey(msg) }
 
-// routeExtendedOnTheList sends a modified key the list's own table names
-// through the list, for a terminal that reads it as a CSI sequence: a resize
-// key set to ctrl+@ arrives that way, and the list would drop it.
+// routeExtendedOnTheList hands a modified key the list can name back to the
+// list as the key it stands for, for a terminal that reads it as a CSI
+// sequence: a ctrl key bound to ctrl+] or to any other action, and ctrl+c
+// itself, would otherwise be dropped. Like the key it stands for, an
+// unbound one changes nothing and a dialog over the list sees it first.
 func (m *Model) routeExtendedOnTheList(msg uifocus.ExtendedKeyMsg) (tea.Model, tea.Cmd, bool) {
 	key, ok := uifocus.BindableKey(msg.Name)
 	if !ok || m.effects.Quitting || m.base != baseList {
-		return nil, nil, false
-	}
-	if !m.services.listKeys.Binding(keybind.Resize).Has(key.String()) {
 		return nil, nil, false
 	}
 	top, _ := m.top()

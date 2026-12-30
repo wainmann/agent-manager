@@ -28,6 +28,21 @@ func TestExtendedKeyName(t *testing.T) {
 		{"\x1b[27;2;13~", "S-Enter"},
 		{"\x1b[27;5;13~", "C-Enter"},
 		{"\x1b[27;4;9~", "M-S-Tab"},
+		// ctrl+<char> arrives as its own code point with the ctrl bit set,
+		// both in CSI u and in the xterm modifyOtherKeys form.
+		{"\x1b[113;5u", "C-q"},
+		{"\x1b[93;5u", "C-]"},
+		{"\x1b[97;5u", "C-a"},
+		{"\x1b[122;5u", "C-z"},
+		{"\x1b[64;5u", "C-@"},
+		{"\x1b[92;5u", `C-\`},
+		{"\x1b[94;5u", "C-^"},
+		{"\x1b[95;5u", "C-_"},
+		{"\x1b[105;5u", "C-i"},
+		{"\x1b[109;5u", "C-m"},
+		{"\x1b[91;5u", "C-["},
+		{"\x1b[27;5;113~", "C-q"},
+		{"\x1b[27;5;93~", "C-]"},
 	} {
 		got, ok := ExtendedKeyName([]byte(tc.sequence))
 		if !ok || got != tc.want {
@@ -43,9 +58,11 @@ func TestExtendedKeyNameRefusesWhatItCannotName(t *testing.T) {
 		"\x1b[13;10u",     // super
 		"\x1b[13;2:1u",    // an event type
 		"\x1b[13:13;2u",   // an alternate key
-		"\x1b[97;5u",      // a letter, which a manager binding may name
 		"\x1b[57399;2u",   // a keypad key
-		"\x1b[27;2;97~",   // a letter in the xterm form
+		"\x1b[27;2;97~",   // a letter held with shift, not ctrl
+		"\x1b[113;3u",     // ctrl+q with alt
+		"\x1b[113;6u",     // ctrl+q with shift
+		"\x1b[65;5u",      // a capital letter, which is a shifted key
 		"\x1b[28;2;13~",   // not the xterm modified key form
 		"\x1b[27;2;13;1~", // an extra field
 		"\x1b[13;2~",      // a function key form
@@ -109,6 +126,40 @@ func TestExtendedKeyPassesOtherMessagesThrough(t *testing.T) {
 	}
 }
 
+// A decoded ctrl key is the key Bubble Tea reads for its legacy form, so a
+// table that names ctrl+<char> sees it whichever form the terminal sent.
+func TestBindableKeyReadsEveryCtrlKey(t *testing.T) {
+	for name, want := range map[string]string{
+		"C-q":     "ctrl+q",
+		"C-a":     "ctrl+a",
+		"C-z":     "ctrl+z",
+		"C-]":     "ctrl+]",
+		"C-@":     "ctrl+@",
+		"C-\\":    "ctrl+\\",
+		"C-^":     "ctrl+^",
+		"C-_":     "ctrl+_",
+		"C-Space": "ctrl+@",
+		"S-Tab":   "shift+tab",
+	} {
+		key, ok := BindableKey(name)
+		if !ok || key.String() != want {
+			t.Errorf("BindableKey(%q) = %q, %t, want %q", name, key.String(), ok, want)
+		}
+	}
+	// ctrl+i, ctrl+m and ctrl+[ keep the keys their control bytes spell.
+	for name, want := range map[string]string{"C-i": "tab", "C-m": "enter", "C-[": "esc"} {
+		key, ok := BindableKey(name)
+		if !ok || key.String() != want {
+			t.Errorf("BindableKey(%q) = %q, %t, want %q", name, key.String(), ok, want)
+		}
+	}
+	for _, name := range []string{"C-Enter", "C-Tab", "C-S-Enter", "C-1", "C-A", "q", ""} {
+		if key, ok := BindableKey(name); ok {
+			t.Errorf("BindableKey(%q) = %q, want refused", name, key.String())
+		}
+	}
+}
+
 // Measured on tmux 3.1c, 3.2a, 3.3a and 3.5a: a pane that never asked for
 // extended keys gets Alt alone as an ESC prefix on the bare key, and any other
 // modified key as the bare key, its name typed out, or nothing.
@@ -130,6 +181,15 @@ func TestReachesLegacyPane(t *testing.T) {
 		"C-Escape":    false,
 		"S-Space":     false,
 		"C-Space":     false,
+		"C-Tab":       false,
+		// A control key is one control byte on every terminal, so the pane
+		// reads it whether or not it asked for extended keys.
+		"C-q": true,
+		"C-]": true,
+		"C-@": true,
+		`C-\`: true,
+		"C-^": true,
+		"C-_": true,
 	} {
 		if got := reachesLegacyPane(name); got != want {
 			t.Errorf("reachesLegacyPane(%q) = %t, want %t", name, got, want)

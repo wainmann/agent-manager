@@ -13,6 +13,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/testfixture"
@@ -1887,5 +1889,109 @@ func TestKillingTheFocusedSessionReportsNoLoss(t *testing.T) {
 		case <-quiet:
 			return
 		}
+	}
+}
+
+// ctrl+c sent as CSI u still quits the list, as its control byte does.
+func TestExtendedCtrlCQuitsTheList(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	updated, _ := m.Update(uifocus.ExtendedKeyMsg{Name: "C-c"})
+	*m = *updated.(*Model)
+	if !m.effects.Quitting {
+		t.Fatal("ctrl+c sent as CSI u did not quit the list")
+	}
+}
+
+// A ctrl key the terminal sends as CSI u runs the binding the list's table
+// gives it, the same as its control byte.
+func TestExtendedCtrlKeyRunsAListBinding(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.services.listKeys = m.services.listKeys.With(keybind.Help, keybindtest.Binding(t, "ctrl+q"))
+
+	updated, _ := m.Update(uifocus.ExtendedKeyMsg{Name: "C-q"})
+	*m = *updated.(*Model)
+	m.drainEffects(t)
+	if !helpOpen(m) {
+		t.Fatalf("ctrl+q sent as CSI u did not open help: err = %q", m.errBar.text)
+	}
+}
+
+// ctrl+] sent as CSI u arms the divider on the list, as its control byte does.
+func TestExtendedResizeKeyArmsTheDividerOnTheList(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.layout.width, m.layout.height, m.layout.split.Ratio = 120, 40, 0.4
+
+	updated, _ := m.Update(uifocus.ExtendedKeyMsg{Name: "C-]"})
+	*m = *updated.(*Model)
+	m.drainEffects(t)
+	if !m.layout.split.ResizeMode {
+		t.Fatal("ctrl+] sent as CSI u did not arm the divider")
+	}
+}
+
+// An unbound ctrl key sent as CSI u changes nothing on the list, as its
+// control byte does.
+func TestExtendedCtrlKeyWithoutABindingChangesNothing(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	before := m.screenID()
+	updated, _ := m.Update(uifocus.ExtendedKeyMsg{Name: "C-z"})
+	*m = *updated.(*Model)
+	m.drainEffects(t)
+	if m.screenID() != before || helpOpen(m) || m.effects.Quitting || focusInputQueued(m) {
+		t.Fatalf("unbound ctrl+z on the list changed the screen: %v", m.screenID())
+	}
+}
+
+// A ctrl key the terminal sends as CSI u reaches the focused pane by its tmux
+// key name, unguarded: a control key is one byte on every terminal.
+func TestExtendedCtrlKeyReachesTheFocusedPane(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	createSession(t, m, "focus-ctrl", t.TempDir(), "")
+	m.selectSessionRow(t, "focus-ctrl")
+
+	updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	*m = *updated.(*Model)
+	m.drainEffects(t)
+	if !m.focused() {
+		t.Fatalf("after enter, screen = %v, err = %q", m.screenID(), m.errBar.text)
+	}
+	updated, _ = m.Update(uifocus.ExtendedKeyMsg{Name: "C-z"})
+	*m = *updated.(*Model)
+	request, ok := focusruntime.InputRequest{}, false
+	if job := m.effects.Input.Active; job != nil {
+		request, ok = job.Request.(focusruntime.InputRequest)
+	}
+	want := tmux.SendKeyName(tmux.PaneTarget(railSelectedSession(m).ID), "C-z")
+	if !ok || request.Value.Kind != focusruntime.Keys || request.Value.Command != want {
+		t.Fatalf("ctrl+z sent as CSI u = %q, want %q", request.Value.Command, want)
+	}
+	m.drainEffects(t)
+}
+
+// ctrl+q sent as CSI u detaches from a focused session and leaves the list.
+func TestExtendedCtrlQDetachesFromTheFocusedPane(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	createSession(t, m, "focus-detach", t.TempDir(), "")
+	m.selectSessionRow(t, "focus-detach")
+
+	updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	*m = *updated.(*Model)
+	m.drainEffects(t)
+	if !m.focused() {
+		t.Fatalf("after enter, screen = %v, err = %q", m.screenID(), m.errBar.text)
+	}
+	updated, _ = m.Update(uifocus.ExtendedKeyMsg{Name: "C-q"})
+	*m = *updated.(*Model)
+	if !m.onList() {
+		t.Fatalf("ctrl+q sent as CSI u left screen = %v", m.screenID())
+	}
+	if focusInputQueued(m) {
+		t.Fatal("ctrl+q was written to the pane instead of detached")
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
 	uicapture "github.com/YoanWai/agent-manager/internal/ui/preview/capture"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
@@ -75,6 +76,49 @@ func TestSecondQuitBindingAbandonsDrain(t *testing.T) {
 				t.Fatalf("abandoned = %v", m.AbandonedEffects())
 			}
 		})
+	}
+}
+
+// ctrl+c sent as CSI u keeps the priority its control byte has: it begins a
+// drain and a second one abandons it.
+func TestExtendedCtrlCAbandonsADrain(t *testing.T) {
+	t.Parallel()
+	ownServer(t)
+	m := buildModel(t)
+	m.queueRail([]uirail.Mutation{{Kind: uirail.SaveCollapsed, Collapsed: []string{"a"}}}, 0, false)
+	updated, _ := m.Update(uifocus.ExtendedKeyMsg{Name: "C-c"})
+	*m = *updated.(*Model)
+	if !m.effects.Quitting || m.effects.Main.Active == nil {
+		t.Fatal("ctrl+c sent as CSI u did not begin draining")
+	}
+	updated, cmd := m.Update(uifocus.ExtendedKeyMsg{Name: "C-c"})
+	*m = *updated.(*Model)
+	if cmd == nil {
+		t.Fatal("a second ctrl+c sent as CSI u was discarded")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("a second ctrl+c sent as CSI u did not exit")
+	}
+	if len(m.AbandonedEffects()) != 1 {
+		t.Fatalf("abandoned = %v", m.AbandonedEffects())
+	}
+}
+
+// With the divider armed on the list, ctrl+c sent as CSI u quits where the
+// legacy byte quits, instead of being swallowed by the resize surface.
+func TestExtendedCtrlCQuitsOverTheResizeSurface(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.layout.width, m.layout.height, m.layout.split.Ratio = 120, 40, 0.4
+	updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlCloseBracket})
+	*m = *updated.(*Model)
+	if !m.layout.split.ResizeMode {
+		t.Fatal("test setup: the divider should be armed")
+	}
+	updated, _ = m.Update(uifocus.ExtendedKeyMsg{Name: "C-c"})
+	*m = *updated.(*Model)
+	if !m.effects.Quitting {
+		t.Fatal("ctrl+c sent as CSI u while the divider was armed did not quit")
 	}
 }
 
