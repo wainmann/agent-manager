@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,8 +14,14 @@ import (
 )
 
 func lockServerContext(ctx context.Context, socket string, exclusive bool) (unlock func(), err error) {
-	// tmux takes <socket>.lock itself while it starts a server.
-	return lockFileContext(ctx, "tmux server lock", socketPathFromEnv(socket)+".attach-gate", exclusive)
+	return lockFileContext(ctx, "tmux server lock", lockPath(socket, "attach-gate"), exclusive)
+}
+
+// lockPath names a lock in a directory beside the socket. tmux started with
+// -L on a plain file's name replaces that file with a socket, which no lock
+// can open; a directory it leaves alone. tmux takes <socket>.lock itself.
+func lockPath(socket, name string) string {
+	return filepath.Join(socketPathFromEnv(socket)+".locks", name)
 }
 
 // lockPaneSend holds one pane's send lock across processes: a manager's
@@ -29,12 +34,12 @@ func lockPaneSend(ctx context.Context, socket, target string) (unlock func(), er
 		}
 		return '_'
 	}, target)
-	return lockFileContext(ctx, "pane send lock", socketPathFromEnv(socket)+".send-"+name, true)
+	return lockFileContext(ctx, "pane send lock", lockPath(socket, "send-"+name), true)
 }
 
 func lockFileContext(ctx context.Context, what, path string, exclusive bool) (unlock func(), err error) {
-	// tmux makes this directory on first use, and the lock can come first.
-	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	// tmux makes the parent on first use, and the lock can come first.
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)

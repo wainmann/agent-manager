@@ -551,6 +551,8 @@ func (p *Runner) step(ctx context.Context) Result {
 			// acts on the rest read here, so a row with either pending is
 			// read as it is now, not as it was when the pass began.
 			fresh := !readAhead || len(sess.PendingInputs) > 0 || awaiting[sess.ID] > 0 || sess.AfterTurn != ""
+			// A pane that is there but could not be read is not a dead agent.
+			newStatus = sess.Status
 			pane, readable := captured[sess.ID]
 			if fresh {
 				current, err := p.tmux.CapturePane(sess.ID)
