@@ -466,6 +466,7 @@ func (p *Runner) step(ctx context.Context) Result {
 	panePrompts := make(map[string]string, len(sessions))
 	followFailures := make(map[string]error, len(sessions))
 	unreadPasses := make(map[string]int)
+	var unreadNames []string
 	var unreadErr error
 	var deliveryErrs []error
 	var turnsEnded []string
@@ -572,8 +573,8 @@ func (p *Runner) step(ctx context.Context) Result {
 					// The first failure can be a pane closing mid-pass, and
 					// one that lasts is reported once.
 					unreadPasses[sess.ID] = p.unreadPasses[sess.ID] + 1
-					if unreadPasses[sess.ID] == 2 && unreadErr == nil {
-						unreadErr = fmt.Errorf("%s: could not read its pane, so its status may be out of date: %w", sess.Name, err)
+					if unreadPasses[sess.ID] == 2 {
+						unreadNames, unreadErr = append(unreadNames, sess.Name), err
 					}
 				}
 			}
@@ -712,8 +713,12 @@ func (p *Runner) step(ctx context.Context) Result {
 	p.paneHashes = paneHashes
 	p.turnMarks = turnMarks
 	p.unreadPasses = unreadPasses
-	if unreadErr != nil {
-		deliveryErrs = append(deliveryErrs, unreadErr)
+	if len(unreadNames) > 0 {
+		who := unreadNames[0]
+		if more := len(unreadNames) - 1; more > 0 {
+			who += fmt.Sprintf(" and %d more", more)
+		}
+		deliveryErrs = append(deliveryErrs, fmt.Errorf("could not read the pane of %s, so the status shown may be out of date: %w", who, unreadErr))
 	}
 	followWarning := p.newFollowFailure(sessions, followFailures)
 

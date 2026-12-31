@@ -2167,6 +2167,7 @@ func TestUnreadablePaneKeepsItsStatus(t *testing.T) {
 	}
 	m := buildModel(t)
 	createSession(t, m, "unreadable", t.TempDir(), "")
+	createSession(t, m, "unreadable-too", t.TempDir(), "")
 	sess := m.sessionRows()[0]
 	testPollMessage(m.poller.Step())
 	before, err := m.store.Get(sess.ID)
@@ -2174,12 +2175,12 @@ func TestUnreadablePaneKeepsItsStatus(t *testing.T) {
 
 	unblock := blockCaptures(t, m, sess.ID)
 	// One failure can be a pane closing mid-pass, and one that lasts is
-	// reported once.
+	// reported once, for every session it hits.
 	for pass, reported := range []bool{false, true, false} {
 		result := m.poller.Step()
 		testenv.Must(t, result.Err)
 		assertStatus(t, m, sess.ID, before.Status)
-		if err := result.Snapshot.DeliveryErr; (err != nil) != reported || reported && !strings.Contains(err.Error(), "unreadable") {
+		if err := result.Snapshot.DeliveryErr; (err != nil) != reported || reported && !strings.Contains(err.Error(), "unreadable and 1 more") {
 			t.Fatalf("pass %d: DeliveryErr = %v, want reported = %t", pass+1, err, reported)
 		}
 	}
