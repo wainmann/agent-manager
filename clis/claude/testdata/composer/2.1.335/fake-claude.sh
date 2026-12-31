@@ -2,21 +2,21 @@
 # hook of the user's that takes DELAY seconds to check a prompt and blocks
 # one carrying the word BLOCKME. On Enter after a paste it clears the
 # composer, runs the session's own UserPromptSubmit hook from the
-# --settings file the manager generated, and shows the check running. A
+# --settings the manager generated, and shows the check running. A
 # blocked paste then goes back into the composer under the hook's block
 # message and nothing more fires, the way Claude Code does. A passed one
 # runs the Stop hook and shows the reply. Ctrl+C clears the composer.
-# usage: sh fake-claude.sh FRAMES DELAY --settings FILE
+# usage: sh fake-claude.sh FRAMES DELAY --settings FILE-OR-JSON
 frames=$1 delay=$2
 shift 2
 while [ $# -gt 0 ]; do
 	[ "$1" = --settings ] && settings=$2
 	shift
 done
-# Runs the first command the settings file holds for an event, as Claude
-# Code runs it: through sh, with the session's environment.
+# Runs the first command the settings hold for an event, as Claude Code
+# runs it: through sh, with the session's environment.
 hook() {
-	command=$(awk -v event="\"$1\":" '$1 == event { found = 1 } found && /"command":/ { sub(/^[^:]*: "/, ""); sub(/"$/, ""); print; exit }' "$settings" |
+	command=$(awk -v event="\"$1\":" 'index($1, event) == 1 { found = 1 } found && /"command":/ { sub(/^[^:]*: *"/, ""); sub(/"[]},]*$/, ""); print; exit }' "$settings" |
 		sed -e 's/\\u003e/>/g' -e 's/\\"/"/g')
 	sh -c "$command" </dev/null
 }
@@ -27,6 +27,12 @@ row=$(grep -n '❯' "$frames/empty.txt" | tail -n 1 | cut -d: -f1)
 cache=$(mktemp -d)
 trap 'rm -rf "$cache"; exit' HUP INT TERM
 trap 'rm -rf "$cache"' EXIT
+# Settings passed as JSON, the way the manager launches Claude Code, go to
+# a file with each key on its own line, the shape the hook lookup reads.
+if [ "${settings#\{}" != "$settings" ]; then
+	printf '%s\n' "$settings" | awk '{ gsub(/,"/, ",\n\""); gsub(/\{"/, "{\n\""); gsub(/\["/, "[\n\""); print }' >"$cache/settings.json"
+	settings=$cache/settings.json
+fi
 show() {
 	frame=$cache/$1-$2
 	[ -f "$frame" ] || {

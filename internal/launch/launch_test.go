@@ -1,6 +1,8 @@
 package launch
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -597,4 +599,17 @@ func TestAssembleResumeQueuesTheNotesASlashCommandCannotCarry(t *testing.T) {
 	if !slices.Equal(slash.PendingInputs, want) {
 		t.Fatalf("a slash-command resume = %q, want %q", slash.PendingInputs, want)
 	}
+}
+
+// claudeConfigArg is how Claude's adapter hands it a generated config:
+// compact inline JSON on Unix, the file's path on Windows.
+func claudeConfigArg(path string, content []byte) string {
+	if runtime.GOOS == "windows" {
+		return tmux.ShellQuote(path)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, content); err != nil {
+		panic(err)
+	}
+	return tmux.ShellQuote(compact.String())
 }
