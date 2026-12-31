@@ -73,7 +73,8 @@ type Snapshot struct {
 	FollowWarning string
 	// DeliveryErr carries per-session pending input or inbox delivery errors
 	// from this pass so a single failed delivery does not abort the remaining
-	// sessions or discard the snapshot.
+	// sessions or discard the snapshot. A live pane that stays unreadable is
+	// reported here too.
 	DeliveryErr error
 	// HookFailures and HooksConfigError are the messages panel's hook
 	// notices for this pass.

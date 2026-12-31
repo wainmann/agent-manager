@@ -2165,8 +2165,16 @@ func TestUnreadablePaneKeepsItsStatus(t *testing.T) {
 	if _, err := m.tmux.CapturePane(sess.ID); err == nil {
 		t.Fatal("the capture has to fail for this to prove anything")
 	}
-	testPollMessage(m.poller.Step())
-	assertStatus(t, m, sess.ID, before.Status)
+	// One failure can be a pane closing mid-pass, and one that lasts is
+	// reported once.
+	for pass, reported := range []bool{false, true, false} {
+		result := m.poller.Step()
+		testenv.Must(t, result.Err)
+		assertStatus(t, m, sess.ID, before.Status)
+		if err := result.Snapshot.DeliveryErr; (err != nil) != reported || reported && !strings.Contains(err.Error(), "unreadable") {
+			t.Fatalf("pass %d: DeliveryErr = %v, want reported = %t", pass+1, err, reported)
+		}
+	}
 
 	testenv.Must(t, os.Remove(gate))
 	testenv.Must(t, m.tmux.Kill(sess.ID))
