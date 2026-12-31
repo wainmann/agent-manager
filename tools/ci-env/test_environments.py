@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -63,6 +64,61 @@ class Resolve(unittest.TestCase):
         for machine, (_, _, layers) in environments.MACHINES.items():
             self.assertEqual(sorted(found[machine]['build']), sorted(layers))
             self.assertEqual(found[machine]['restore'], '')
+
+
+class Download(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name) / 'environment/linux-x64-go'
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, 'w') as archive:
+            archive.writestr('layer.json', 'x' * 300)
+        self.packed = packed.getvalue()
+        self.ranges, self.waits = [], []
+
+    def download(self, broken=(), damaged=()):
+        def curl(*args, stdout):
+            start, end = map(int, args[args.index('--range') + 1].split('-'))
+            self.ranges.append(start)
+            part = self.packed[start:end + 1]
+            if len(self.ranges) in broken:
+                stdout.write(part[:10])
+                raise ConnectionError('operation timed out')
+            stdout.write(bytes(len(part)) if len(self.ranges) in damaged else part)
+        with mock.patch.multiple(environments, CHUNK=100, curl=curl, locate=lambda _: (len(self.packed), 'address')), \
+                mock.patch.object(environments.time, 'sleep', self.waits.append), contextlib.redirect_stdout(io.StringIO()):
+            return environments.download('linux-x64/go', {'name': 'env', 'run': 7}, self.folder)
+
+    def assert_restored(self):
+        self.assertEqual((self.folder / 'layer.json').read_text(), 'x' * 300)
+        self.assertEqual(list(self.folder.parent.iterdir()), [self.folder])
+
+    def test_continues_with_the_chunk_that_broke_off(self):
+        self.download(broken=[3])
+        self.assert_restored()
+        self.assertEqual(self.ranges[:4], [0, 100, 200, 200])
+        self.assertEqual(self.waits, [0, 15])
+
+    def test_starts_over_when_the_archive_is_damaged(self):
+        self.download(damaged=[1])
+        self.assert_restored()
+        self.assertEqual(self.ranges.count(0), 2)
+
+    def test_names_the_layer_and_leaves_nothing_after_the_last_attempt(self):
+        with self.assertRaisesRegex(SystemExit, 'linux-x64/go from run 7 .* 5 attempts: operation timed out'):
+            self.download(broken=range(1, 100))
+        self.assertEqual(self.waits, [0, 15, 45, 90, 180])
+        self.assertEqual(list(self.folder.parent.iterdir()), [])
+
+    def test_only_the_intel_mac_downloads_one_layer_at_a_time(self):
+        for system, arch, workers in (('macOS', 'X64', 1), ('macOS', 'ARM64', 4), ('Linux', 'X64', 4)):
+            with mock.patch.dict(os.environ, RUNNER_OS=system, RUNNER_ARCH=arch), \
+                    mock.patch.object(environments, 'ThreadPoolExecutor', wraps=environments.ThreadPoolExecutor) as pool, \
+                    mock.patch.object(environments, 'download', lambda layer, source, folder: folder), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                environments.use('{"a/b": {}}', 'a/b', self.folder)
+            pool.assert_called_once_with(workers)
 
 
 class Workflow(unittest.TestCase):
