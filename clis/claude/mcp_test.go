@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/mcpreg"
@@ -17,11 +16,11 @@ func TestApplyClaudeWritesConfigAndFlag(t *testing.T) {
 	command, err := mcpreg.Apply(addMCP, "/opt/bin/agent-manager", dir, "claude", env)
 	testenv.Must(t, err)
 	path := filepath.Join(dir, "mcp-claude.json")
-	if !strings.Contains(command, "--mcp-config") || !strings.Contains(command, path) {
-		t.Fatalf("command = %q", command)
-	}
 	content, err := os.ReadFile(path)
 	testenv.Must(t, err)
+	if want := "claude --mcp-config " + configArg(path, content); command != want {
+		t.Fatalf("command = %q, want %q", command, want)
+	}
 	var parsed map[string]map[string]struct {
 		Command string            `json:"command"`
 		Args    []string          `json:"args"`

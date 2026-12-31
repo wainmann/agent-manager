@@ -269,7 +269,15 @@ func TestEnvironmentCarriesSessionIDAndHooks(t *testing.T) {
 	if env[hooks.EnvSessionID] != "abcd1234" || env[hooks.EnvStatusFile] == "" {
 		t.Fatalf("hooked tool env = %v, want session id and status file", env)
 	}
-	want := agentLaunch(manager, "cat --mcp-config "+tmux.ShellQuote(filepath.Join(manager.Dir(), "mcp-claude.json"))+" --settings "+tmux.ShellQuote(manager.SettingsFile("abcd1234")))
+	mcpConfig, err := os.ReadFile(filepath.Join(manager.Dir(), "mcp-claude.json"))
+	if err != nil {
+		t.Fatalf("read mcp config: %v", err)
+	}
+	settings, err := os.ReadFile(manager.SettingsFile("abcd1234"))
+	if err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	want := agentLaunch(manager, "cat --mcp-config "+claudeConfigArg(filepath.Join(manager.Dir(), "mcp-claude.json"), mcpConfig)+" --settings "+claudeConfigArg(manager.SettingsFile("abcd1234"), settings))
 	if command != want {
 		t.Fatalf("hooked command = %q, want this session's own settings", command)
 	}

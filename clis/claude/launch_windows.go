@@ -6,7 +6,16 @@ import (
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/pwsh"
 	"github.com/YoanWai/agent-manager/internal/status"
+	"github.com/YoanWai/agent-manager/internal/tmux"
 )
+
+// configArg hands Claude Code a generated config by its path. Windows
+// PowerShell drops the double quotes inside an argument it passes to a
+// native program, so inline JSON would reach Claude Code broken, and the
+// Application Support path that makes the Unix side go inline is macOS's.
+func configArg(path string, _ []byte) string {
+	return tmux.ShellQuote(path)
+}
 
 // hookPrefix runs an encoded script. Claude Code runs a hook under Git
 // Bash when it has one and PowerShell otherwise; this line, with base64

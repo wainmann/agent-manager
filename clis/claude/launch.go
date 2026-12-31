@@ -10,7 +10,6 @@ import (
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/sessionreport"
 	"github.com/YoanWai/agent-manager/internal/status"
-	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
 type hookCommand struct {
@@ -66,25 +65,25 @@ func settingsContent(sessionID, launch, statusFile, trackCommand string) ([]byte
 }
 
 // writeSettings writes a session's hook settings file, refreshing it when
-// the wanted content changed (e.g. after an upgrade or a relaunch). A
-// trackCommand runs on every SessionStart to report the conversation the
-// session moved to.
-func writeSettings(target sessionreport.Target, trackCommand string) error {
+// the wanted content changed (e.g. after an upgrade or a relaunch), and
+// returns that content. A trackCommand runs on every SessionStart to
+// report the conversation the session moved to.
+func writeSettings(target sessionreport.Target, trackCommand string) ([]byte, error) {
 	if err := os.MkdirAll(target.HooksDir, 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	wanted, err := settingsContent(target.SessionID, target.Launch, target.StatusFile, trackCommand)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	existing, err := os.ReadFile(target.SettingsFile)
 	if err == nil && bytes.Equal(existing, wanted) {
-		return nil
+		return wanted, nil
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return nil, err
 	}
-	return os.WriteFile(target.SettingsFile, wanted, 0o644)
+	return wanted, os.WriteFile(target.SettingsFile, wanted, 0o644)
 }
 
 // addHooks has Claude Code run the hooks in a settings file of the manager's
@@ -94,8 +93,9 @@ func addHooks(target sessionreport.Target, command string) (string, error) {
 	if target.Tracks {
 		trackCommand = sessionreport.HookCommand(target, "session_id") + " --source source"
 	}
-	if err := writeSettings(target, trackCommand); err != nil {
+	content, err := writeSettings(target, trackCommand)
+	if err != nil {
 		return "", err
 	}
-	return command + " --settings " + tmux.ShellQuote(target.SettingsFile), nil
+	return command + " --settings " + configArg(target.SettingsFile, content), nil
 }
