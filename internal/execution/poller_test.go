@@ -2145,8 +2145,22 @@ func TestManagerStillMarksItsOwnSessionsDead(t *testing.T) {
 	}
 }
 
-// A capture that fails, here on a lock no process can open, says nothing
-// about the agent: the pane listing still shows its pane.
+// blockCaptures makes every pane unreadable, on a lock no process can open,
+// until unblock is called.
+func blockCaptures(t *testing.T, m *harness, id string) (unblock func()) {
+	t.Helper()
+	gate := filepath.Join(m.tmux.SocketPath()+".locks", "attach-gate")
+	testenv.Must(t, os.Remove(gate))
+	testenv.Must(t, os.Mkdir(gate, 0o700))
+	t.Cleanup(func() { os.Remove(gate) })
+	if _, err := m.tmux.CapturePane(id); err == nil {
+		t.Fatal("the capture has to fail for this to prove anything")
+	}
+	return func() { testenv.Must(t, os.Remove(gate)) }
+}
+
+// A capture that fails says nothing about the agent: the pane listing still
+// shows its pane.
 func TestUnreadablePaneKeepsItsStatus(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no lock file guards the server here")
@@ -2158,13 +2172,7 @@ func TestUnreadablePaneKeepsItsStatus(t *testing.T) {
 	before, err := m.store.Get(sess.ID)
 	testenv.Must(t, err)
 
-	gate := filepath.Join(m.tmux.SocketPath()+".locks", "attach-gate")
-	testenv.Must(t, os.Remove(gate))
-	testenv.Must(t, os.Mkdir(gate, 0o700))
-	t.Cleanup(func() { os.Remove(gate) })
-	if _, err := m.tmux.CapturePane(sess.ID); err == nil {
-		t.Fatal("the capture has to fail for this to prove anything")
-	}
+	unblock := blockCaptures(t, m, sess.ID)
 	// One failure can be a pane closing mid-pass, and one that lasts is
 	// reported once.
 	for pass, reported := range []bool{false, true, false} {
@@ -2176,7 +2184,7 @@ func TestUnreadablePaneKeepsItsStatus(t *testing.T) {
 		}
 	}
 
-	testenv.Must(t, os.Remove(gate))
+	unblock()
 	testenv.Must(t, m.tmux.Kill(sess.ID))
 	testPollMessage(m.poller.Step())
 	assertStatus(t, m, sess.ID, status.Dead)

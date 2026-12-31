@@ -565,6 +565,10 @@ func (p *Runner) step(ctx context.Context) Result {
 				pane, readable = current, err == nil
 				delete(histories, sess.ID)
 				if err != nil {
+					// Kept so the next read can still tell that a turn ran meanwhile.
+					if mark, ok := p.turnMarks[sess.ID]; ok {
+						turnMarks[sess.ID] = mark
+					}
 					// The first failure can be a pane closing mid-pass, and
 					// one that lasts is reported once.
 					unreadPasses[sess.ID] = p.unreadPasses[sess.ID] + 1
