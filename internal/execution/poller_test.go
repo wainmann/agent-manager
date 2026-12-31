@@ -2177,6 +2177,15 @@ func TestUnreadablePaneKeepsItsStatus(t *testing.T) {
 	// One failure can be a pane closing mid-pass, and one that lasts is
 	// reported once, for every session it hits.
 	for pass, reported := range []bool{false, true, false} {
+		if reported {
+			// A pass that ends on a failed store read shows no warning, so
+			// it must not use the warning up.
+			rawSQL(t, m.dbPath, "ALTER TABLE groups RENAME TO groups_away")
+			if m.poller.Step().Err == nil {
+				t.Fatal("the pass has to fail for this to prove anything")
+			}
+			rawSQL(t, m.dbPath, "ALTER TABLE groups_away RENAME TO groups")
+		}
 		result := m.poller.Step()
 		testenv.Must(t, result.Err)
 		assertStatus(t, m, sess.ID, before.Status)

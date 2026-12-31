@@ -712,7 +712,6 @@ func (p *Runner) step(ctx context.Context) Result {
 	p.startCaptureIfIdle(sessions, panes, holdGeneration)
 	p.paneHashes = paneHashes
 	p.turnMarks = turnMarks
-	p.unreadPasses = unreadPasses
 	if len(unreadNames) > 0 {
 		who := unreadNames[0]
 		if more := len(unreadNames) - 1; more > 0 {
@@ -822,6 +821,7 @@ func (p *Runner) step(ctx context.Context) Result {
 		msg.Snap = sysstat.Sample("/")
 		msg.SnapOK = true
 	}
+	p.unreadPasses = unreadPasses
 	return Result{Snapshot: msg}
 }
 
