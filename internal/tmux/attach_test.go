@@ -11,6 +11,62 @@ import (
 	"time"
 )
 
+func environmentValue(env []string, name string) (string, bool) {
+	for i := len(env) - 1; i >= 0; i-- {
+		key, value, ok := strings.Cut(env[i], "=")
+		if ok && key == name {
+			return value, true
+		}
+	}
+	return "", false
+}
+
+func commandEnvironment(cmdEnv []string) []string {
+	if cmdEnv != nil {
+		return cmdEnv
+	}
+	return os.Environ()
+}
+
+func TestAttachCommandClearsLocalStaleSSHMarkers(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_CLIENT", "203.0.113.7 51022 22")
+	t.Setenv("SSH_TTY", "/dev/pts/7")
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/am-auth.sock")
+	driver := &Driver{bin: Binary, socket: testSocket}
+
+	cmd := driver.AttachCommand("env")
+	env := commandEnvironment(cmd.Env)
+	for _, name := range clientSSHVariables {
+		if value, ok := environmentValue(env, name); ok {
+			t.Errorf("local attach environment kept %s=%q", name, value)
+		}
+	}
+	if got, ok := environmentValue(env, "SSH_AUTH_SOCK"); !ok || got != "/tmp/am-auth.sock" {
+		t.Errorf("local attach SSH_AUTH_SOCK = %q, present=%t; want it preserved", got, ok)
+	}
+}
+
+func TestAttachCommandKeepsRealSSHEnvironment(t *testing.T) {
+	want := map[string]string{
+		"SSH_CONNECTION": "203.0.113.7 51022 198.51.100.2 22",
+		"SSH_CLIENT":     "203.0.113.7 51022 22",
+		"SSH_TTY":        "/dev/pts/7",
+	}
+	for name, value := range want {
+		t.Setenv(name, value)
+	}
+	driver := &Driver{bin: Binary, socket: testSocket}
+
+	cmd := driver.AttachCommand("env")
+	env := commandEnvironment(cmd.Env)
+	for name, want := range want {
+		if got, ok := environmentValue(env, name); !ok || got != want {
+			t.Errorf("real SSH attach %s = %q, present=%t; want %q", name, got, ok, want)
+		}
+	}
+}
+
 func windowSizeOption(t *testing.T, id string) string {
 	t.Helper()
 	out, err := tmuxCmd("show-window-options", "-v", "-t", "am_"+id, "window-size").CombinedOutput()
@@ -75,14 +131,37 @@ func TestPrepareAttachFallsBackWhenLatestRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read call log: %v", err)
 	}
-	calls := strings.Split(strings.TrimSpace(string(logged)), "\n")
-	if len(calls) != 3 {
-		t.Fatalf("got %d tmux calls, want 3 (latest, largest, largest):\n%s", len(calls), logged)
+	if !strings.Contains(string(logged), "set-environment") {
+		t.Fatalf("PrepareAttach did not sync the client environment:\n%s", logged)
 	}
-	for i, wantValue := range []string{"latest", "largest", "largest"} {
-		if !strings.HasSuffix(calls[i], "window-size "+wantValue) {
-			t.Fatalf("call %d = %q, want window-size %s", i, calls[i], wantValue)
+	var values []string
+	for _, call := range strings.Split(strings.TrimSpace(string(logged)), "\n") {
+		switch {
+		case strings.HasSuffix(call, "window-size latest"):
+			values = append(values, "latest")
+		case strings.HasSuffix(call, "window-size largest"):
+			values = append(values, "largest")
 		}
+	}
+	if got, want := strings.Join(values, ","), "latest,largest,largest"; got != want {
+		t.Fatalf("window-size calls = %q, want %q:\n%s", got, want, logged)
+	}
+}
+
+// A failed read of update-environment stops PrepareAttach rather than
+// attaching with display variables still exposed to update-environment.
+func TestPrepareAttachReportsUpdateEnvironmentReadFailure(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	dir := t.TempDir()
+	stub := dir + "/tmux"
+	script := "#!/bin/sh\ncase \"$*\" in *show-options*) echo 'permission denied' >&2; exit 1;; esac\nexit 0\n"
+	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	driver := &Driver{bin: stub, socket: testSocket}
+	err := driver.PrepareAttach("x1")
+	if err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("PrepareAttach error = %v, want the update-environment read failure", err)
 	}
 }
 

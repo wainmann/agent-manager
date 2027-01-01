@@ -275,8 +275,8 @@ func socketPathFromEnv(socket string) string {
 	return filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), socket)
 }
 
-// startSession creates the detached session, running the launch script when
-// there is one, in a single command list.
+// startSession creates the detached session, running its launch script in a
+// single command list.
 func (d *Driver) startSession(id, cwd string, width, height int, scriptPath string, theme *PaneTheme) error {
 	// Ahead of new-session in the same command list, so the options are in
 	// place before the pane process exists: tmux drops an extended keys request
@@ -298,12 +298,16 @@ func (d *Driver) startSession(id, cwd string, width, height int, scriptPath stri
 	if width > 0 && height > 0 {
 		args = append(args, "-x", strconv.Itoa(width), "-y", strconv.Itoa(height))
 	}
-	// A short `sh <script>` window command, which execs the user's shell
-	// once the agent exits. tmux runs the line through its default-shell's
-	// -c, and the exec keeps dash or fish from staying on as the pane's
-	// process above the script.
+	// Pass sh and the script as separate argv words so tmux execs them
+	// directly. A single command string would run default-shell -c around
+	// the script, starting the user's shell once more before the script
+	// execs it, and firing non-interactive startup hooks twice.
 	if scriptPath != "" {
-		args = append(args, "exec sh "+ShellQuote(scriptPath))
+		sh, err := launchShellPath()
+		if err != nil {
+			return err
+		}
+		args = append(args, sh, scriptPath)
 	}
 	// tmux 3.2a, which RHEL 9 ships, ignores -x and -y on a detached session.
 	if width > 0 && height > 0 {
@@ -313,6 +317,21 @@ func (d *Driver) startSession(id, cwd string, width, height int, scriptPath stri
 	}
 	_, err := d.run(args...)
 	return err
+}
+
+// launchShellPath resolves the POSIX sh that runs a launch script. tmux
+// execs the two words directly, so the interpreter is the absolute path this
+// process resolved instead of whatever the server's PATH names later.
+func launchShellPath() (string, error) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		return "", fmt.Errorf("launch shell: %w", err)
+	}
+	abs, err := filepath.Abs(sh)
+	if err != nil {
+		return "", fmt.Errorf("launch shell: %w", err)
+	}
+	return abs, nil
 }
 
 // ShellQuote wraps a string in single quotes for POSIX sh; the config
@@ -349,6 +368,9 @@ func relaunchTools() (rm, sh string, err error) {
 // other user can claim first in a shared temp dir, and removes itself once
 // sh has opened it, so no value is typed into the pane or left on disk.
 func (d *Driver) RunInPane(id string, env map[string]string, command string) error {
+	if err := d.syncEnvironmentForSession(id); err != nil {
+		return err
+	}
 	rm, sh, err := relaunchTools()
 	if err != nil {
 		return err
@@ -358,7 +380,7 @@ func (d *Driver) RunInPane(id string, env map[string]string, command string) err
 		return fmt.Errorf("relaunch script: %w", err)
 	}
 	path := script.Name()
-	_, err = script.WriteString(launchScript(rm, env, command, ""))
+	_, err = script.WriteString(launchScript(rm, nil, env, command, "", false))
 	if closeErr := script.Close(); err == nil {
 		err = closeErr
 	}
@@ -373,16 +395,20 @@ func (d *Driver) RunInPane(id string, env map[string]string, command string) err
 	return nil
 }
 
-// exportLines exports the session environment into the pane's shell, so it
-// outlives the launch command. Quitting the agent leaves a shell that still
-// knows which managed session it belongs to, and an agent started again
-// from that shell is the same session to every manager subcommand. The keys
-// the previous launch in the pane exported go first, so one a profile has
-// dropped since is not kept at its old value. They are names CheckEnvKey
-// passed, so sh splits the list safely.
-func exportLines(env map[string]string) string {
+// clearExportedEnvLines unsets the keys a previous launch in this pane
+// exported, so one its profile has dropped since is not kept at its old
+// value. They are names CheckEnvKey passed, so sh splits the list safely.
+func clearExportedEnvLines() string {
+	return "for key in $" + envKeysVar + "; do unset \"$key\"; done\n"
+}
+
+// exportEnvLines exports env into the pane's shell, so it outlives the launch
+// command. Quitting the agent leaves a shell that still knows which managed
+// session it belongs to, and an agent started again from that shell is the
+// same session to every manager subcommand. It records the keys exported this
+// time for the next launch to clear.
+func exportEnvLines(env map[string]string) string {
 	var lines strings.Builder
-	lines.WriteString("for key in $" + envKeysVar + "; do unset \"$key\"; done\n")
 	keys := sortedKeys(env)
 	for _, key := range keys {
 		lines.WriteString("export " + key + "=" + ShellQuote(env[key]) + "\n")
@@ -391,26 +417,99 @@ func exportLines(env map[string]string) string {
 	return lines.String()
 }
 
+// exportLines clears the keys the previous launch in the pane exported and
+// then exports env.
+func exportLines(env map[string]string) string {
+	return clearExportedEnvLines() + exportEnvLines(env)
+}
+
+// clientEnvironmentLines exports the calling client's non-empty display
+// variables into the pane's shell and, for a local client, explicitly unsets
+// SSH markers left by an older server environment. ShellQuote keeps spaces,
+// quotes, semicolons and dollar signs literal.
+func clientEnvironmentLines() string {
+	set, unsetSSH := clientEnvironment()
+	var lines strings.Builder
+	if unsetSSH {
+		lines.WriteString("unset " + strings.Join(clientSSHVariables, " ") + "\n")
+	}
+	for _, variable := range set {
+		lines.WriteString("export " + variable.name + "=" + ShellQuote(variable.value) + "\n")
+	}
+	return lines.String()
+}
+
+// launchEnvironmentLines builds the pane environment setup in order: keys
+// from the previous launch are cleared, the pane theme header and the
+// calling client's display defaults (plus a local client's SSH cleanup) are
+// written, then the explicit profile/launch env is applied so it wins, and
+// the keys exported this time are recorded. A profile that explicitly sets
+// an SSH_* variable therefore keeps that value even for a local client.
+func launchEnvironmentLines(env map[string]string, header string) string {
+	return clearExportedEnvLines() + header + clientEnvironmentLines() + exportEnvLines(env)
+}
+
 func launchScriptPath(id string) string {
 	return filepath.Join(os.TempDir(), "am-launch-"+id+".sh")
 }
 
-func writeLaunchScript(id string, env map[string]string, command, colorFgBg string) (string, error) {
+func (d *Driver) writeLaunchScript(id string, env map[string]string, command, colorFgBg string) (string, error) {
 	path := launchScriptPath(id)
-	if err := os.WriteFile(path, []byte(launchScript("rm", env, command, colorFgBg)), 0o700); err != nil {
+	tmuxDefault := command == "" && len(env) == 0
+	var tmuxQuery []string
+	if tmuxDefault {
+		tmuxQuery = append([]string{d.bin}, d.args("show-options", "-A", "-v", "-t", sessionName(id), "default-command")...)
+	}
+	if err := os.WriteFile(path, []byte(launchScript("rm", tmuxQuery, env, command, colorFgBg, tmuxDefault)), 0o700); err != nil {
 		return "", fmt.Errorf("launch script: %w", err)
 	}
 	return path, nil
 }
 
+// launchBashHelper returns an absolute bash path used only to set argv0 for
+// tmux's default-command (shell basename) and login-shell (-<shell name>)
+// forms. The launch script itself stays POSIX sh; bash's exec -a avoids
+// changing PATH or creating temporary links. Without bash, the script passes
+// the shell basename as $0 for default-command; a login shell's argv0 stays
+// the shell path (documented as a known limit).
+func launchBashHelper() string {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		return ""
+	}
+	abs, err := filepath.Abs(bash)
+	if err != nil {
+		return ""
+	}
+	return abs
+}
+
+// bashExecHelper restores the pane's original BASH_ENV for the target shell
+// and execs it with the given argv0 and optional arguments. It runs with
+// BASH_ENV=/dev/null so the helper itself never sources the user's
+// non-interactive startup file.
+const bashExecHelper = `if [ -n "$1" ]; then export BASH_ENV="$2"; else unset BASH_ENV; fi
+am_argv0=$3
+am_shell=$4
+shift 4
+exec -a "$am_argv0" "$am_shell" "$@"`
+
+// bashExecLine builds the export and exec invocation of bashExecHelper,
+// restoring the BASH_ENV captured by the launch script before the target
+// shell starts.
+func bashExecLine(helper, argv0, shell, extra string) string {
+	return "export BASH_ENV=/dev/null; exec " + ShellQuote(helper) +
+		" --noprofile --norc -c " + ShellQuote(bashExecHelper) +
+		` _ "$am_launch_bash_env_set" "$am_launch_bash_env" ` + argv0 + " " + shell + extra
+}
+
 // launchScript runs command under env, then execs the user's shell as the
 // pane's process; with no command, as for a terminal, it execs the shell
-// once env is exported.
-func launchScript(rm string, env map[string]string, command, colorFgBg string) string {
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/sh"
-	}
+// once env is exported. With neither command nor env it follows tmux's
+// default-command or login default-shell, after the tmux query and the
+// client environment are in place. tmuxQuery is the socket-pinned
+// show-options command used for that query when tmuxDefault is true.
+func launchScript(rm string, tmuxQuery []string, env map[string]string, command, colorFgBg string, tmuxDefault bool) string {
 	// Export COLORFGBG in the pane itself. The global option tmux carries in
 	// its environment does not reach this first process — it inherits the
 	// server's own environment, fixed when the server started, so a host
@@ -419,6 +518,52 @@ func launchScript(rm string, env map[string]string, command, colorFgBg string) s
 	var header string
 	if colorFgBg != "" {
 		header = "export COLORFGBG=" + ShellQuote(colorFgBg) + "\n"
+	}
+	preamble := ""
+	tail := ""
+	if tmuxDefault {
+		// tmux sets SHELL in the pane to its checked default-shell, and a
+		// new pane with no command runs default-command through that shell
+		// or starts it as a login shell. Read the effective default-command
+		// from the running server (no server can be queried before the
+		// session exists), then make the one user-visible exec match. The
+		// query names this driver's socket and treats a failed read as an
+		// error rather than an empty default-command.
+		quotedQuery := make([]string, len(tmuxQuery))
+		for i, arg := range tmuxQuery {
+			quotedQuery[i] = ShellQuote(arg)
+		}
+		preamble = "am_launch_shell=$SHELL\n" +
+			"if [ -z \"$am_launch_shell\" ]; then am_launch_shell=/bin/sh; fi\n" +
+			"am_launch_default_command=$(" + strings.Join(quotedQuery, " ") + ")\n" +
+			"am_launch_query_status=$?\n" +
+			"if [ \"$am_launch_query_status\" -ne 0 ]; then\n" +
+			"\tprintf '%s\\n' \"tmux default-command query failed (exit $am_launch_query_status)\" >&2\n" +
+			"\texit \"$am_launch_query_status\"\n" +
+			"fi\n" +
+			"am_launch_bash_env_set=${BASH_ENV+x}\n" +
+			"am_launch_bash_env=\"${BASH_ENV-}\"\n"
+		helper := launchBashHelper()
+		if helper != "" {
+			tail = "if [ -n \"$am_launch_default_command\" ]; then\n" +
+				"\t" + bashExecLine(helper, `"${am_launch_shell##*/}"`, `"$am_launch_shell"`, ` -c "$am_launch_default_command"`) + "\n" +
+				"fi\n" +
+				"am_launch_argv0=\"-${am_launch_shell##*/}\"\n" +
+				bashExecLine(helper, `"$am_launch_argv0"`, `"$am_launch_shell"`, "") + "\n"
+		} else {
+			// Without bash there is no portable exec -a for argv0. The
+			// default-command shell still gets tmux's $0 via -c's operand.
+			tail = "if [ -n \"$am_launch_default_command\" ]; then\n" +
+				"\texec \"$am_launch_shell\" -c \"$am_launch_default_command\" \"${am_launch_shell##*/}\"\n" +
+				"fi\n" +
+				"exec \"$am_launch_shell\" -l\n"
+		}
+	} else {
+		shell := os.Getenv("SHELL")
+		if shell == "" {
+			shell = "/bin/sh"
+		}
+		tail = "exec " + ShellQuote(shell) + "\n"
 	}
 	var run string
 	if command != "" {
@@ -430,8 +575,7 @@ func launchScript(rm string, env map[string]string, command, colorFgBg string) s
 	// when the agent dies of SIGINT, which would skip the hint and shell.
 	// The script deletes itself once sh has it open, so the environment it
 	// exports, a profile's tokens among it, is not left on disk.
-	return "#!/bin/sh\n" + ShellQuote(rm) + " -f -- \"$0\"\ntrap : INT\nset -m\n" + header + exportLines(env) + run +
-		"exec " + ShellQuote(shell) + "\n"
+	return "#!/bin/sh\n" + ShellQuote(rm) + " -f -- \"$0\"\ntrap : INT\nset -m\n" + preamble + launchEnvironmentLines(env, header) + run + tail
 }
 
 // SessionOfPane names the managed session a tmux pane belongs to, for a

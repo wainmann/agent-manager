@@ -461,3 +461,82 @@ func TestPsmuxControlWritesFollowTheProbe(t *testing.T) {
 	}
 	waitForPaneLine(t, driver, id, "ctlwrite")
 }
+
+func TestPsmuxClientEnvironmentLinesUsePowerShellSyntax(t *testing.T) {
+	for _, name := range append(append([]string{}, clientDisplayVariables...), clientSSHVariables...) {
+		t.Setenv(name, "")
+	}
+	t.Setenv("DISPLAY", ":42")
+	t.Setenv("XAUTHORITY", `C:\tmp\a b 'q' "dq"; $HOME;`)
+	got := clientEnvironmentLines()
+	want := "Remove-Item -LiteralPath \"Env:SSH_CONNECTION\" -ErrorAction Ignore\n" +
+		"Remove-Item -LiteralPath \"Env:SSH_CLIENT\" -ErrorAction Ignore\n" +
+		"Remove-Item -LiteralPath \"Env:SSH_TTY\" -ErrorAction Ignore\n" +
+		"$env:DISPLAY = ':42'\n" +
+		`$env:XAUTHORITY = 'C:\tmp\a b ''q'' "dq"; $HOME;'` + "\n"
+	if got != want {
+		t.Fatalf("clientEnvironmentLines() =\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A terminal with no command or profile still gets one launch script, so
+// PowerShell starts once with the client environment already applied rather
+// than being started and then respawned.
+func TestPsmuxEmptyCommandLaunchScriptUsesPowerShellOnce(t *testing.T) {
+	for _, name := range append(append([]string{}, clientDisplayVariables...), clientSSHVariables...) {
+		t.Setenv(name, "")
+	}
+	t.Setenv("DISPLAY", ":45")
+	driver := &Driver{}
+	id := "emptycmd"
+	path, err := driver.writeLaunchScript(id, nil, "", "15;0")
+	if err != nil {
+		t.Fatalf("writeLaunchScript: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(path) })
+	if path != launchScriptPath(id) {
+		t.Fatalf("launch script path = %q, want %q", path, launchScriptPath(id))
+	}
+	data, err := os.ReadFile(path)
+	testenv.Must(t, err)
+	script := string(data)
+	for _, want := range []string{
+		"Remove-Item -LiteralPath $PSCommandPath\n",
+		"$env:COLORFGBG = '15;0'\n",
+		"$env:DISPLAY = ':45'\n",
+		"Remove-Item -LiteralPath \"Env:SSH_CONNECTION\" -ErrorAction Ignore\n",
+		"Remove-Item -LiteralPath \"Env:SSH_CLIENT\" -ErrorAction Ignore\n",
+		"Remove-Item -LiteralPath \"Env:SSH_TTY\" -ErrorAction Ignore\n",
+		"$env:" + envKeysVar + " = ''\n",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("empty-command launch script misses %q:\n%s", want, script)
+		}
+	}
+	if strings.Contains(script, relaunchHint) {
+		t.Errorf("empty-command terminal launch script printed the relaunch hint:\n%s", script)
+	}
+}
+
+func TestPsmuxLaunchEnvironmentLinesOrderAndPrecedence(t *testing.T) {
+	for _, name := range append(append([]string{}, clientDisplayVariables...), clientSSHVariables...) {
+		t.Setenv(name, "")
+	}
+	t.Setenv("DISPLAY", ":0")
+	t.Setenv("XAUTHORITY", "/client/auth")
+	env := map[string]string{"DISPLAY": ":99", "SSH_CONNECTION": "explicit-ssh"}
+	got := launchEnvironmentLines(env, "$env:COLORFGBG = '15;0'\n")
+	want := "foreach ($key in -split $env:" + envKeysVar + ") { if ($key) { Remove-Item -LiteralPath \"Env:$key\" -ErrorAction Ignore } }\n" +
+		"$env:COLORFGBG = '15;0'\n" +
+		"Remove-Item -LiteralPath \"Env:SSH_CONNECTION\" -ErrorAction Ignore\n" +
+		"Remove-Item -LiteralPath \"Env:SSH_CLIENT\" -ErrorAction Ignore\n" +
+		"Remove-Item -LiteralPath \"Env:SSH_TTY\" -ErrorAction Ignore\n" +
+		"$env:DISPLAY = ':0'\n" +
+		"$env:XAUTHORITY = '/client/auth'\n" +
+		"$env:DISPLAY = ':99'\n" +
+		"$env:SSH_CONNECTION = 'explicit-ssh'\n" +
+		"$env:" + envKeysVar + " = 'DISPLAY SSH_CONNECTION'\n"
+	if got != want {
+		t.Fatalf("launchEnvironmentLines() =\n%s\nwant:\n%s", got, want)
+	}
+}
