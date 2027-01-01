@@ -13,6 +13,12 @@
   English · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a>
 </p>
 
+```bash
+brew install agent-manager
+```
+
+<p align="center"><a href="#install">Other ways to install</a></p>
+
 <p align="center">
   <a href="https://peerlist.io/yoanwai/project/agent-manager" target="_blank" rel="noopener noreferrer">
     <picture>
