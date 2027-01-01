@@ -352,7 +352,8 @@ func (tr toolRules) activityRegion(pane string) (string, bool) {
 	return pane[:locs[len(locs)-1][0]], true
 }
 
-// turnState inspects the newest turn in the content region. When nothing
+// turnState reads a question directly above the composer on tools without
+// a turn-end marker. Otherwise it inspects the newest turn. When nothing
 // but chrome (blanks, separators) and trailing notes (recap blocks) sits
 // below the last turn_end marker, the turn just ended: finished, or
 // waiting when the content line above the marker carries a question mark
@@ -361,6 +362,9 @@ func (tr toolRules) activityRegion(pane string) (string, bool) {
 // the newest marker means markers from older turns, still visible higher
 // in the pane, can never retrigger.
 func (tr toolRules) turnState(pane string) (string, bool) {
+	if tr.replyQuestion != nil && tr.replyQuestion.MatchString(pane) {
+		return Waiting, true
+	}
 	if tr.turnEnd == nil {
 		return "", false
 	}

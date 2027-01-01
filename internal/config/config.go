@@ -38,12 +38,14 @@ type Rule struct {
 // content line, skipping chrome_line matches (blanks, separators, input-box
 // borders), is a turn_end marker, the turn just ended: finished, or waiting
 // when the line above it carries a question mark. A blocked_line there (e.g.
-// an interrupt banner) also derives waiting. Otherwise default_status
-// applies, and a region that changed since the previous poll counts as
-// working (streaming output often renders without any spinner). A turn that
-// closes without any turn_end marker still resolves: when a working region
-// stops changing and nothing matches, its last content line decides finished
-// versus waiting (question mark waits).
+// an interrupt banner) also derives waiting. CLIs without a turn_end can
+// match reply_question above a resting composer to wait for an answer without
+// holding the inbox behind a dialog. Otherwise default_status applies, and a
+// region that changed since the previous poll counts as working (streaming
+// output often renders without any spinner). A turn that closes without any
+// turn_end marker still resolves: when a working region stops changing and
+// nothing matches, its last content line decides finished versus waiting
+// (question mark waits).
 type CLI struct {
 	Adapter `toml:"-"`
 	// Label is the CLI's name as people write it.
@@ -156,6 +158,10 @@ type CLI struct {
 	// so the question sits under the input marker rather than above it. Its
 	// first group is what a quote of the session's last reply shows.
 	DialogQuestion string `toml:"dialog_question"`
+	// ReplyQuestion matches a question above a resting composer on CLIs
+	// without a turn-end marker. It sets waiting but leaves the composer
+	// free to receive a queued answer.
+	ReplyQuestion string `toml:"reply_question"`
 	// BusyFooter is a line the CLI draws under its activity cutoff only
 	// while a turn runs, so it reads as working on its own. A working rule
 	// that matches without it belongs to a turn that died before printing

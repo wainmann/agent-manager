@@ -103,6 +103,11 @@ func TestNewEngineBadPattern(t *testing.T) {
 	if _, err := NewEngine(cfg); err == nil {
 		t.Fatal("expected error for invalid limit_line regex")
 	}
+
+	cfg.CLIs["bad"] = config.CLI{ReplyQuestion: "("}
+	if _, err := NewEngine(cfg); err == nil {
+		t.Fatal("expected error for invalid reply_question regex")
+	}
 }
 
 func TestNewEngineRejectsDialogQuestionWithoutAGroup(t *testing.T) {

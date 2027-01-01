@@ -60,6 +60,7 @@ type toolRules struct {
 	dialogFooter   *regexp.Regexp
 	inputBox       *regexp.Regexp
 	dialogAsks     *regexp.Regexp
+	replyQuestion  *regexp.Regexp
 	busyFooter     *regexp.Regexp
 	// composerPlaceholder is the literal text a tool paints inside its
 	// empty composer; a draft replaces it. Searched in a stripped row.
@@ -112,6 +113,7 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.DialogFooter, &tr.dialogFooter},
 			{tool.InputBox, &tr.inputBox},
 			{tool.DialogQuestion, &tr.dialogAsks},
+			{tool.ReplyQuestion, &tr.replyQuestion},
 			{tool.BusyFooter, &tr.busyFooter},
 		}
 		for _, opt := range optional {

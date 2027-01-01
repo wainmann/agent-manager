@@ -265,6 +265,7 @@ func buildModel(t *testing.T) *harness {
 	for _, start := range []string{"composer-empty-no-color", "composer-draft-start-no-color"} {
 		cfg.CLIs[claudeNoColor.replay(start)] = replayComposer(t, claudeNoColor, start)
 	}
+	cfg.CLIs[piComposer.replay("composer-question")] = replayComposer(t, piComposer, "composer-question")
 	// Windows has no cat or sh: the tools run the test binary's stand-ins.
 	if runtime.GOOS == "windows" {
 		for _, name := range testfixture.Tools() {
@@ -637,6 +638,7 @@ func paneRules(tool config.CLI, command string) config.CLI {
 		TrailingNote:     tool.TrailingNote,
 		DialogFooter:     tool.DialogFooter,
 		DialogQuestion:   tool.DialogQuestion,
+		ReplyQuestion:    tool.ReplyQuestion,
 		BusyLine:         tool.BusyLine,
 		BusyFooter:       tool.BusyFooter,
 		LimitLine:        tool.LimitLine,
@@ -672,6 +674,9 @@ func composerFrames(t *testing.T) []composerFrame {
 	}
 	return frames
 }
+
+// piComposer holds Pi's reply that ends in a question, beside its composer.
+var piComposer = composerFrame{"pi", "1.8.0"}
 
 // claudeNoColor holds Claude Code's composer as it draws it under NO_COLOR,
 // beside the colored frames.

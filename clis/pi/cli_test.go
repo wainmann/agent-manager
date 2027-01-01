@@ -117,3 +117,26 @@ func TestFullTurnTextReportsAnUnboundedCopy(t *testing.T) {
 		t.Fatalf("pi copy = %q, want the reply row above the composer", text)
 	}
 }
+
+// A question the reply ends in waits on the user but leaves the composer
+// free, so a queued answer can go in. A dialog or a running turn holds it.
+func TestAReplyQuestionLeavesTheComposerFree(t *testing.T) {
+	engine := engine(t)
+	const editor = "\n\n─────────────────\n\n─────────────────\n~/dev/project\n0.1%/128k (auto)"
+	cases := []struct{ name, pane, want, hold string }{
+		{"question", "Which option do you prefer?" + editor, status.Waiting, ""},
+		{"extra space above the composer", "Which file should I edit?\n\n" + editor, status.Waiting, ""},
+		{"project trust dialog", "Project trust\n~/dev/project\n\n→ Trust this project\n  Keep it untrusted\n\n─────────────────", status.Waiting, status.Waiting},
+		{"spinner ending in a question mark", "⠋ Working on the request?" + editor, status.Working, status.Working},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := engine.TypingHold("pi", tc.pane); got != tc.hold {
+				t.Fatalf("TypingHold = %q, want %q", got, tc.hold)
+			}
+			if got, _ := engine.Match("pi", tc.pane); got != tc.want {
+				t.Fatalf("Match = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

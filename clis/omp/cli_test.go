@@ -193,3 +193,24 @@ func TestComposerReadsTheCapturedPanes(t *testing.T) {
 		})
 	}
 }
+
+// A question the reply ends in waits on the user but leaves the composer
+// free, so a queued answer can go in. A dialog or a running turn holds it.
+func TestAReplyQuestionLeavesTheComposerFree(t *testing.T) {
+	engine := engine(t)
+	cases := []struct{ name, pane, want, hold string }{
+		{"question", ompFrame(t, "question"), status.Waiting, ""},
+		{"approval dialog", ompFrame(t, "approval"), status.Waiting, status.Waiting},
+		{"spinner under a question", " Which file should I edit?\n\n ⠹ 4s > ⬢ Local Model\n╰─", status.Working, status.Working},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := engine.TypingHold("omp", tc.pane); got != tc.hold {
+				t.Fatalf("TypingHold = %q, want %q", got, tc.hold)
+			}
+			if got, _ := engine.Match("omp", tc.pane); got != tc.want {
+				t.Fatalf("Match = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
