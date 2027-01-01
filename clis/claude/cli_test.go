@@ -837,6 +837,23 @@ func TestFullTurnText(t *testing.T) {
 	}
 }
 
+// Claude draws its auto-compact notice at the right edge. The same words in a
+// reply, two columns in, are the reply's own.
+func TestAutoCompactWordsInAReplyStayInIt(t *testing.T) {
+	engine := engine(t)
+	composer := "────\n❯ \n────"
+	for _, words := range []string{"4% until auto-compact", "auto-compact next"} {
+		pane := "❯ What does the notice say?\n\n⏺ It says:\n\n  " + words + "\n\n  Shall I hide it?\n\n✻ Worked for 3s\n\n" +
+			strings.Repeat(" ", 46) + words + "\n" + composer
+		if text, _, _ := engine.FullTurnText("claude", pane); strings.Count(text, words) != 1 {
+			t.Errorf("copied reply = %q, want %q in it once", text, words)
+		}
+		if got, _ := engine.Match("claude", pane); got != status.Waiting {
+			t.Errorf("state over %q = %q, want waiting", words, got)
+		}
+	}
+}
+
 // A pane holding two exchanges yields only the newest one's prose.
 func TestFullTurnTextStopsAtPreviousTurn(t *testing.T) {
 	engine := engine(t)

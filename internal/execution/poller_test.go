@@ -524,6 +524,8 @@ func TestHookWorkingReconcilesPastClaudeUpdateBanner(t *testing.T) {
 		strings.Repeat(" ", 70) + "✔ Update installed · /restart to apply",
 		strings.Repeat(" ", 57) + "tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking",
 		"  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracki…",
+		strings.Repeat(" ", 46) + "4% until auto-compact",
+		strings.Repeat(" ", 70) + "auto-compact next",
 	} {
 		for _, c := range []struct {
 			hook, reply string
