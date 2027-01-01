@@ -55,8 +55,8 @@ func TestCleanStyledScreenKeepsOnlyColors(t *testing.T) {
 func TestSnapshotIsCleaned(t *testing.T) {
 	c, _ := recorder(t, `{"version":1,"sessions":[
 		{"id":"a1","name":"`+hostile+`","tool":"`+hostile+`","group":"`+hostile+`","directory":"`+hostile+`",
-		 "status":"`+hostile+`","branch":"`+hostile+`","environment":"`+hostile+`","agent_session_id":"`+hostile+`","spawned_by":"`+hostile+`"},
-		{"id":"a2","spawned_by":"creator"},
+		 "status":"`+hostile+`","branch":"`+hostile+`","environment":"`+hostile+`","agent_session_id":"`+hostile+`","created_at":"`+hostile+`","spawned_by":"`+hostile+`"},
+		{"id":"a2","created_at":"2026-12-24T10:13:00Z","spawned_by":"creator"},
 		{"id":"a1; rm -rf ~","name":"evil"},
 		{"id":"","name":"blank"}],
 	"terminals":[
@@ -74,7 +74,7 @@ func TestSnapshotIsCleaned(t *testing.T) {
 		Sessions: []sessioncmd.Session{
 			{ID: "a1", Name: clean, Tool: clean, Group: clean, Directory: clean,
 				Status: clean, Branch: clean, Environment: clean, AgentSessionID: clean},
-			{ID: "a2", SpawnedBy: "creator"},
+			{ID: "a2", CreatedAt: "2026-12-24T10:13:00.000000000Z", SpawnedBy: "creator"},
 		},
 		Terminals: []sessioncmd.Terminal{
 			{ID: "t1", Name: clean, Group: clean, Directory: clean, Status: clean, ParentID: "a1", ParentName: clean},
@@ -183,5 +183,25 @@ func TestRemoteErrorTextIsCleaned(t *testing.T) {
 	}
 	if got := (&Error{Host: "g\x1b]0;x\x07pu", Err: context.Canceled}).Error(); got != "gpu: context canceled" {
 		t.Fatalf("Error() = %q", got)
+	}
+}
+
+func TestSessionCreationTimeIsRewrittenOrDropped(t *testing.T) {
+	cases := map[string]string{
+		"2026-12-24T10:13:00.100000000Z": "2026-12-24T10:13:00.100000000Z",
+		"2026-12-24T12:13:00+02:00":      "2026-12-24T10:13:00.000000000Z",
+		"2026-12-24T1:13:00Z":            "2026-12-24T01:13:00.000000000Z",
+		"2026-12-24T10:13:00+24:00":      "2026-12-23T10:13:00.000000000Z",
+		"9999-12-31T23:00:00-01:00":      "",
+		"0000-01-01T00:00:00+01:00":      "",
+		"2026-12-24":                     "",
+		"":                               "",
+	}
+	for in, want := range cases {
+		got, err := cleanSession(sessioncmd.Session{ID: "a1", CreatedAt: in})
+		testenv.Must(t, err)
+		if got.CreatedAt != want {
+			t.Errorf("created_at %q = %q, want %q", in, got.CreatedAt, want)
+		}
 	}
 }

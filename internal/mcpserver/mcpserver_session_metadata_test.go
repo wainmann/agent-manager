@@ -10,10 +10,10 @@ import (
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
-func TestListSessionsExposesAnOptionalCreator(t *testing.T) {
+func TestListSessionsExposesOptionalCreatorAndCreationTime(t *testing.T) {
 	fake := &fakeSessionCommands{listed: []sessioncmd.Session{
 		{ID: "a1", Name: "lead", Tool: "claude", Directory: "/work", Status: "idle"},
-		{ID: "b1", Name: "worker", Tool: "codex", Directory: "/work", Status: "idle", SpawnedBy: "a1"},
+		{ID: "b1", Name: "worker", Tool: "codex", Directory: "/work", Status: "idle", CreatedAt: "2026-12-24T10:13:00Z", SpawnedBy: "a1"},
 	}, screen: sessioncmd.SessionScreen{Session: sessioncmd.Session{ID: "b1", SpawnedBy: "a1"}, Output: "pane output"}}
 	session := connectServer(t, newServer(t.TempDir(), "a1", "test", true, &fakeTerminalCommands{}, fake, &fakeReporter{}))
 
@@ -27,6 +27,12 @@ func TestListSessionsExposesAnOptionalCreator(t *testing.T) {
 	}
 	if _, ok := wire.Sessions[0]["spawned_by"]; ok {
 		t.Fatalf("unrecorded creator was serialized: %+v", wire.Sessions[0])
+	}
+	if wire.Sessions[1]["created_at"] != "2026-12-24T10:13:00Z" {
+		t.Fatalf("creation time missing: %+v", wire.Sessions[1])
+	}
+	if _, ok := wire.Sessions[0]["created_at"]; ok {
+		t.Fatalf("unknown creation time was serialized: %+v", wire.Sessions[0])
 	}
 	wantText := "- lead (id a1) running claude in root at /work; status=idle; running=false\n" +
 		"- worker (id b1) running codex in root at /work; spawned by a1; status=idle; running=false"
@@ -61,12 +67,12 @@ func TestListSessionsExposesAnOptionalCreator(t *testing.T) {
 		}
 		testenv.Must(t, json.Unmarshal(raw, &schema))
 		items := schema.Properties.Sessions.Items
-		if items.Properties["spawned_by"].Type != "string" {
-			t.Fatalf("output schema lacks a string creator: %s", raw)
+		if items.Properties["spawned_by"].Type != "string" || items.Properties["created_at"].Type != "string" {
+			t.Fatalf("output schema lacks a string creator or creation time: %s", raw)
 		}
 		for _, field := range items.Required {
-			if field == "spawned_by" {
-				t.Fatalf("output schema requires the creator: %s", raw)
+			if field == "spawned_by" || field == "created_at" {
+				t.Fatalf("output schema requires %s: %s", field, raw)
 			}
 		}
 		return

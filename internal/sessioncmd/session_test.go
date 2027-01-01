@@ -1,6 +1,7 @@
 package sessioncmd
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -329,6 +330,31 @@ func TestSessionsListCoversAgentsOnlyAndMarksTheCaller(t *testing.T) {
 	}
 	if !seen[created.ID].Running || seen[created.ID].Name != "worker" || seen[created.ID].SpawnedBy != h.caller.ID || seen[h.caller.ID].SpawnedBy != "" {
 		t.Fatalf("listed spawn = %+v", seen[created.ID])
+	}
+}
+
+func TestSessionRowCarriesCreationTime(t *testing.T) {
+	created := time.Date(2026, 12, 24, 12, 13, 0, 100_000_000, time.FixedZone("", 2*60*60))
+	row := sessionRow(store.Session{ID: "s1", CreatedAt: created}, false, false, "")
+	if row.CreatedAt != "2026-12-24T10:13:00.100000000Z" {
+		t.Fatalf("created_at = %q", row.CreatedAt)
+	}
+	encoded, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"created_at":"2026-12-24T10:13:00.100000000Z"`) {
+		t.Fatalf("JSON lacks created_at: %s", encoded)
+	}
+}
+
+func TestSessionJSONOmitsUnknownCreationTime(t *testing.T) {
+	encoded, err := json.Marshal(Session{ID: "s1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "created_at") {
+		t.Fatalf("JSON carries an empty created_at: %s", encoded)
 	}
 }
 

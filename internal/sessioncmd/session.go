@@ -18,6 +18,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+// CreatedAtLayout is RFC3339 with every nanosecond digit: time.RFC3339Nano
+// trims trailing zeros, and strings of different lengths do not sort by time.
+const CreatedAtLayout = "2006-01-02T15:04:05.000000000Z07:00"
+
 type Session struct {
 	ID             string `json:"id" jsonschema:"agent session id"`
 	Name           string `json:"name" jsonschema:"session name shown in Agent Manager"`
@@ -30,6 +34,7 @@ type Session struct {
 	Branch         string `json:"branch,omitempty" jsonschema:"branch of the worktree Agent Manager created for this session, when it has one"`
 	Environment    string `json:"environment,omitempty" jsonschema:"environment profile the session launches under, when it has one"`
 	AgentSessionID string `json:"agent_session_id,omitempty" jsonschema:"the agent CLI's own id for the conversation this session holds, once known"`
+	CreatedAt      string `json:"created_at,omitempty" jsonschema:"RFC3339 time in UTC the session was created; omitted when a remote host does not report it"`
 	SpawnedBy      string `json:"spawned_by,omitempty" jsonschema:"id of the session that created this Manager session, when recorded"`
 	Self           bool   `json:"self" jsonschema:"whether this row is the calling session itself"`
 	Queued         int    `json:"queued,omitempty" jsonschema:"messages from other agents waiting to be typed in once this session is at rest; set in session lists"`
@@ -126,6 +131,7 @@ func sessionRow(sess store.Session, running, self bool, path string) Session {
 		Branch:         sess.WorktreeBranch,
 		Environment:    sess.Environment,
 		AgentSessionID: sess.AgentSessionID,
+		CreatedAt:      sess.CreatedAt.UTC().Format(CreatedAtLayout),
 		SpawnedBy:      sess.SpawnedBy,
 		Self:           self,
 	}
