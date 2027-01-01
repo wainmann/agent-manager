@@ -304,11 +304,23 @@ func (tr toolRules) turnEndHeadsReply(lines []string, end int) bool {
 	if tr.messageStart == nil || tr.chromeLine == nil {
 		return false
 	}
+	reply := lines[end+1:]
+	if state, ok, row := tr.matchRuleWithRow(reply); ok && state == Working {
+		message := -1
+		for i := 0; i < row; i++ {
+			if tr.messageStart.MatchString(strings.TrimRight(reply[i], " \t")) {
+				message = i
+			}
+		}
+		if message < 0 || !wrapsAbove(reply[row]) {
+			return false
+		}
+	}
 	marker := strings.TrimRight(lines[end], " \t")
 	if composerRule(marker) || !tr.chromeLine.MatchString(marker) {
 		return false
 	}
-	for _, raw := range lines[end+1:] {
+	for i, raw := range lines[end+1:] {
 		line := strings.TrimRight(raw, " \t")
 		if strings.TrimSpace(line) == "" || tr.chromeLine.MatchString(line) {
 			continue
@@ -316,9 +328,40 @@ func (tr toolRules) turnEndHeadsReply(lines []string, end int) bool {
 		if tr.inputRow(line) {
 			return false
 		}
-		return tr.messageStart.MatchString(line)
+		if tr.messageStart.MatchString(line) {
+			return true
+		}
+		if tr.turnQuestion != nil {
+			question := tr.turnQuestion.FindStringIndex(strings.Join(lines[end+1+i:], "\n"))
+			return question != nil && question[0] == 0
+		}
+		return false
 	}
 	return false
+}
+
+// matchRuleWithRow applies matchRules' priority and returns the winning row.
+func (tr toolRules) matchRuleWithRow(lines []string) (string, bool, int) {
+	scope := strings.Join(lines, "\n")
+	for i, rule := range tr.rules {
+		loc := rule.re.FindStringIndex(scope)
+		if loc == nil {
+			continue
+		}
+		if rule.state == Working {
+			for _, later := range tr.rules[i+1:] {
+				if later.state != Waiting {
+					continue
+				}
+				laterLoc := later.re.FindStringIndex(scope)
+				if laterLoc != nil {
+					return Waiting, true, strings.Count(scope[:laterLoc[0]], "\n")
+				}
+			}
+		}
+		return rule.state, true, strings.Count(scope[:loc[0]], "\n")
+	}
+	return "", false, -1
 }
 
 // inputRowAfter returns the first prompt row below end, or -1 when none.
@@ -388,6 +431,9 @@ func (tr toolRules) turnState(pane string) (string, bool) {
 		if tr.inputRowAfter(lines, lastEnd) >= 0 {
 			return "", false
 		}
+		if tr.turnQuestion != nil && tr.turnQuestion.MatchString(strings.Join(lines[lastEnd+1:], "\n")) {
+			return Waiting, true
+		}
 		if strings.Contains(lines[last], "?") {
 			return Waiting, true
 		}
@@ -395,6 +441,12 @@ func (tr toolRules) turnState(pane string) (string, bool) {
 	}
 	if !tr.turnIsNewest(lines[lastEnd+1:]) {
 		return "", false
+	}
+	if tr.turnQuestion != nil {
+		start := tr.lastEchoIndex(lines) + 1
+		if start < lastEnd && tr.turnQuestion.MatchString(strings.Join(lines[start:lastEnd], "\n")) {
+			return Waiting, true
+		}
 	}
 	question := lastContentIndex(lines, lastEnd-1, nil)
 	if question >= 0 && strings.Contains(lines[question], "?") {
@@ -436,6 +488,19 @@ func (e *Engine) TurnEndedState(tool, region string) string {
 	}
 	lines := strings.Split(region, "\n")
 	last := lastContentIndex(lines, len(lines)-1, tr.chromeLine)
+	if tr.turnQuestion != nil {
+		start := tr.lastEchoIndex(lines) + 1
+		lastEnd := -1
+		if tr.turnEnd != nil {
+			lastEnd = tr.lastTurnEndIndex(lines)
+		}
+		if last >= 0 && last > lastEnd && lastEnd+1 > start {
+			start = lastEnd + 1
+		}
+		if start < len(lines) && tr.turnQuestion.MatchString(strings.Join(lines[start:], "\n")) {
+			return Waiting
+		}
+	}
 	if last >= 0 && strings.Contains(lines[last], "?") {
 		return Waiting
 	}
