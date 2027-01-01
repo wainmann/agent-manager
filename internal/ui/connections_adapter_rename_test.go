@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/config"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -95,6 +96,42 @@ func TestRemoteGroupRenameKeepsItsParentAndSaysTheSubtreeMoves(t *testing.T) {
 	}
 	if m.errBar.text != "renamed group web to frontend on box" || renameOpen(m) {
 		t.Fatalf("status %q, rename open %v", m.errBar.text, renameOpen(m))
+	}
+}
+
+// The line a remote group rename reports stays up through the passes its
+// own effects ask for: the host's answer, the fold save it queues, and the
+// pass a listing taken before that save lands asks again. On a fast
+// machine those three arrive in milliseconds (#1118).
+func TestRemoteGroupRenameDoneLineOutlivesItsOwnRefreshes(t *testing.T) {
+	fake := &fakeSSH{}
+	m := connectedModel(t, fake)
+	clock := time.Now()
+	m.services.now = func() time.Time { return clock }
+	m.runRailIntent(uirail.Intent{Kind: uirail.RenameAction, Target: boxGroup})
+	openRename(m).SetName("frontend")
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m.applyTestMsg(t, cmd())
+	const want = "renamed group web to frontend on box"
+	if m.errBar.text != want {
+		t.Fatalf("status after the host answered = %q, want %q", m.errBar.text, want)
+	}
+	// The poller takes the pass the answer asked for while the fold save runs.
+	early := m.refreshCmd()().(refreshMsg)
+	m.drainEffects(t)
+	if !m.listingFenced(early.listedAt) {
+		t.Fatal("the fold save did not fence a listing taken before it landed")
+	}
+	m.applyTestMsg(t, early)
+	m.applyTestMsg(t, m.refreshCmd()())
+	m.applyTestMsg(t, m.refreshCmd()())
+	if m.errBar.text != want {
+		t.Fatalf("status after the passes the rename itself asked for = %q, want %q", m.errBar.text, want)
+	}
+	clock = clock.Add(2 * config.PollInterval)
+	m.applyTestMsg(t, m.refreshCmd()())
+	if m.errBar.text != "" {
+		t.Fatalf("status once the line has been up two poll intervals = %q, want it cleared", m.errBar.text)
 	}
 }
 

@@ -1,12 +1,14 @@
 package ui
 
 import (
+	"github.com/YoanWai/agent-manager/internal/config"
 	uirelease "github.com/YoanWai/agent-manager/internal/ui/notices/release"
 	uistatusbar "github.com/YoanWai/agent-manager/internal/ui/statusbar"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The status bar carries git and filesystem errors, whose text quotes a path
@@ -156,10 +158,12 @@ func TestFailureAfterAnOutcomeReadsAsAFailure(t *testing.T) {
 
 	// Dismissal takes the outcome with it, so the next message starts clean
 	// even when it repeats the words of the last one that worked.
+	clock := time.Now()
+	m.services.now = func() time.Time { return clock }
 	m.reportDone("opened /tmp/project in code")
-	for range 3 {
-		m.ageError()
-	}
+	m.ageError()
+	clock = clock.Add(2 * config.PollInterval)
+	m.ageError()
 	m.errBar.text = "opened /tmp/project in code"
 	if want := uitheme.ErrStyle().Render("✕ opened /tmp/project in code"); m.statusLine() != want {
 		t.Fatalf("status line is %q, want %q", m.statusLine(), want)
@@ -232,32 +236,54 @@ func TestErrBarKindFollowsTheRunThatNamedIt(t *testing.T) {
 	}
 }
 
-// A message's first poll records it, and it clears two polls later, so a
-// transient error needs no timer of its own.
-func TestErrBarClearsAfterTwoPolls(t *testing.T) {
+// A message's first refresh starts its clock, and it clears on the first
+// refresh once it has been up two poll intervals, however many refreshes
+// arrive before that, so a transient error needs no timer of its own.
+func TestErrBarClearsOnceItHasBeenUpLongEnough(t *testing.T) {
+	life := 2 * config.PollInterval
 	m := &Model{}
+	clock := time.Now()
+	m.services.now = func() time.Time { return clock }
 	m.ageError()
 	if m.errBar != (errBar{}) {
 		t.Fatalf("an empty bar grew %+v", m.errBar)
 	}
+	start := clock
 	m.reportErr("boom")
 	m.ageError()
-	if m.errBar.text != "boom" || m.errBar.shown != "boom" || m.errBar.age != 0 {
-		t.Fatalf("the first poll should only record the baseline: %+v", m.errBar)
+	if m.errBar.text != "boom" || m.errBar.shown != "boom" {
+		t.Fatalf("the first refresh should only record the line: %+v", m.errBar)
 	}
+	for range 10 {
+		m.ageError()
+	}
+	if m.errBar.text != "boom" {
+		t.Fatalf("a burst of refreshes at one instant cleared the bar: %+v", m.errBar)
+	}
+	clock = start.Add(life - time.Millisecond)
 	m.ageError()
-	if m.errBar.text != "boom" || m.errBar.age != 1 {
-		t.Fatalf("the second poll should age the bar: %+v", m.errBar)
+	if m.errBar.text != "boom" {
+		t.Fatalf("the bar cleared before it had been up %v: %+v", life, m.errBar)
 	}
+	clock = start.Add(life)
 	m.ageError()
 	if m.errBar.text != "" {
-		t.Fatalf("the third poll should clear the bar, kept %q", m.errBar.text)
+		t.Fatalf("the bar should clear once it has been up %v, kept %q", life, m.errBar.text)
 	}
 	m.reportErr("boom")
 	m.ageError()
+	clock = clock.Add(time.Second)
+	restart := clock
 	m.reportErr("newer")
 	m.ageError()
-	if m.errBar.text != "newer" || m.errBar.age != 0 {
-		t.Fatalf("new text should restart the count: %+v", m.errBar)
+	clock = restart.Add(life - time.Millisecond)
+	m.ageError()
+	if m.errBar.text != "newer" {
+		t.Fatalf("new text should restart the clock, but it cleared early: %+v", m.errBar)
+	}
+	clock = restart.Add(life)
+	m.ageError()
+	if m.errBar.text != "" {
+		t.Fatalf("new text should clear %v after it was first shown, kept %q", life, m.errBar.text)
 	}
 }
