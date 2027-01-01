@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -249,5 +250,52 @@ func TestReviveResumeRefusesWhileTheAgentIsStillRunning(t *testing.T) {
 	testenv.Must(t, err)
 	if stored.Status == status.Dead {
 		t.Fatal("refused override stopped the running agent")
+	}
+}
+
+// An agent closed before its first prompt left no conversation to resume, so
+// a revive launches it again under the id its row already holds.
+func TestReviveLaunchesAConversationThatWasNeverSaved(t *testing.T) {
+	for _, livePane := range []bool{false, true} {
+		for _, saved := range []bool{false, true} {
+			t.Run(fmt.Sprintf("livePane=%v saved=%v", livePane, saved), func(t *testing.T) {
+				claudeDir := t.TempDir()
+				t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+				h := newSessionHarness(t)
+				created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "minted", Tool: "minter"})
+				testenv.Must(t, err)
+				id := storedConversation(t, h.store, created.ID)
+				waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, id)
+				if saved {
+					testenv.WriteFile(t, filepath.Join(claudeDir, "projects", "another-folder", id+".jsonl"), "{}\n", time.Now())
+				}
+				if livePane {
+					waitForAgentGone(t, h.driver, created.ID)
+				} else if _, err := h.sessions.Kill(h.caller.ID, created.ID); err != nil {
+					t.Fatalf("Kill: %v", err)
+				}
+
+				revived, err := h.sessions.Revive(h.caller.ID, created.ID)
+				testenv.Must(t, err)
+				if revived.AgentSessionID != id {
+					t.Fatalf("revived on conversation %q, want %q", revived.AgentSessionID, id)
+				}
+				launches := 1
+				if livePane {
+					launches = 2
+				}
+				pane := ""
+				for deadline := time.Now().Add(15 * time.Second); strings.Count(pane, id) < launches; time.Sleep(100 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("pane never showed launch %d:\n%s", launches, pane)
+					}
+					pane, err = h.driver.CapturePane(created.ID)
+					testenv.Must(t, err)
+				}
+				if resumed := strings.Contains(pane, "resumed"); resumed != saved {
+					t.Fatalf("resumed = %v, want %v; pane:\n%s", resumed, saved, pane)
+				}
+			})
+		}
 	}
 }

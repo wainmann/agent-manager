@@ -130,7 +130,10 @@ func RelaunchInPane(driver *tmux.Driver, st *store.Store, hookManager *hooks.Man
 		return store.Session{}, "", err
 	}
 	tool = tool.WithChoice(sess.Choice)
-	base := launch.ReviveCommand(tool, conversation)
+	base, err := launch.ReviveSession(st, sess, tool, conversation)
+	if err != nil {
+		return store.Session{}, "", err
+	}
 	launchedAt := time.Now()
 	profile, err := st.LaunchEnv(sess.Environment)
 	if err != nil {

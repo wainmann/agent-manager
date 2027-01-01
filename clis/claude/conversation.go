@@ -2,6 +2,8 @@ package claude
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
 
 	"github.com/YoanWai/agent-manager/internal/agentsession"
@@ -11,6 +13,16 @@ import (
 // conversation: unlike the pane, which Claude repaints in place and tmux
 // holds no history for, the transcript has the whole exchange.
 func transcriptPath(env agentsession.Env, cwd, sessionID string) (string, error) {
+	projects, err := projectsDir(env, cwd)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(projects, projectSlug(agentsession.ResolvePath(cwd)), sessionID+".jsonl"), nil
+}
+
+// projectsDir reads a relative CLAUDE_CONFIG_DIR from cwd, as a Claude started
+// there does.
+func projectsDir(env agentsession.Env, cwd string) (string, error) {
 	configDir := env.Get("CLAUDE_CONFIG_DIR")
 	if configDir == "" {
 		home, err := env.HomeDir()
@@ -19,7 +31,10 @@ func transcriptPath(env agentsession.Env, cwd, sessionID string) (string, error)
 		}
 		configDir = filepath.Join(home, ".claude")
 	}
-	return filepath.Join(configDir, "projects", projectSlug(agentsession.ResolvePath(cwd)), sessionID+".jsonl"), nil
+	if !filepath.IsAbs(configDir) {
+		configDir = filepath.Join(cwd, configDir)
+	}
+	return filepath.Join(configDir, "projects"), nil
 }
 
 // projectSlug names the per-directory folder Claude Code files a
@@ -84,4 +99,32 @@ func launchTranscriptPath(launch agentsession.Launch, id string) (string, error)
 
 func saved(id string, launch agentsession.Launch) (bool, error) {
 	return agentsession.FileSaved(transcriptPath(launch.Env, launch.Cwd, id))
+}
+
+// unsaved looks under every project, since `claude --resume` finds a
+// conversation from any directory and refuses only an id none of them holds.
+// A project that cannot be read is an error only when no other one holds it.
+func unsaved(id string, launch agentsession.Launch) (bool, error) {
+	projects, err := projectsDir(launch.Env, launch.Cwd)
+	if err != nil {
+		return false, err
+	}
+	dirs, err := os.ReadDir(projects)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	var unread error
+	for _, dir := range dirs {
+		if dir.Type().IsRegular() {
+			continue
+		}
+		saved, err := agentsession.FileSaved(filepath.Join(projects, dir.Name(), id+".jsonl"), nil)
+		if saved {
+			return false, nil
+		}
+		if unread == nil {
+			unread = err
+		}
+	}
+	return unread == nil, unread
 }

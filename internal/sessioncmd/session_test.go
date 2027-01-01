@@ -109,6 +109,15 @@ resume_by_id_command = "echo resumed {id}"
 session_store = "codex"
 default_status = "idle"
 
+# Launches under an id the manager mints, and looks for its conversations
+# where Claude Code keeps them.
+[clis.minter]
+command = "echo launched"
+session_id_flag = "--session-id"
+resume_by_id_command = "echo resumed {id}"
+unsaved = "claude"
+default_status = "idle"
+
 # Prints the variable the environment profile tests set.
 [clis.envshow]
 command = "echo launched env=[$AM_TEST_ENV]"
@@ -125,6 +134,7 @@ type standIn struct {
 	SessionReport string `toml:"session_report"`
 	MCP           string `toml:"mcp"`
 	Catalog       string `toml:"catalog"`
+	Unsaved       string `toml:"unsaved"`
 }
 
 func shippedCLI(t *testing.T, name string) config.CLI {
@@ -157,6 +167,7 @@ func testConfigLoader(t *testing.T, doc string) func() (config.Config, error) {
 		cli.Follow = shipped.CLIs[stand.SessionReport].Follow
 		cli.MCP = shipped.CLIs[stand.MCP].MCP
 		cli.Models = shipped.CLIs[stand.Catalog].Models
+		cli.Unsaved = shipped.CLIs[stand.Unsaved].Unsaved
 		cfg.CLIs[name] = cli
 	}
 	return func() (config.Config, error) { return cfg, nil }

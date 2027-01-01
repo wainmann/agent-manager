@@ -79,3 +79,54 @@ func TestSavedReadsTheHomeAndProfileTheLaunchSelects(t *testing.T) {
 		t.Errorf("conv-claude under %+v = %v %v, want saved", launch, saved, err)
 	}
 }
+
+func TestUnsavedLooksUnderEveryProject(t *testing.T) {
+	claudeDir := t.TempDir()
+	launch := agentsession.Launch{Cwd: t.TempDir(), Env: agentsession.Env{"CLAUDE_CONFIG_DIR": claudeDir}}
+	cli := clitest.Load(t, CLI)
+	if unsaved, err := cli.Unsaved("conv-claude", launch); err != nil || !unsaved {
+		t.Errorf("before any conversation = %v %v, want unsaved", unsaved, err)
+	}
+	testenv.WriteFile(t, filepath.Join(claudeDir, "projects", "another-folder", "conv-claude.jsonl"), "{}\n", time.Now())
+	testenv.WriteFile(t, filepath.Join(claudeDir, "projects", "stray-file"), "", time.Now())
+	if unsaved, err := cli.Unsaved("conv-claude", launch); err != nil || unsaved {
+		t.Errorf("saved under another folder = %v %v, want saved", unsaved, err)
+	}
+	if unsaved, err := cli.Unsaved("conv-missing", launch); err != nil || !unsaved {
+		t.Errorf("an id no project holds = %v %v, want unsaved", unsaved, err)
+	}
+}
+
+// The project named first cannot be read, and the conversation is in a later one.
+func TestUnsavedSearchesPastAProjectItCannotRead(t *testing.T) {
+	claudeDir := t.TempDir()
+	launch := agentsession.Launch{Cwd: t.TempDir(), Env: agentsession.Env{"CLAUDE_CONFIG_DIR": claudeDir}}
+	projects := filepath.Join(claudeDir, "projects")
+	testenv.WriteFile(t, filepath.Join(projects, "z-good", "conv-claude.jsonl"), "{}\n", time.Now())
+	file := filepath.Join(claudeDir, "a-file")
+	testenv.WriteFile(t, file, "", time.Now())
+	if err := os.Symlink(file, filepath.Join(projects, "a-bad")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	cli := clitest.Load(t, CLI)
+	if unsaved, err := cli.Unsaved("conv-claude", launch); err != nil || unsaved {
+		t.Errorf("saved past an unreadable project = %v %v, want saved", unsaved, err)
+	}
+	if unsaved, err := cli.Unsaved("conv-missing", launch); err == nil || unsaved {
+		t.Errorf("not found, with a project unread = %v %v, want the error", unsaved, err)
+	}
+}
+
+// Claude reads a relative CLAUDE_CONFIG_DIR from the directory it starts in,
+// which is not the manager's own.
+func TestARelativeConfigDirIsReadFromTheSessionsDirectory(t *testing.T) {
+	cwd := agentsession.ResolvePath(t.TempDir())
+	testenv.WriteFile(t, filepath.Join(cwd, "conf", "projects", projectSlug(cwd), "conv-claude.jsonl"), "{}\n", time.Now())
+	launch := agentsession.Launch{Cwd: cwd, Env: agentsession.Env{"CLAUDE_CONFIG_DIR": "conf"}}
+	if unsaved, err := clitest.Load(t, CLI).Unsaved("conv-claude", launch); err != nil || unsaved {
+		t.Errorf("Unsaved = %v %v, want saved", unsaved, err)
+	}
+	if saved, err := saved("conv-claude", launch); err != nil || !saved {
+		t.Errorf("saved = %v %v, want saved", saved, err)
+	}
+}

@@ -41,6 +41,10 @@ type Adapter struct {
 	// Saved reports whether the CLI holds a conversation, for one without
 	// Conversations or whose listing can leave it out.
 	Saved func(id string, launch agentsession.Launch) (bool, error)
+	// Unsaved reports whether the CLI holds a conversation in no directory at
+	// all, for one that saves nothing before the first prompt and then refuses
+	// to resume the id it was launched with.
+	Unsaved func(id string, launch agentsession.Launch) (bool, error)
 	// Follow reads which conversation a running agent is on, for a CLI that
 	// reports no switch itself.
 	Follow conversation.Follower

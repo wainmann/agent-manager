@@ -7,6 +7,7 @@ package launch
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -192,6 +193,26 @@ func ReviveCommand(tool config.CLI, agentSessionID string) string {
 		return tool.ReviveCommand
 	}
 	return tool.Command
+}
+
+// ReviveSession is ReviveCommand for conversation on sess's row. One its CLI
+// never saved cannot be resumed, so the CLI launches under that id again.
+func ReviveSession(st *store.Store, sess store.Session, tool config.CLI, conversation string) (string, error) {
+	if conversation == "" || tool.Unsaved == nil {
+		return ReviveCommand(tool, conversation), nil
+	}
+	started, err := Of(st, sess, tool)
+	if err != nil {
+		return "", err
+	}
+	unsaved, err := tool.Unsaved(conversation, started)
+	if err != nil {
+		return "", fmt.Errorf("cannot check conversation %s: %w", conversation, err)
+	}
+	if unsaved {
+		return tool.Command + " " + tool.SessionIDFlag + " " + tmux.ShellQuote(conversation), nil
+	}
+	return ReviveCommand(tool, conversation), nil
 }
 
 // Variables is the profile with the tool's own variables over it. Those carry

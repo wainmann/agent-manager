@@ -406,7 +406,11 @@ func (l *Lifecycle) revive(id string, pane PaneSize, reason, resume string) (Rel
 	}
 	chosen := sess
 	chosen.AgentSessionID = conversation
-	result, err := l.launchExisting(sess, tool, launch.ReviveCommand(tool, conversation), pane, degraded(chosen), override.id == "", reason, conversation, func(at time.Time) error {
+	base, err := launch.ReviveSession(l.runtime.Store, sess, tool, conversation)
+	if err != nil {
+		return RelaunchResult{}, err
+	}
+	result, err := l.launchExisting(sess, tool, base, pane, degraded(chosen), override.id == "", reason, conversation, func(at time.Time) error {
 		return l.runtime.Store.SetAgentLaunchedAt(sess.ID, at)
 	})
 	if err != nil {
