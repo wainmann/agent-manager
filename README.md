@@ -7,7 +7,7 @@
 
 <p align="center"><b>The fastest developer workflow for every AI coding agent.</b></p>
 
-<p align="center">agent manager is a local terminal app that connects to your existing subscriptions and tools.</p>
+<p align="center">agent manager is a local terminal app that connects to your existing subscriptions and tools. It runs 14 AI coding agent CLIs side by side in tmux.</p>
 
 <p align="center">
   English · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a>
@@ -42,7 +42,9 @@
 
 ![three agents spawned from the quick prompt bar, one each on Claude Code, Codex and Gemini CLI, tab picking the CLI each time, each new agent landing in the list](docs/demo.gif)
 
-Claude Code, Codex, OpenCode, Grok, Gemini CLI, Antigravity CLI, Pi, Command Code, Hermes Agent, Muse Code, Oh My Pi, Cursor CLI, Kiro CLI, and GitHub Copilot CLI run side by side. Each CLI runs in its own persistent tmux session.
+agent manager is a local terminal app that connects to your existing subscriptions and tools. It runs 14 AI coding agent CLIs side by side, including Claude Code, Codex, OpenCode, Gemini CLI, Cursor CLI and GitHub Copilot CLI, each in its own persistent tmux session. One list shows which agent is working, waiting or finished. You can answer an agent without attaching, give a session its own git worktree, and review diffs with line comments that go back to the agent. It is free and open source under Apache-2.0, for macOS, Linux and Windows.
+
+The 14 CLIs are Claude Code, Codex, OpenCode, Grok, Gemini CLI, Antigravity CLI, Pi, Command Code, Hermes Agent, Muse Code, Oh My Pi, Cursor CLI, Kiro CLI, and GitHub Copilot CLI.
 
 agent-manager is a thin layer over the CLIs you already have. Each session launches your own installed CLI as-is: your login, your subscription, your config files, your MCP servers, and every feature the CLI ships all carry over, exactly as they behave in a plain terminal.
 
