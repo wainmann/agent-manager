@@ -88,6 +88,8 @@ func TestComposerHoldsADraftThatEndsInALineBreak(t *testing.T) {
 			lowerBand,
 		}, 5, true},
 		{"gemini draft opening on a blank line", []string{band, " > ", "   second line", "", lowerBand}, 3, true},
+		{"gemini trimmed marker above a draft", []string{band, " >", "   second line", lowerBand}, 2, true},
+		{"gemini trimmed marker alone", []string{band, " >", "", lowerBand}, 2, false},
 		{"gemini blank line inside a draft", []string{band, " > first line", "", "   third line", lowerBand}, 3, true},
 		{"gemini empty composer", []string{band, " > ", "", lowerBand}, 2, false},
 	}

@@ -213,8 +213,8 @@ func (s *Sessions) send(targetID, message string, resolveSender func(*runtime) (
 	if err != nil {
 		return SendResult{}, err
 	}
-	// Answering is the acknowledgement: whatever this session was sent by
-	// the agent it is now writing to has plainly been read.
+	// A reply acknowledges confirmed deliveries from that sender.
+	// Keep its time even if a submit hook is still checking the prompt.
 	if sender.ID != "" {
 		if err := runtime.store.MarkRead(sender.ID, target.ID, now); err != nil {
 			return SendResult{}, err
@@ -265,14 +265,14 @@ func (s *Sessions) MessageStatus(sessionID string, messageID int64) (MessageStat
 	case !msg.DroppedAt.IsZero():
 		state.State = "dropped"
 		state.Reason = "Agent Manager could not type it into the pane, and never retries a message; send it again"
-	case !msg.ReadAt.IsZero():
-		state.State = "answered"
-		state.DeliveredAt = msg.DeliveredAt.Format(time.RFC3339)
-	// A submitted message is stamped delivered too, for a manager from
-	// before that state, so it is read before the delivery.
+	// A reply may be about an earlier message. The hook must still
+	// confirm the turn before this one can read as answered.
 	case !msg.SubmittedAt.IsZero():
 		state.State = "submitted"
 		state.Reason = "Agent Manager typed it into the prompt and pressed Enter, and the session has not reported a turn on it yet. A hook there can still turn it away. It reads delivered once the session reports that turn, and unsubmitted if the session comes to rest without one"
+	case !msg.ReadAt.IsZero():
+		state.State = "answered"
+		state.DeliveredAt = msg.DeliveredAt.Format(time.RFC3339)
 	case !msg.DeliveredAt.IsZero():
 		state.State = "delivered"
 		state.DeliveredAt = msg.DeliveredAt.Format(time.RFC3339)

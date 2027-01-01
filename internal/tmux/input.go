@@ -51,18 +51,18 @@ func (d *Driver) SendTextContext(ctx context.Context, id, text string) (SendResu
 	return d.SubmitTextContext(ctx, id, text, nil)
 }
 
-// ErrUnsubmitted reports a paste still sitting in the composer after every
-// Enter SubmitTextContext pressed for it.
-var ErrUnsubmitted = errors.New("the pasted text is still in the composer after Enter")
+// ErrUnsubmitted means the paste reached the pane but its submission
+// could not be confirmed. The composer may already hold another draft.
+var ErrUnsubmitted = errors.New("could not confirm submission of the pasted text")
 
 // SubmitTextContext is SendTextContext for a caller that can read the
-// session's composer: drafted reports whether it holds text, and must report
-// false before the paste. A composer it cannot read proves no submit, so its
+// session's composer: drafted returns the draft it shows, and must return
+// "" before the paste. A composer it cannot read proves no submit, so its
 // error is returned rather than taken for an empty composer. A tool may draw
 // the paste as a collapsed placeholder rather than its text, and may swallow
 // the Enter after it, so the composer filling is taken as the echo and the
 // composer emptying as the submit.
-func (d *Driver) SubmitTextContext(ctx context.Context, id, text string, drafted func() (bool, error)) (SendResult, error) {
+func (d *Driver) SubmitTextContext(ctx context.Context, id, text string, drafted func() (string, error)) (SendResult, error) {
 	target := PaneTarget(id)
 	release, err := enterPaneSendGate(ctx, d.socket, target)
 	if err != nil {
@@ -181,7 +181,7 @@ const (
 // writes reach one pty, and a pane too busy to read between them takes the
 // carriage return as part of the bracketed paste rather than as a submit,
 // stranding the message in the composer.
-func (d *Driver) pasteAndEnterContext(ctx context.Context, id, text string, drafted func() (bool, error)) (SendResult, error) {
+func (d *Driver) pasteAndEnterContext(ctx context.Context, id, text string, drafted func() (string, error)) (SendResult, error) {
 	target := PaneTarget(id)
 	before, baseline := d.capturePlainContext(ctx, target)
 	if err := ctx.Err(); err != nil {
@@ -201,6 +201,15 @@ func (d *Driver) pasteAndEnterContext(ctx context.Context, id, text string, draf
 	if err != nil {
 		return result, err
 	}
+	var pasted string
+	var unread error
+	if drafted != nil {
+		wait := draftWait
+		if deadline, ok := ctx.Deadline(); ok {
+			wait = min(wait, time.Until(deadline)/2)
+		}
+		pasted, unread = draftWithin(wait, drafted)
+	}
 	_, err = d.runContextStarted(ctx, func() { result.Phase = SendPhaseSubmitStarted }, "send-keys", "-t", target, "Enter")
 	if err != nil {
 		return result, err
@@ -209,16 +218,46 @@ func (d *Driver) pasteAndEnterContext(ctx context.Context, id, text string, draf
 	if drafted == nil {
 		return result, nil
 	}
-	return result, d.confirmSubmit(ctx, target, drafted)
+	if err := d.confirmSubmit(ctx, target, pasted, drafted); err != nil {
+		return result, errors.Join(err, unread)
+	}
+	return result, nil
 }
 
-// confirmSubmit presses Enter again while the composer still holds the
-// paste, a bounded number of times, and reports a paste no Enter submitted.
-func (d *Driver) confirmSubmit(ctx context.Context, target string, drafted func() (bool, error)) error {
+// draftWait bounds the read of the composer before the first Enter. Only a
+// retry depends on that read, so a stalled one must not hold the Enter back.
+const draftWait = time.Second
+
+func draftWithin(wait time.Duration, drafted func() (string, error)) (string, error) {
+	type read struct {
+		draft string
+		err   error
+	}
+	done := make(chan read, 1)
+	go func() {
+		draft, err := drafted()
+		done <- read{draft, err}
+	}()
+	select {
+	case r := <-done:
+		return r.draft, r.err
+	case <-time.After(wait):
+		return "", fmt.Errorf("the composer was not read within %s before Enter", wait)
+	}
+}
+
+// confirmSubmit presses Enter again while the composer still shows pasted,
+// the draft the first Enter was pressed on, a bounded number of times. The
+// composer can empty and fill with the user's next draft between two reads,
+// so any other text there gets no Enter.
+func (d *Driver) confirmSubmit(ctx context.Context, target, pasted string, drafted func() (string, error)) error {
 	for try := 1; ; try++ {
-		cleared, err := d.composerCleared(ctx, target, drafted)
-		if err != nil || cleared {
+		draft, err := d.remainingDraft(ctx, target, drafted)
+		if err != nil || draft == "" {
 			return err
+		}
+		if draft != pasted {
+			return fmt.Errorf("%w: the draft changed after Enter", ErrUnsubmitted)
 		}
 		if try == submitTries {
 			return ErrUnsubmitted
@@ -229,45 +268,46 @@ func (d *Driver) confirmSubmit(ctx context.Context, target string, drafted func(
 	}
 }
 
-// composerCleared waits for the composer to empty. Every redraw restarts
-// the wait: an agent that took the Enter can draw its turn starting before
-// it clears the composer, and an Enter pressed then lands on the empty
-// prompt that follows. A pane it cannot capture could be redrawing, so its
-// error is returned rather than taken for a still pane.
-func (d *Driver) composerCleared(ctx context.Context, target string, drafted func() (bool, error)) (bool, error) {
+// remainingDraft waits for the composer to empty and returns "" once it
+// has, or the draft it still holds. Every redraw restarts the wait: an
+// agent that took the Enter can draw its turn starting before it clears the
+// composer, and an Enter pressed then lands on the empty prompt that
+// follows. A pane it cannot capture could be redrawing, so its error is
+// returned rather than taken for a still pane.
+func (d *Driver) remainingDraft(ctx context.Context, target string, drafted func() (string, error)) (string, error) {
 	now := time.Now()
 	deadline, last := now.Add(submitWait), now.Add(submitCap)
 	pane, err := d.capturePlainContext(ctx, target)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	// psmux reports the caret on the row a tool is still painting, which can
 	// read as an empty composer for one frame, so an empty read must hold
 	// for a second poll.
 	emptied := false
 	for {
-		typed, err := drafted()
+		draft, err := drafted()
 		if err != nil {
-			return false, err
+			return "", err
 		}
-		if !typed && emptied {
-			return true, nil
+		if draft == "" && emptied {
+			return "", nil
 		}
-		emptied = !typed
+		emptied = draft == ""
 		now = time.Now()
 		if !emptied && (now.After(deadline) || now.After(last)) {
-			return false, nil
+			return draft, nil
 		}
 		timer := time.NewTimer(echoPoll)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return false, ctx.Err()
+			return "", ctx.Err()
 		case <-timer.C:
 		}
 		next, err := d.capturePlainContext(ctx, target)
 		if err != nil {
-			return false, err
+			return "", err
 		}
 		if next != pane {
 			pane, deadline = next, time.Now().Add(submitWait)
@@ -279,7 +319,7 @@ func (d *Driver) composerCleared(ctx context.Context, target string, drafted fun
 // not at all, is released at the cap and submits the way it did before,
 // unless the caller can see its composer fill. A composer read that fails
 // here only costs the early release; confirmSubmit is what reports it.
-func (d *Driver) awaitPasteEchoContext(ctx context.Context, target, before, text string, drafted func() (bool, error)) error {
+func (d *Driver) awaitPasteEchoContext(ctx context.Context, target, before, text string, drafted func() (string, error)) error {
 	opening := MessageOpening(text)
 	if opening == "" {
 		return nil
@@ -293,7 +333,7 @@ func (d *Driver) awaitPasteEchoContext(ctx context.Context, target, before, text
 			return ctx.Err()
 		}
 		if drafted != nil {
-			if typed, err := drafted(); err == nil && typed {
+			if draft, err := drafted(); err == nil && draft != "" {
 				return nil
 			}
 		}

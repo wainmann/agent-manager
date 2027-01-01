@@ -4,8 +4,10 @@
 # it, and the Enter that follows submits it. Ctrl+U clears the composer.
 # Each frame reaches the pane in one write with its caret, as a TUI writes
 # a frame, so no capture reads a frame with the caret of the one before.
-# usage: sh replay-composer.sh FRAMES START
+# The first IGNORED Enters after a paste change nothing.
+# usage: sh replay-composer.sh FRAMES START [IGNORED]
 frames=$1
+ignored=${3:-0}
 drawn=$(mktemp)
 trap 'rm -f "$drawn"' EXIT
 show() {
@@ -41,6 +43,10 @@ while :; do
 		case $key in
 		13)
 			[ "$pasted" = 1 ] || continue
+			if [ "$ignored" -gt 0 ]; then
+				ignored=$((ignored - 1))
+				continue
+			fi
 			pasted=0
 			show composer-empty
 			;;

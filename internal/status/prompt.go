@@ -2,6 +2,7 @@ package status
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -31,6 +32,41 @@ func ComposerHoldsDraft(engine *Engine, tool, styled string, caretY int) bool {
 	pane := newComposerPane(engine, tool, styled)
 	_, drafted := pane.composer(caretY)
 	return drafted
+}
+
+// ComposerDraft is the composer's rows while it holds a draft, and "" while
+// it holds none. They run from its top past the caret to the next blank or
+// chrome row, or to the caret for a tool without a chrome_line, so the
+// footer can change between two equal reads. cursor and command-code park
+// the caret below their footer, which leaves the first such row under the
+// marker as the end. A line break at the end is left out: gemini and hermes
+// read an Enter right after a paste as one.
+func ComposerDraft(engine *Engine, tool, styled string, caretY int) string {
+	pane := newComposerPane(engine, tool, styled)
+	top, drafted := pane.composer(caretY)
+	if !drafted {
+		return ""
+	}
+	for top > 0 && pane.runsOnFrom(top-1) {
+		top--
+	}
+	end := min(caretY, len(pane.rows)-1) + 1
+	if blankRows(pane.rows[end-1:]) {
+		end = top + 1
+	}
+	chrome := engine.tools[tool].chromeLine
+	for chrome != nil && end < len(pane.rows) && pane.text(end) != "" {
+		// opencode draws its marker on every row, and as chrome.
+		if chrome.MatchString(pane.rows[end]) && !pane.runsOnFrom(end) {
+			break
+		}
+		end++
+	}
+	rows := slices.Clone(pane.rows[top:end])
+	for i := range rows {
+		rows[i] = strings.TrimRightFunc(rows[i], unicode.IsSpace)
+	}
+	return strings.TrimRight(strings.Join(rows, "\n"), "\n")
 }
 
 // WithoutComposerHint is a captured pane as plain text, less the hint its
@@ -114,7 +150,14 @@ func (p *composerPane) composer(caretY int) (int, bool) {
 	drafted := false
 	for y := caretY; y >= 0; y-- {
 		row := rows[y]
-		if _, ok := engine.InputPrefix(tool, row); ok {
+		_, marker := engine.InputPrefix(tool, row)
+		// tmux trims the space after the marker of a draft that opens on a
+		// blank line, so the marker only matches with it put back.
+		if !marker && drafted && strings.TrimSpace(row) != "" {
+			prefix, ok := engine.InputPrefix(tool, row+" ")
+			marker = ok && prefix == row+" "
+		}
+		if marker {
 			if parked && !footer {
 				return -1, false
 			}
@@ -184,14 +227,14 @@ func (p *composerPane) holdsDraft(y int) bool {
 // line of that draft reads as an empty composer on its own. The row that
 // bounds the composer (pi's rule) is not draft text.
 func (p *composerPane) continuesADraft(y int) bool {
-	if y == 0 {
-		return false
-	}
-	above := p.rows[y-1]
-	if _, ok := p.engine.InputPrefix(p.tool, above); !ok || p.engine.MatchesActivityCutoff(p.tool, above) {
-		return false
-	}
-	return p.holdsDraft(y - 1)
+	return y > 0 && p.runsOnFrom(y-1) && p.holdsDraft(y-1)
+}
+
+// runsOnFrom reports that row y belongs to the composer whose marker is on
+// the row under it too.
+func (p *composerPane) runsOnFrom(y int) bool {
+	_, ok := p.engine.InputPrefix(p.tool, p.rows[y])
+	return ok && !p.engine.MatchesActivityCutoff(p.tool, p.rows[y])
 }
 
 // mutedBetween reports whether every visible cell of row y from column

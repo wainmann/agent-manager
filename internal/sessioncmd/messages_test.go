@@ -176,6 +176,39 @@ func TestASenderSeesItsMessageDeliveredThenAnswered(t *testing.T) {
 	}
 }
 
+func TestAReplyOnlyAcknowledgesAConfirmedDelivery(t *testing.T) {
+	for _, confirm := range []bool{false, true} {
+		h := newSessionHarness(t)
+		worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"})
+		testenv.Must(t, err)
+		sent, err := h.sessions.Send(h.caller.ID, worker.ID, "run the tests")
+		testenv.Must(t, err)
+		id := sent.MessageID
+		if claimed, err := h.store.ClaimMessage(id, time.Now()); err != nil || !claimed {
+			t.Fatalf("claim: %v, %v", claimed, err)
+		}
+		testenv.Must(t, h.store.MarkSubmitted(id, time.Now()))
+		_, err = h.sessions.Send(worker.ID, h.caller.ID, "a reply to the previous task")
+		testenv.Must(t, err)
+		check := func(want string) {
+			t.Helper()
+			state, err := h.sessions.MessageStatus(h.caller.ID, id)
+			testenv.Must(t, err)
+			if state.State != want {
+				t.Errorf("receipt = %s, want %s", state.State, want)
+			}
+		}
+		check("submitted")
+		if confirm {
+			testenv.Must(t, h.store.ConfirmSubmitted(id))
+			check("answered")
+		} else {
+			testenv.Must(t, h.store.RetireSubmitted(id, time.Now()))
+			check("unsubmitted")
+		}
+	}
+}
+
 // A message the manager could not type is retired so nothing retypes it,
 // which leaves it looking exactly like a delivered one in the queue. The
 // sender has no other way to find out it never landed.

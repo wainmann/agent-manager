@@ -261,6 +261,9 @@ func buildModel(t *testing.T) *harness {
 		for _, start := range []string{"composer-empty", "composer-draft-start"} {
 			cfg.CLIs[frames.replay(start)] = replayComposer(t, frames, start)
 		}
+		dropsEnter := replayComposer(t, frames, "composer-empty")
+		dropsEnter.Command += " 1"
+		cfg.CLIs[frames.replay("drops-enter")] = dropsEnter
 	}
 	for _, start := range []string{"composer-empty-no-color", "composer-draft-start-no-color"} {
 		cfg.CLIs[claudeNoColor.replay(start)] = replayComposer(t, claudeNoColor, start)

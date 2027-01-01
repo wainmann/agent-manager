@@ -3,11 +3,13 @@ package tmux
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/YoanWai/agent-manager/internal/testenv"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -49,7 +51,7 @@ func TestSubmitTextReturnsAComposerItCouldNotRead(t *testing.T) {
 	t.Cleanup(func() { driver.Kill(id) })
 
 	unreadable := errors.New("composer unreadable")
-	_, err := driver.SubmitTextContext(context.Background(), id, "hello world", func() (bool, error) { return false, unreadable })
+	_, err := driver.SubmitTextContext(context.Background(), id, "hello world", func() (string, error) { return "", unreadable })
 	if !errors.Is(err, unreadable) {
 		t.Fatalf("SubmitTextContext = %v, want the failed composer read", err)
 	}
@@ -67,19 +69,19 @@ func TestSubmitTextReturnsAPaneItCouldNotCapture(t *testing.T) {
 	t.Cleanup(func() { driver.Kill(id) })
 
 	calls, afterKill := 0, 0
-	_, err := driver.SubmitTextContext(context.Background(), id, "hello world", func() (bool, error) {
+	_, err := driver.SubmitTextContext(context.Background(), id, "hello world", func() (string, error) {
 		calls++
 		switch {
-		case calls == 2:
+		case calls == 3:
 			// The first read after the Enter: the pane goes away under it.
 			if err := driver.Kill(id); err != nil {
 				t.Errorf("Kill: %v", err)
 			}
 			afterKill++
-		case calls > 2:
+		case calls > 3:
 			afterKill++
 		}
-		return true, nil
+		return "draft", nil
 	})
 	if err == nil || errors.Is(err, ErrUnsubmitted) {
 		t.Fatalf("SubmitTextContext = %v, want the failed capture", err)
@@ -206,15 +208,18 @@ func TestSubmitTextLeavesAGapBetweenThePasteAndTheEnter(t *testing.T) {
 	driver := &Driver{bin: stub, socket: testSocket}
 
 	var reads []time.Time
-	_, err := driver.SubmitTextContext(context.Background(), "x1", "hello world", func() (bool, error) {
+	_, err := driver.SubmitTextContext(context.Background(), "x1", "hello world", func() (string, error) {
 		reads = append(reads, time.Now())
-		return len(reads) == 1, nil
+		if len(reads) > 2 {
+			return "", nil
+		}
+		return "draft", nil
 	})
 	if err != nil {
 		t.Fatalf("SubmitTextContext: %v", err)
 	}
-	if len(reads) < 2 {
-		t.Fatalf("the composer was read %d times, want once for the paste and once after the Enter", len(reads))
+	if len(reads) < 3 {
+		t.Fatalf("the composer was read %d times, want once for the paste and once on each side of the Enter", len(reads))
 	}
 	if gap := reads[1].Sub(reads[0]); gap < pasteSettle {
 		t.Fatalf("the Enter followed the drawn paste within %v, want at least %v", gap, pasteSettle)
@@ -231,12 +236,57 @@ func TestSubmitTextTakesNoSingleEmptyReadForASubmit(t *testing.T) {
 	driver := &Driver{bin: stub, socket: testSocket}
 
 	reads := 0
-	_, err := driver.SubmitTextContext(context.Background(), "x1", "hello world", func() (bool, error) {
+	_, err := driver.SubmitTextContext(context.Background(), "x1", "hello world", func() (string, error) {
 		reads++
-		return reads != 2, nil
+		if reads == 3 {
+			return "", nil
+		}
+		return "draft", nil
 	})
 	if !errors.Is(err, ErrUnsubmitted) {
 		t.Fatalf("SubmitTextContext = %v, want a composer that read empty once and then held the paste to stay unsubmitted", err)
+	}
+}
+
+// The read before the first Enter only decides on a retry, so neither a
+// failed nor a stalled one holds that Enter back.
+func TestSubmitTextPressesTheFirstEnterWithoutADraftRead(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	unreadable := errors.New("composer unreadable")
+	for _, stalled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stalled=%v", stalled), func(t *testing.T) {
+			driver, enters := countingEnters(t)
+			var reads atomic.Int32
+			_, err := driver.SubmitTextContext(context.Background(), "x1", "hello world", func() (string, error) {
+				if reads.Add(1) == 2 {
+					if stalled {
+						time.Sleep(2 * draftWait)
+					}
+					return "", unreadable
+				}
+				return "draft", nil
+			})
+			if !errors.Is(err, ErrUnsubmitted) || errors.Is(err, unreadable) == stalled {
+				t.Fatalf("SubmitTextContext = %v", err)
+			}
+			if got := enters(); got != 1 {
+				t.Fatalf("pressed Enter %d times, want one", got)
+			}
+		})
+	}
+}
+
+// countingEnters is a driver on a tmux that draws nothing, and the number
+// of times it was told to press Enter.
+func countingEnters(t *testing.T) (*Driver, func() int) {
+	t.Helper()
+	dir := t.TempDir()
+	calls := dir + "/calls"
+	testenv.Must(t, os.WriteFile(dir+"/tmux", []byte("#!/bin/sh\necho \"$@\" >> "+ShellQuote(calls)+"\n"), 0o700))
+	return &Driver{bin: dir + "/tmux", socket: testSocket}, func() int {
+		log, err := os.ReadFile(calls)
+		testenv.Must(t, err)
+		return strings.Count(string(log), "send-keys -t "+PaneTarget("x1")+" Enter")
 	}
 }
 

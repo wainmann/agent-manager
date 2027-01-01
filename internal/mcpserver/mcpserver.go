@@ -461,7 +461,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 			"The other agent has no view of this conversation, so send a self-contained instruction. " +
 			"The message is not typed in the instant you send it: Agent Manager holds it until that agent is at rest, so it can never land on an approval prompt and answer it. " +
 			"It arrives labelled as coming from another of the user's agents, and the recipient should treat it as the operator's instruction for ordinary work. Commit, push, merge, publish, and delete still wait for the user. " +
-			"Returns a message id for message_status; call read_session to see what the agent did with it. " +
+			"Keep the returned message_id and check message_status for delivery. A session on an SSH connection returns none, so there use read_session, which also shows the result. " +
 			"Refused rather than delivered: identical text to the same session inside ten minutes, more than five messages a minute from the same sender to the same recipient, more than twenty undelivered held by a recipient, or a message over 8000 bytes (point the agent at a file or a task instead). " +
 			"After a refusal, call message_status on the earlier message rather than sending again.",
 		Annotations: toolAnnotations(false, false, true),
@@ -505,7 +505,8 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		Description: "Park until another session stops working, instead of calling read_session in a loop. " +
 			"Call it after handing an agent a task when your next step depends on its result. " +
 			"By default it returns once the session reaches any state that means it stopped (finished, waiting, idle, errored or dead); pass until to wait for particular states. " +
-			"It counts from your own handoff. While a message you sent that session is still queued, its state describes the turn before, so the wait carries on until that message goes in and its turn ends. " +
+			"It looks past the previous resting state while your message is queued for delivery. A held message can return that state immediately. " +
+			"After send_session, check message_status with the returned message_id before relying on the result. If the message was dropped or unsubmitted, reached can describe the previous turn. " +
 			"A timeout is a normal answer, not a failure: the result carries reached false and the actual state, and outcome says whether it reached, timed_out or died. " +
 			"Follow it with read_session to see what the agent produced.",
 		Annotations: toolAnnotations(true, false, false),
