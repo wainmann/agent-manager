@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.wainmann/agent-manager",
+  "title": "agent-manager",
+  "description": "Spawn, message, wait on and review AI coding agents running in tmux sessions.",
+  "websiteUrl": "https://agent-manager.dev",
+  "repository": {
+    "url": "https://github.com/wainmann/agent-manager",
+    "source": "github"
+  },
+  "version": "0.51.0",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/wainmann/agent-manager:0.51.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
