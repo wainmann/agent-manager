@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uistartup "github.com/YoanWai/agent-manager/internal/ui/startup"
@@ -25,6 +27,13 @@ func (m *Model) routeStartupMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 type startupRoot struct{ *Model }
 
 func (h startupRoot) LoaderNeeded() bool { return h.env.colorStartup.active || h.needsLoaderTick() }
+
+func (h startupRoot) TickInterval() time.Duration {
+	if h.env.colorStartup.active || h.needsFastLoader() {
+		return uistartup.LoaderInterval
+	}
+	return uistartup.WorkingInterval
+}
 
 func (m *Model) startStartupTick() tea.Cmd { return m.startup.StartTick(startupRoot{m}) }
 

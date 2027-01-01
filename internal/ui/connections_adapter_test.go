@@ -1046,6 +1046,47 @@ func TestPollRefreshesEachHostOnceAtATimeOffTheUpdatePath(t *testing.T) {
 	}
 }
 
+// A remote refresh that brings a working row into the list starts the dot's
+// tick, as a local refresh does; the tick is what turns the dot.
+func TestRemoteRefreshStartsTheWorkingTick(t *testing.T) {
+	fake := &fakeSSH{}
+	m := listedModel(t, fake)
+	m.startup.Animating = false
+	snapshot := boxSnapshot()
+	snapshot.Sessions[0].Status = "working"
+	fake.snapshot = snapshot
+
+	updated, cmd, ok := m.routeConnectionMsg(m.ssh.PollHost("box")())
+	if !ok {
+		t.Fatal("the remote refresh went unrouted")
+	}
+	*m = *updated.(*Model)
+	if !m.startup.Animating {
+		t.Fatal("a working row from a remote host did not start the tick")
+	}
+	if cmd == nil {
+		t.Fatal("the remote refresh returned no command carrying the tick")
+	}
+	phase := m.startup.LoadPhase
+	deliver := func(msg tea.Msg) {
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, queued := range batch {
+				if qmsg := queued(); qmsg != nil {
+					m.applyTestMsg(t, qmsg)
+				}
+			}
+			return
+		}
+		if msg != nil {
+			m.applyTestMsg(t, msg)
+		}
+	}
+	deliver(cmd())
+	if m.startup.LoadPhase == phase {
+		t.Fatal("the tick the refresh started did not advance the loader phase")
+	}
+}
+
 func TestOfflineHostKeepsItsLastRows(t *testing.T) {
 	fake := &fakeSSH{}
 	m := connectedModel(t, fake)

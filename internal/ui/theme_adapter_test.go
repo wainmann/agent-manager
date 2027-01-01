@@ -202,6 +202,7 @@ func TestGlyphModesCoverEveryBuiltinTool(t *testing.T) {
 				t.Fatalf("dead mark = %q, want %q distinct from errored", got, deadMark)
 			}
 			marks := append([]string(nil), g.StartupFrames...)
+			marks = append(marks, g.WorkingFrames...)
 			fields := reflect.ValueOf(g)
 			for i := 0; i < fields.NumField(); i++ {
 				if field := fields.Field(i); field.Kind() == reflect.String {
@@ -227,6 +228,8 @@ func TestGlyphModesCoverEveryBuiltinTool(t *testing.T) {
 							want = g.StartupFrames[phase%len(g.StartupFrames)]
 						} else if cfg.IsTool(toolName) && state != status.Errored && state != status.Dead {
 							want = g.ShellGlyph
+						} else if state == status.Working {
+							want = g.WorkingFrames[phase%len(g.WorkingFrames)]
 						}
 						if got := ansi.Strip(m.sessionGlyph(sess)); got != want {
 							t.Errorf("%s %s phase %d: got %q, want %q", toolName, state, phase, got, want)

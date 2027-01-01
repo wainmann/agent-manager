@@ -119,7 +119,7 @@ func TestPortableGlyphsPreserveUserTextAndSpinnerGeometry(t *testing.T) {
 			g := presentation.GlyphsFor(mode)
 			working := treeRow{kind: SessionRow, sess: Session{ID: "one", Name: text, Status: "working", Queued: 12}}
 			r := renderer{model: Model{rows: []treeRow{working}}, ctx: RenderContext{GlyphMode: mode, Width: width, Theme: palette}, palette: newPalette(palette), frame: Frame{Handles: map[string]int{}}}
-			if head := strings.TrimSpace(ansi.Strip(r.entryRowLines(working, 0, "")[0].Text)); !strings.HasPrefix(head, g.WorkingGlyph+" "+g.ReorderGrip+" ") {
+			if head := strings.TrimSpace(ansi.Strip(r.entryRowLines(working, 0, "")[0].Text)); !strings.HasPrefix(head, g.WorkingFrame(r.ctx.LoaderPhase)+" "+g.ReorderGrip+" ") {
 				t.Fatalf("%s/%s row lost its state mark or handle: %q", palette.Name, mode, head)
 			}
 			for _, comfortable := range []bool{false, true} {
@@ -131,7 +131,7 @@ func TestPortableGlyphsPreserveUserTextAndSpinnerGeometry(t *testing.T) {
 				}
 				nameX, handleX := -1, -1
 				for phase := 0; phase < len(g.StartupFrames)*3; phase++ {
-					r.ctx.StartupPhase = phase
+					r.ctx.LoaderPhase = phase
 					lines := r.entryRowLines(row, 0, "")
 					for i, text := range want {
 						if !strings.Contains(ansi.Strip(lines[i].Text), text) {
@@ -214,6 +214,29 @@ func TestSessionStatusMarks(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// Every frame a working dot turns through must still read as working: no
+// frame may be another state's mark, or a row caught mid-turn would read as
+// that state.
+func TestWorkingFramesReadAsWorking(t *testing.T) {
+	states := []string{"starting", "waiting", "finished", "errored", "dead", "idle"}
+	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced, presentation.GlyphModeNerd} {
+		g := presentation.GlyphsFor(mode)
+		if len(g.WorkingFrames) == 0 {
+			t.Fatalf("%s working frames empty", mode)
+		}
+		for phase, frame := range g.WorkingFrames {
+			if ansi.StringWidth(frame) != 1 {
+				t.Errorf("%s working frame %d = %q, want one cell", mode, phase, frame)
+			}
+			for _, state := range states {
+				if frame == g.StatusGlyph(state) {
+					t.Errorf("%s working frame %d %q is the %s mark", mode, phase, frame, state)
+				}
+			}
 		}
 	}
 }

@@ -135,13 +135,15 @@ var (
 )
 
 // routeConnectionMsg hands a routed connection result to the package, and
-// the card's own answer to this machine.
+// the card's own answer to this machine. The tick starts alongside a result,
+// as it does after a local refresh, because a remote refresh can bring in a
+// working row whose dot has to turn.
 func (m *Model) routeConnectionMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	if save, ok := uilink.Route(msg); ok {
 		return routed(m, m.handleConnectionDialog(save))
 	}
 	if cmd, ok := m.ssh.Route(linkRoot{m}, msg); ok {
-		return routed(m, cmd)
+		return routed(m, tea.Batch(cmd, m.startStartupTick()))
 	}
 	return nil, nil, false
 }

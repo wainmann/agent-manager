@@ -64,7 +64,7 @@ type RenderContext struct {
 	MouseDisabled   bool
 	Focused         bool
 	EnterFocuses    bool
-	StartupPhase    int
+	LoaderPhase     int
 	CursorMarker    string
 	Rename          Rename
 	Foot            []Line

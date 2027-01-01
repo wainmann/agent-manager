@@ -137,6 +137,13 @@ func (m *Model) reviewNeedsLoader() bool {
 }
 
 func (m *Model) needsLoaderTick() bool {
+	return m.needsFastLoader() || m.rail.HasStatus(status.Working)
+}
+
+// needsFastLoader reports whether something moving earns the startup frame
+// time. A working row's dot alone does not: it turns at the slower working
+// rate, so a long list of them never repaints the whole frame at 80ms.
+func (m *Model) needsFastLoader() bool {
 	return m.startup.Booting || m.rail.HasStatus(status.Starting) || m.reviewNeedsLoader() || m.rail.HasWorkingLoader() || len(m.ledger.lifecycle.Pending) > 0 || len(m.remoteLifecycleJobs()) > 0
 }
 

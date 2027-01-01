@@ -35,6 +35,23 @@ var advancedStartupFrames = [...]string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴"
 
 var nerdStartupFrames = [...]string{"\uEE06", "\uEE07", "\uEE08", "\uEE09", "\uEE0A", "\uEE0B"}
 
+// Working frames turn a working row's dot. Every frame still reads as
+// "working" on its own, so a single unpainted frame never looks like another
+// state; the basic set pulses the asterisk between dot sizes.
+var workingFrames = [...]string{"*", "o", "O", "o"}
+
+// The advanced set is a half-lit circle turning clockwise, which reads as
+// working at any phase the tick happens to catch.
+var advancedWorkingFrames = [...]string{"◐", "◓", "◑", "◒"}
+
+// The nerd set fills a pie slice by slice; it stops short of the full circle
+// so no frame looks finished.
+var nerdWorkingFrames = [...]string{"\U000F0A9E", "\U000F0A9F", "\U000F0AA0", "\U000F0AA1", "\U000F0AA2", "\U000F0AA3", "\U000F0AA4"}
+
+func (g GlyphSet) WorkingFrame(phase int) string {
+	return g.WorkingFrames[phase%len(g.WorkingFrames)]
+}
+
 func (g GlyphSet) StatusGlyph(s string) string {
 	switch s {
 	case "working":
@@ -67,6 +84,9 @@ type GlyphSet struct {
 	HeadsUpGlyph, TipGlyph, FeatureGlyph, FixGlyph, OtherGlyph, StartedGlyph, PeopleGlyph                    string
 	SectionBarGlyph, UnreadGlyph, HighlightGlyph                                                             string
 	StartupFrames                                                                                            []string
+	// WorkingFrames turn a working row's dot; frame 0 is the still mark when
+	// nothing is animating.
+	WorkingFrames []string
 }
 
 func GlyphsFor(mode GlyphMode) GlyphSet {
@@ -84,6 +104,7 @@ func GlyphsFor(mode GlyphMode) GlyphSet {
 			HeadsUpGlyph: "▲", TipGlyph: "✧", FeatureGlyph: "✚", FixGlyph: "●", OtherGlyph: "◌", StartedGlyph: "◇", PeopleGlyph: "♥",
 			SectionBarGlyph: "▍", UnreadGlyph: "●", HighlightGlyph: "◆",
 			StartupFrames: advancedStartupFrames[:],
+			WorkingFrames: advancedWorkingFrames[:],
 		}
 		if mode == GlyphModeNerd {
 			set.useNerdIcons()
@@ -101,7 +122,7 @@ func GlyphsFor(mode GlyphMode) GlyphSet {
 		FeedGlyph: "i", UpdateGlyph: "^", DownloadGlyph: "v", RefreshGlyph: "R",
 		WarningGlyph: "!", CardErrorGlyph: "x", DiffErrorGlyph: "x", DiffCleanGlyph: "+", DiffDoneGlyph: "+", DiffPendingGlyph: ".",
 		WorktreeGlyph: branchGlyph, AfterTurnArchiveGlyph: "A", AfterTurnKillGlyph: "K",
-		ShellGlyph: ">", LoaderHead: "*", LoaderTail: ":", LoaderRest: ".", StartupFrames: startupFrames[:],
+		ShellGlyph: ">", LoaderHead: "*", LoaderTail: ":", LoaderRest: ".", StartupFrames: startupFrames[:], WorkingFrames: workingFrames[:],
 		HeadsUpGlyph: "!", TipGlyph: "?", FeatureGlyph: "+", FixGlyph: "*", OtherGlyph: "-", StartedGlyph: "o", PeopleGlyph: "&",
 		SectionBarGlyph: "|", UnreadGlyph: "*", HighlightGlyph: ">",
 	}
@@ -152,6 +173,7 @@ func (g *GlyphSet) useNerdIcons() {
 	g.OtherGlyph = "\U000F02FC"                                                                    // information
 	g.PeopleGlyph = "\U000F02D1"                                                                   // heart
 	g.StartupFrames = nerdStartupFrames[:]
+	g.WorkingFrames = nerdWorkingFrames[:]
 }
 
 func (mode GlyphMode) Effective() GlyphMode {

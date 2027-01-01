@@ -9,6 +9,10 @@ import (
 // LoaderInterval is the loader animation's frame time while rows start.
 const LoaderInterval = 80 * time.Millisecond
 
+// WorkingInterval is slower than the loader's so a long list of working rows
+// does not repaint the whole frame at the startup rate.
+const WorkingInterval = 250 * time.Millisecond
+
 type TickMsg struct{}
 
 type BannerTickMsg struct{}
@@ -27,11 +31,12 @@ type State struct {
 
 type Host interface {
 	LoaderNeeded() bool
+	TickInterval() time.Duration
 	ReportWarn(text string)
 }
 
-func Tick() tea.Cmd {
-	return tea.Tick(LoaderInterval, func(time.Time) tea.Msg { return TickMsg{} })
+func Tick(interval time.Duration) tea.Cmd {
+	return tea.Tick(interval, func(time.Time) tea.Msg { return TickMsg{} })
 }
 
 // StartTick asks for the first loader frame when one is needed, one at a time.
@@ -40,7 +45,7 @@ func (s *State) StartTick(host Host) tea.Cmd {
 		return nil
 	}
 	s.Animating = true
-	return Tick()
+	return Tick(host.TickInterval())
 }
 
 // BannerTick drives a sweep frame by frame; a settled wordmark waits out the
@@ -76,7 +81,7 @@ func (s *State) Update(host Host, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		s.LoadPhase++
-		return Tick(), true
+		return Tick(host.TickInterval()), true
 	}
 	return nil, false
 }

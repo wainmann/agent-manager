@@ -85,7 +85,7 @@ func TestRenderCacheWarmAndMutableInputs(t *testing.T) {
 		"phase": func(m *Model, c *RenderContext) {
 			m.snapshot.Sessions[0].Status = "starting"
 			m.rebuildRows()
-			c.StartupPhase = 3
+			c.LoaderPhase = 3
 		},
 		"foot": func(_ *Model, c *RenderContext) {
 			c.Foot[0] = Line{Text: "CPU 90%", Tone: "#ff0000", Hit: Selection{SessionID: "0"}, HitOK: true}
@@ -256,7 +256,7 @@ func TestRenderCacheNamesEveryInputField(t *testing.T) {
 		fields string
 	}{
 		{Model{}, "snapshot rows cursor reorder menu lifts listClickAt listClickKey clickFocusKey pressKey doubleKey showArchived hideEmptyGroups filter collapsed hostFolds search searching"},
-		{RenderContext{}, "GlyphMode AgentIcons Width Height TerminalWidth TerminalHeight BodyOriginY Theme ListKeys ComfortableRows MouseDisabled Focused EnterFocuses StartupPhase CursorMarker Rename Foot"},
+		{RenderContext{}, "GlyphMode AgentIcons Width Height TerminalWidth TerminalHeight BodyOriginY Theme ListKeys ComfortableRows MouseDisabled Focused EnterFocuses LoaderPhase CursorMarker Rename Foot"},
 		{Snapshot{}, "Sessions Groups ArchivedGroups Hosts"},
 		{Host{}, "Name State Err Trouble Groups ArchivedGroups Sessions"},
 		{reorderState{}, "active lift key dragging fromBody moved offset connectionSwaps cancelling drop autoscroll"},

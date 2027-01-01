@@ -442,22 +442,26 @@ func (r renderer) rowHandle(row treeRow, selected bool) string {
 }
 
 func (r renderer) sessionGlyph(session Session) string {
-	return r.palette.sessionGlyph(r.glyphs(), session, r.ctx.StartupPhase)
+	return r.palette.sessionGlyph(r.glyphs(), session, r.ctx.LoaderPhase)
 }
 
 // SessionGlyph is the status mark a session's row wears, for root views
-// that name the same session outside the rail.
-func SessionGlyph(theme Theme, mode presentation.GlyphMode, session Session, startupPhase int) string {
-	return newPalette(theme).sessionGlyph(presentation.GlyphsFor(mode), session, startupPhase)
+// that name the same session outside the rail. phase is the loader tick's
+// phase, the same counter the rail turns a working dot with.
+func SessionGlyph(theme Theme, mode presentation.GlyphMode, session Session, phase int) string {
+	return newPalette(theme).sessionGlyph(presentation.GlyphsFor(mode), session, phase)
 }
 
-func (p palette) sessionGlyph(g presentation.GlyphSet, session Session, startupPhase int) string {
+func (p palette) sessionGlyph(g presentation.GlyphSet, session Session, phase int) string {
 	if session.Status == "starting" || session.Pending != "" {
 		return lipgloss.NewStyle().Foreground(p.statusColor("starting")).
-			Render(g.StartupFrame(startupPhase))
+			Render(g.StartupFrame(phase))
 	}
 	if session.IsShell && session.Status != "dead" && session.Status != "errored" {
 		return p.subtle.Render(g.ShellGlyph)
+	}
+	if session.Status == "working" {
+		return lipgloss.NewStyle().Foreground(p.statusColor(session.Status)).Render(g.WorkingFrame(phase))
 	}
 	return lipgloss.NewStyle().Foreground(p.statusColor(session.Status)).Render(g.StatusGlyph(session.Status))
 }
@@ -587,7 +591,7 @@ func (r renderer) tallRow(session Session, head, meta, indent string, selected b
 func (r renderer) replyCell(session Session, quiet lipgloss.Style, room int) string {
 	if session.PaneLine == "" {
 		if session.Status == "working" || session.Status == "starting" {
-			frame := r.glyphs().StartupFrame(r.ctx.StartupPhase)
+			frame := r.glyphs().StartupFrame(r.ctx.LoaderPhase)
 			return lipgloss.NewStyle().Foreground(r.palette.statusColor(session.Status)).Render(frame + " " + session.Status)
 		}
 		return quiet.Render("-")

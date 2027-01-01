@@ -114,7 +114,7 @@ func renderContextEqual(a, b RenderContext) bool {
 		a.TerminalWidth == b.TerminalWidth && a.TerminalHeight == b.TerminalHeight &&
 		a.BodyOriginY == b.BodyOriginY && a.Theme == b.Theme && a.ComfortableRows == b.ComfortableRows &&
 		a.MouseDisabled == b.MouseDisabled && a.Focused == b.Focused && a.EnterFocuses == b.EnterFocuses &&
-		a.StartupPhase == b.StartupPhase && a.CursorMarker == b.CursorMarker && a.Rename == b.Rename &&
+		a.LoaderPhase == b.LoaderPhase && a.CursorMarker == b.CursorMarker && a.Rename == b.Rename &&
 		maps.Equal(a.AgentIcons, b.AgentIcons) &&
 		slices.Equal(a.Foot, b.Foot)
 }

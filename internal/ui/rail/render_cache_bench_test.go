@@ -62,9 +62,9 @@ func BenchmarkRenderCache(b *testing.B) {
 													}
 												}
 											case "phase":
-												ctx.StartupPhase = i % 4
+												ctx.LoaderPhase = i % 4
 											case "mixed":
-												ctx.StartupPhase = (i / 5) % 4
+												ctx.LoaderPhase = (i / 5) % 4
 												if (i/30)%2 == 0 {
 													ctx.Foot[0].Text = "CPU 10%"
 												} else {
