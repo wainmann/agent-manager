@@ -16,11 +16,7 @@ func (d *Driver) installSessionUX(name string) error {
 			return err
 		}
 	}
-	if err := d.styleStatusBar(name); err != nil {
-		return err
-	}
-	_, err := d.run("set-option", "-t", name, "status-left", "")
-	return err
+	return d.styleStatusBar(name, []string{"set-option", "-t", name, "status-left", ""})
 }
 
 func (d *Driver) tmuxPrefixKeys() []keybind.Key {
@@ -57,22 +53,6 @@ func (d *Driver) unpinPrefix(name string) error {
 	return err
 }
 
-// Tmux answers an un-overridden session option with an empty string rather than the global option.
-func (d *Driver) resolvedOption(name, option string) (string, error) {
-	value, err := d.run("show-options", "-t", name, "-v", option)
-	if err != nil {
-		return "", err
-	}
-	if value = keyOption(value); value != "" {
-		return value, nil
-	}
-	global, err := d.runIn(strings.TrimPrefix(name, prefix), "show-options", "-g", "-v", option)
-	if err != nil {
-		return "", err
-	}
-	return keyOption(global), nil
-}
-
 // keyOption reads a key option as tmux printed it. tmux 3.1 prints a prefix
 // set to None as Invalid# and a hex code, which later versions print as None.
 func keyOption(printed string) string {
@@ -84,13 +64,10 @@ func keyOption(printed string) string {
 }
 
 // styleStatusBar sets a session's status bar chrome, leaving status-left (the
-// name label) untouched so re-styling a live session keeps its label.
-func (d *Driver) styleStatusBar(name string) error {
-	primary, err := d.resolvedOption(name, "prefix")
-	if err != nil {
-		return err
-	}
-	secondary, err := d.resolvedOption(name, "prefix2")
+// name label) untouched so re-styling a live session keeps its label. The
+// extra commands run in the same tmux invocation.
+func (d *Driver) styleStatusBar(name string, extra ...[]string) error {
+	primary, secondary, err := d.resolvedPrefixes(name)
 	if err != nil {
 		return err
 	}
@@ -108,7 +85,7 @@ func (d *Driver) styleStatusBar(name string) error {
 		// terminal emulator, whose buffer carries content from prior attaches.
 		{"set-option", "-t", name, "mouse", "on"},
 	}
-	_, err = d.run(commandList(options...)...)
+	_, err = d.run(commandList(append(options, extra...)...)...)
 	return err
 }
 

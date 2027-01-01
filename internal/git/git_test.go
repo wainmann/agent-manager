@@ -840,6 +840,29 @@ func TestDefaultBase(t *testing.T) {
 
 // A local branch sharing the remote default's short name, at another
 // commit, does not move the base off the remote branch.
+func TestDefaultBaseNamesTheBranchASymbolicOnePointsTo(t *testing.T) {
+	driver, dir := testRepo(t)
+	write(t, dir, "a.txt", "x")
+	commit(t, dir, "seed")
+	gitIn(t, dir, "checkout", "-q", "-b", "am/session")
+	gitIn(t, dir, "symbolic-ref", "refs/heads/main", "refs/heads/am/session")
+	if base, err := driver.DefaultBase(dir); err != nil || base != "am/session" {
+		t.Fatalf("base = %q, %v; want the branch main points to", base, err)
+	}
+}
+
+func TestDefaultBaseSkipsARefThatIsNoCommit(t *testing.T) {
+	driver, work, _, _ := forkClone(t)
+	blob, err := driver.run(work, "rev-parse", "HEAD:a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, work, "update-ref", "refs/remotes/upstream/main", blob)
+	if base, err := driver.DefaultBase(work); err != nil || base != "origin/main" {
+		t.Fatalf("base = %q, %v; want origin/main", base, err)
+	}
+}
+
 func TestBaseRefPrefersTheRemoteOverALocalNamesake(t *testing.T) {
 	driver, _, _, fork := forkClone(t)
 	work := filepath.Join(t.TempDir(), "clone")
@@ -909,8 +932,46 @@ func TestAddWorktreeLeavesPushDefaultInCharge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}
-	if pushRemote, err := driver.configValue(work, "branch."+branch+".pushRemote"); err != nil || pushRemote != "" {
+	if pushRemote, err := driver.configValue(work, "--get", "branch."+branch+".pushRemote"); err != nil || pushRemote != "" {
 		t.Fatalf("pushRemote = %q, %v; remote.pushDefault already routes pushes", pushRemote, err)
+	}
+}
+
+func TestAddWorktreeChecksOutInParallelUnlessConfigured(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, tc := range []struct {
+		name, workers string
+		parallel      bool
+	}{
+		{"unset", "", true},
+		{"set by the user", "1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			driver, dir := testRepo(t)
+			write(t, dir, "a.txt", "x")
+			commit(t, dir, "seed")
+			if tc.workers != "" {
+				gitIn(t, dir, "config", "checkout.workers", tc.workers)
+			}
+			log := filepath.Join(t.TempDir(), "log")
+			stub := filepath.Join(t.TempDir(), "git")
+			script := "#!/bin/sh\necho \"$*\" >> '" + log + "'\nexec '" + driver.bin + "' \"$@\"\n"
+			if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := (&Driver{bin: stub}).AddWorktree(dir, "feat", ""); err != nil {
+				t.Fatal(err)
+			}
+			ran, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(string(ran), "-c checkout.workers=0 worktree add"); got != tc.parallel {
+				t.Fatalf("parallel checkout = %v, want %v; git ran:\n%s", got, tc.parallel, ran)
+			}
+		})
 	}
 }
 
@@ -1892,7 +1953,7 @@ func TestRenameWorktreeBranchNeverLeavesHeadOnAMissingBranch(t *testing.T) {
 	if desc, err := driver.run(dir, "config", "--get", "branch."+newBranch+".description"); err != nil || desc != "kept" {
 		t.Fatalf("branch config did not follow: %q err=%v", desc, err)
 	}
-	if old, err := driver.configValue(dir, "branch."+branch+".description"); err != nil || old != "" {
+	if old, err := driver.configValue(dir, "--get", "branch."+branch+".description"); err != nil || old != "" {
 		t.Fatalf("old branch config left behind: %q err=%v", old, err)
 	}
 }

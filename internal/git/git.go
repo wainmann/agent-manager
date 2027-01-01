@@ -302,26 +302,46 @@ func (d *Driver) DefaultBase(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	name := d.defaultBranchName(dir, remotes)
-	if name == "" {
-		return "", nil
+	name, err := d.defaultBranchName(dir, remotes)
+	if err != nil || name == "" {
+		return "", err
 	}
 	candidates := make([]string, 0, len(remotes)+1)
 	for _, remote := range remotes {
 		candidates = append(candidates, "refs/remotes/"+remote+"/"+name)
 	}
-	for _, full := range append(candidates, "refs/heads/"+name) {
-		if d.ResolveRef(dir, full) == nil {
-			return d.shortRef(dir, full)
+	candidates = append(candidates, "refs/heads/"+name)
+	// The short name is the shortest that resolves back to the ref, so a local
+	// branch or tag sharing it cannot stand in for it. A symbolic branch is
+	// named by the one it points to, which callers compare with a session's own.
+	short, err := d.refFields(dir, "%(if)%(symref)%(then)%(symref:short)%(else)%(refname:short)%(end)", candidates)
+	if err != nil {
+		return "", err
+	}
+	for _, full := range candidates {
+		if ref, ok := short[full]; ok {
+			return ref, nil
 		}
 	}
 	return "", nil
 }
 
-// shortRef names full the shortest way git resolves back to it, so a local
-// branch or tag sharing the short name cannot stand in for it.
-func (d *Driver) shortRef(dir, full string) (string, error) {
-	return d.run(dir, "rev-parse", "--abbrev-ref", full)
+// refFields reads one for-each-ref field of each ref in refs that names a
+// commit, keyed by full name, in a single git run. A symbolic ref whose
+// target is gone is left out.
+func (d *Driver) refFields(dir, field string, refs []string) (map[string]string, error) {
+	out, err := d.run(dir, append([]string{"for-each-ref", "--format=%(objecttype) %(refname) " + field}, refs...)...)
+	if err != nil {
+		return nil, err
+	}
+	fields := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		ref, isCommit := strings.CutPrefix(line, "commit ")
+		if name, value, ok := strings.Cut(ref, " "); isCommit && ok {
+			fields[name] = value
+		}
+	}
+	return fields, nil
 }
 
 // baseRemotes lists the repo's remotes in the order a base is looked for on
@@ -351,21 +371,30 @@ func (d *Driver) baseRemotes(dir string) ([]string, error) {
 // a remote's HEAD, or takes a local main or master when no remote names one.
 // A HEAD naming a branch its remote no longer has, as a removed or renamed
 // remote leaves behind, names nothing.
-func (d *Driver) defaultBranchName(dir string, remotes []string) string {
+func (d *Driver) defaultBranchName(dir string, remotes []string) (string, error) {
+	locals := []string{"main", "master"}
+	var refs []string
 	for _, remote := range remotes {
-		// The full target, since --short keeps it whole when a local branch
-		// shares the short name.
-		target, err := d.run(dir, "symbolic-ref", "-q", "refs/remotes/"+remote+"/HEAD")
-		if err == nil && d.ResolveRef(dir, target) == nil {
-			return strings.TrimPrefix(target, "refs/remotes/"+remote+"/")
+		refs = append(refs, "refs/remotes/"+remote+"/HEAD")
+	}
+	for _, name := range locals {
+		refs = append(refs, "refs/heads/"+name)
+	}
+	targets, err := d.refFields(dir, "%(symref)", refs)
+	if err != nil {
+		return "", err
+	}
+	for _, remote := range remotes {
+		if target := targets["refs/remotes/"+remote+"/HEAD"]; target != "" {
+			return strings.TrimPrefix(target, "refs/remotes/"+remote+"/"), nil
 		}
 	}
-	for _, name := range []string{"main", "master"} {
-		if d.ResolveRef(dir, "refs/heads/"+name) == nil {
-			return name
+	for _, name := range locals {
+		if _, ok := targets["refs/heads/"+name]; ok {
+			return name, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // baseRefFor returns the merge base of candidate against HEAD and a short

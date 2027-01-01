@@ -112,6 +112,28 @@ func (d *Driver) requestAction(_ string, name string) []string {
 	return []string{"set-option -g " + requestOption + " " + name + " ; detach-client"}
 }
 
+// resolvedPrefixes reads the prefix keys a session answers to, its own or the
+// global ones: -A prints an inherited option too, with a * after its name.
+func (d *Driver) resolvedPrefixes(name string) (primary, secondary string, err error) {
+	out, err := d.run(commandList(
+		[]string{"show-options", "-A", "-t", name, "prefix"},
+		[]string{"show-options", "-A", "-t", name, "prefix2"},
+	)...)
+	if err != nil {
+		return "", "", err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		option, value, _ := strings.Cut(line, " ")
+		switch strings.TrimSuffix(option, "*") {
+		case "prefix":
+			primary = keyOption(value)
+		case "prefix2":
+			secondary = keyOption(value)
+		}
+	}
+	return primary, secondary, nil
+}
+
 // ownedRootBindings lists the root-table keys carrying the manager's own
 // session test. list-keys prints a key the way its parser reads it back,
 // so a backslash comes doubled and is undone here for unbind-key, which

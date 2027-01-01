@@ -85,6 +85,9 @@ func (d *Driver) mainCheckout(root string) (string, error) {
 		return "", err
 	}
 	main := worktrees[0].Root
+	if main == root {
+		return root, nil
+	}
 	inside, err := d.run(main, "rev-parse", "--is-inside-work-tree")
 	if err != nil {
 		return "", err

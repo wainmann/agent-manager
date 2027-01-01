@@ -145,3 +145,38 @@ func TestLeftAtThePromptHeadDetachesAnAttachedClient(t *testing.T) {
 		t.Fatalf("the footer names ← without the check: %q", footer(t, id))
 	}
 }
+
+func TestResolvedPrefixesPropagatesAFailedRead(t *testing.T) {
+	stub := filepath.Join(t.TempDir(), "tmux")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho 'no server running' >&2; exit 1\n"), 0o700); err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	driver := &Driver{bin: stub, socket: testSocket}
+	if _, _, err := driver.resolvedPrefixes("am_x1"); err == nil {
+		t.Fatal("resolvedPrefixes should report a failed read")
+	}
+}
+
+func TestResolvedPrefixesReadsOwnAndInheritedKeys(t *testing.T) {
+	for _, tc := range []struct{ name, printed, primary, secondary string }{
+		{"inherited", "prefix* C-b\nprefix2* None\n", "C-b", "None"},
+		{"own", "prefix C-a\nprefix2 C-\\\n", "C-a", `C-\`},
+		{"tmux 3.1 None", "prefix* C-b\nprefix2* Invalid#1fff00000000\n", "C-b", "None"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "out"), []byte(tc.printed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			stub := filepath.Join(dir, "tmux")
+			if err := os.WriteFile(stub, []byte("#!/bin/sh\ncat '"+dir+"/out'\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			driver := &Driver{bin: stub, socket: testSocket}
+			primary, secondary, err := driver.resolvedPrefixes("am_x1")
+			if err != nil || primary != tc.primary || secondary != tc.secondary {
+				t.Fatalf("resolvedPrefixes = %q, %q, %v; want %q, %q", primary, secondary, err, tc.primary, tc.secondary)
+			}
+		})
+	}
+}

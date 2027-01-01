@@ -142,26 +142,43 @@ func (d *Driver) remoteBranch(dir, ref string) (remote, branch string, err error
 // remote: in a fork layout that remote is the parent, which the user cannot
 // push to. A remote.pushDefault the user set already decides this.
 func (d *Driver) pushToOrigin(root, branch string) error {
-	tracked, err := d.configValue(root, "branch."+branch+".remote")
-	if err != nil || tracked == "" || tracked == "origin" {
+	trackedKey := "branch." + branch + ".remote"
+	config, err := d.configValues(root, trackedKey, "remote.pushdefault", "remote.origin.url")
+	if err != nil {
 		return err
 	}
-	pushDefault, err := d.configValue(root, "remote.pushDefault")
-	if err != nil || pushDefault != "" {
-		return err
-	}
-	origin, err := d.configValue(root, "remote.origin.url")
-	if err != nil || origin == "" {
-		return err
+	tracked := config[trackedKey]
+	if tracked == "" || tracked == "origin" || config["remote.pushdefault"] != "" || config["remote.origin.url"] == "" {
+		return nil
 	}
 	_, err = d.run(root, "config", "branch."+branch+".pushRemote", "origin")
 	return err
 }
 
-// configValue reads a git config key, "" when it is unset.
-func (d *Driver) configValue(dir, key string) (string, error) {
-	value, err := d.run(dir, "config", "--get", key)
-	// --get exits 1 for a missing key; anything else is a real failure.
+// configValues reads several git config keys in one run, leaving out the
+// unset ones. A key is given the way git prints it: lower case outside the
+// subsection.
+func (d *Driver) configValues(dir string, keys ...string) (map[string]string, error) {
+	patterns := make([]string, len(keys))
+	for i, key := range keys {
+		patterns[i] = regexp.QuoteMeta(key)
+	}
+	out, err := d.configValue(dir, "-z", "--get-regexp", "^("+strings.Join(patterns, "|")+")$")
+	if err != nil {
+		return nil, err
+	}
+	values := map[string]string{}
+	for _, entry := range splitNul(out) {
+		key, value, _ := strings.Cut(entry, "\n")
+		values[key] = value
+	}
+	return values, nil
+}
+
+// configValue runs a git config lookup, "" when it finds nothing.
+func (d *Driver) configValue(dir string, lookup ...string) (string, error) {
+	value, err := d.run(dir, append([]string{"config"}, lookup...)...)
+	// A lookup exits 1 for a missing key; anything else is a real failure.
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 		return "", nil
@@ -191,7 +208,17 @@ func (d *Driver) AddWorktree(root, sessionName, baseOverride string) (string, st
 	if base == "" {
 		return "", "", fmt.Errorf("no base ref for a worktree in %s: repository has no commits", root)
 	}
-	if _, err := d.run(root, "worktree", "add", "-b", branch, path, base); err != nil {
+	add := []string{"worktree", "add", "-b", branch, path, base}
+	workers, err := d.configValue(root, "--get", "checkout.workers")
+	if err != nil {
+		return "", "", err
+	}
+	if workers == "" {
+		// Git checks out one file at a time by default; 0 is a worker per core.
+		// Releases before 2.32 ignore the key.
+		add = append([]string{"-c", "checkout.workers=0"}, add...)
+	}
+	if _, err := d.run(root, add...); err != nil {
 		return "", "", err
 	}
 	err = d.pushToOrigin(root, branch)

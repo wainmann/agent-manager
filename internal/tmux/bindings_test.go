@@ -15,24 +15,6 @@ import (
 	"github.com/YoanWai/agent-manager/internal/keybind"
 )
 
-// resolvedOption's global fallback can fail on its own (no server, a
-// stale socket); that error must reach the caller, not just the
-// session-scoped read's.
-func TestResolvedOptionPropagatesTheGlobalFallbackError(t *testing.T) {
-	testenv.SkipPOSIXShell(t)
-	dir := t.TempDir()
-	stub := dir + "/tmux"
-	script := "#!/bin/sh\ncase \"$*\" in *'-g -v prefix'*) echo 'no server running' >&2; exit 1;; esac\nexit 0\n"
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
-		t.Fatalf("stub: %v", err)
-	}
-	driver := &Driver{bin: stub, socket: testSocket}
-
-	if _, err := driver.resolvedOption("x1", "prefix"); err == nil {
-		t.Fatal("resolvedOption should propagate the global fallback's error")
-	}
-}
-
 // With no server up, list-keys still answers from a server that exits
 // straight after, and only the command list finds none. That is not an
 // error: Create installs the bindings once a session starts the server.

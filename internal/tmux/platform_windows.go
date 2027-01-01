@@ -209,6 +209,33 @@ func promptHeadBinding(string) [][]string {
 	return nil
 }
 
+// resolvedPrefixes reads the prefix keys a session answers to, one option at
+// a time: show-options -A, which reads both at once on tmux, is unverified on
+// psmux.
+func (d *Driver) resolvedPrefixes(name string) (primary, secondary string, err error) {
+	if primary, err = d.resolvedOption(name, "prefix"); err != nil {
+		return "", "", err
+	}
+	secondary, err = d.resolvedOption(name, "prefix2")
+	return primary, secondary, err
+}
+
+// Tmux answers an un-overridden session option with an empty string rather than the global option.
+func (d *Driver) resolvedOption(name, option string) (string, error) {
+	value, err := d.run("show-options", "-t", name, "-v", option)
+	if err != nil {
+		return "", err
+	}
+	if value = keyOption(value); value != "" {
+		return value, nil
+	}
+	global, err := d.runIn(strings.TrimPrefix(name, prefix), "show-options", "-g", "-v", option)
+	if err != nil {
+		return "", err
+	}
+	return keyOption(global), nil
+}
+
 // listArgs is a command list as psmux reads it: only a lone ";" separates
 // there, and an argument ending in one keeps it, so the \; a value carries
 // for tmux's sake is a plain ";" here.
