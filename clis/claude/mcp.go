@@ -8,7 +8,6 @@ import (
 	"github.com/YoanWai/agent-manager/internal/atomicfile"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/mcpreg"
-	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
 func mcpConfig(exe string) []byte {
@@ -29,8 +28,13 @@ func mcpConfig(exe string) []byte {
 
 func addMCP(_ context.Context, exe, hooksDir, command string, _ map[string]string) (string, error) {
 	path := filepath.Join(hooksDir, "mcp-claude.json")
-	if err := atomicfile.WriteIfChanged(path, mcpConfig(exe), 0o644); err != nil {
+	content := mcpConfig(exe)
+	if err := atomicfile.WriteIfChanged(path, content, 0o644); err != nil {
 		return "", err
 	}
-	return command + " --mcp-config " + tmux.ShellQuote(path), nil
+	arg, err := configArg(path, content)
+	if err != nil {
+		return "", err
+	}
+	return command + " --mcp-config " + arg, nil
 }

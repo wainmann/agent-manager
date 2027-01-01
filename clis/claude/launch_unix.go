@@ -3,9 +3,27 @@
 package claude
 
 import (
+	"bytes"
+	"encoding/json"
+
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/status"
+	"github.com/YoanWai/agent-manager/internal/tmux"
 )
+
+// configArg hands Claude Code a generated config as inline JSON, which
+// --settings and --mcp-config both take in place of a path. Claude Code
+// will not start when a path under macOS's ~/Library/Application Support,
+// where the manager keeps these files, is followed by another config flag:
+// it reads the second flag as one a file name may have added. The JSON is
+// compacted so the line stays one line wherever it is typed.
+func configArg(_ string, content []byte) (string, error) {
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, content); err != nil {
+		return "", err
+	}
+	return tmux.ShellQuote(compact.String()), nil
+}
 
 func statusCommand(state string) string {
 	return `printf ` + state + ` > "$` + hooks.EnvStatusFile + `"`

@@ -17,7 +17,6 @@ import (
 	"github.com/YoanWai/agent-manager/internal/sessionreport"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/testenv"
-	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
 // hookScript is the script a hook command runs: the command itself, or on
@@ -59,7 +58,7 @@ func launchOf(manager *hooks.Manager, id, launch string) sessionreport.Target {
 
 func decodeWrittenSettings(t *testing.T, target sessionreport.Target, trackCommand string, parsed any) {
 	t.Helper()
-	if err := writeSettings(target, trackCommand); err != nil {
+	if _, err := writeSettings(target, trackCommand); err != nil {
 		t.Fatalf("writeSettings: %v", err)
 	}
 	raw, err := os.ReadFile(target.SettingsFile)
@@ -178,14 +177,14 @@ func TestWriteSettingsReportsEveryConversationStart(t *testing.T) {
 
 func TestWriteSettingsIdempotent(t *testing.T) {
 	target := launchOf(hooks.NewManager(t.TempDir()), "abcd1234", "0")
-	if err := writeSettings(target, "track"); err != nil {
+	if _, err := writeSettings(target, "track"); err != nil {
 		t.Fatalf("first writeSettings: %v", err)
 	}
 	info, err := os.Stat(target.SettingsFile)
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
-	if err := writeSettings(target, "track"); err != nil {
+	if _, err := writeSettings(target, "track"); err != nil {
 		t.Fatalf("second writeSettings: %v", err)
 	}
 	if files, err := os.ReadDir(target.HooksDir); err != nil || len(files) != 1 {
@@ -206,11 +205,13 @@ func TestAddHooksReportsConversationsOnlyWhenTheLaunchTracksThem(t *testing.T) {
 		target.Tracks = tracks
 		command, err := addHooks(target, "claude --resume x")
 		testenv.Must(t, err)
-		if want := "claude --resume x --settings " + tmux.ShellQuote(target.SettingsFile); command != want {
-			t.Fatalf("command = %q, want %q", command, want)
-		}
 		raw, err := os.ReadFile(target.SettingsFile)
 		testenv.Must(t, err)
+		arg, err := configArg(target.SettingsFile, raw)
+		testenv.Must(t, err)
+		if want := "claude --resume x --settings " + arg; command != want {
+			t.Fatalf("command = %q, want %q", command, want)
+		}
 		if got := strings.Contains(string(raw), " track-conversation --tool acme --key session_id --source source"); got != tracks {
 			t.Fatalf("a launch that tracks = %v: settings report the conversation = %v:\n%s", tracks, got, raw)
 		}
