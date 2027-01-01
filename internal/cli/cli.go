@@ -112,6 +112,9 @@ func CommandsWithArchiveOwner(version string, specs settingSpecs, owner sessionc
 	return table
 }
 
+// ServeUsage is shared with the headless manager, which main dispatches directly.
+const ServeUsage = "serve [--background]"
+
 func Help(version string, proactive bool) string {
 	var help strings.Builder
 	help.WriteString("Usage: agent-manager [command]\n\n")
@@ -125,6 +128,9 @@ func Help(version string, proactive bool) string {
 		help.WriteString("\n" + section.title + "\n")
 		help.WriteString(usageLines(section.commands))
 	}
+	help.WriteString("\nHeadless manager\n")
+	help.WriteString("  agent-manager " + ServeUsage + "\n")
+	help.WriteString("      run the manager without a terminal, in the foreground or detached with --background\n")
 	help.WriteString("\nOptions:\n")
 	help.WriteString("  -h, --help     Show this help text\n")
 	help.WriteString("  -v, --version  Print the installed version\n")

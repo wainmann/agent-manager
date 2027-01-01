@@ -155,6 +155,7 @@ func TestPrintHelpDoesNotRequireATerminal(t *testing.T) {
 	for _, want := range []string{
 		"Usage: agent-manager [command]",
 		"Run the interactive manager when no command is given.",
+		"agent-manager serve [--background]",
 		"-h, --help",
 		"-v, --version",
 	} {
@@ -357,6 +358,7 @@ func TestMainDispatchesNonInteractiveCommands(t *testing.T) {
 		want string
 	}{
 		{"version", []string{"--version"}, "agent-manager dev"},
+		{"serve help", []string{"serve", "--help"}, "usage: agent-manager serve [--background]"},
 		{"subcommand help", []string{"sessions", "-h"}, "usage: agent-manager sessions"},
 		{"settings verb help", []string{"settings", "set", "-h"}, "usage: agent-manager settings set"},
 	}

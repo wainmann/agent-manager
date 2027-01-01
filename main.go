@@ -185,26 +185,24 @@ func subcommands() map[string]func(args []string) error {
 	return table
 }
 
-const usageServe = "serve [--background]"
-
 // runServe runs a manager with no TUI, for a host reached over SSH where
 // nobody keeps one open: it delivers queued messages, tracks status and
 // carries out after-turn archives and kills.
 func runServe(out, errs io.Writer, args []string, dir string, start app.Starter) error {
-	set := flag.NewFlagSet(usageServe, flag.ContinueOnError)
+	set := flag.NewFlagSet(cli.ServeUsage, flag.ContinueOnError)
 	set.SetOutput(io.Discard)
 	background := set.Bool("background", false, "start a detached manager unless one is already running, print {\"started\":bool,\"pid\":N} and return at once")
 	if err := set.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintln(out, "usage: agent-manager "+usageServe)
+			fmt.Fprintln(out, "usage: agent-manager "+cli.ServeUsage)
 			set.SetOutput(out)
 			set.PrintDefaults()
 			return cli.ErrUsageShown
 		}
-		return fmt.Errorf("%w; usage: agent-manager %s", err, usageServe)
+		return fmt.Errorf("%w; usage: agent-manager %s", err, cli.ServeUsage)
 	}
 	if set.NArg() != 0 {
-		return fmt.Errorf("usage: agent-manager %s", usageServe)
+		return fmt.Errorf("usage: agent-manager %s", cli.ServeUsage)
 	}
 	if *background {
 		started, err := app.ServeBackground(dir, time.Now(), start)
