@@ -146,7 +146,7 @@ func TestTabbedRowSharesItsColumns(t *testing.T) {
 	const width = 30
 	line := "ok  \tgithub.com/x/y\t1.5s"
 	model := mouseModel(t, []string{line}, width, PaneUpdate{})
-	rows, _ := paneExact(line+"\n", 1, width, -1)
+	rows, _ := paneExact(line+"\n", 1, width, -1, false)
 
 	// Column 8 is where the pane paints the package name's first letter.
 	update := caretAt(8, 0)
@@ -205,6 +205,33 @@ func TestHostCursorReplacesThePaintedCaret(t *testing.T) {
 		}
 		if col, row, ok := model.CursorAnchor("s1"); !ok || col != 10 || row != 6 {
 			t.Fatalf("host cursor %v: anchor = (%d,%d,%v), want (10,6,true)", host, col, row, ok)
+		}
+	}
+}
+
+// A full-screen agent's footer row toggling must not shift the rows above it.
+func TestAltScreenFrameStaysPutWhenBottomRowClears(t *testing.T) {
+	frameOf := func(preview string) FrameContent {
+		var model Model
+		model.Enter(EnterContext{SessionID: "s1"})
+		model.ApplyPane(PaneUpdate{SessionID: "s1", Alt: true, Mouse: true}, "s1")
+		return model.PrepareFrame(FrameContext{
+			Preview:  preview,
+			Width:    40,
+			Height:   4,
+			OriginX:  testOriginX,
+			OriginY:  testOriginY,
+			CaretRow: -1,
+		})
+	}
+	withFooter := frameOf("header\nbody\nprompt\nfooter\n")
+	withoutFooter := frameOf("header\nbody\nprompt\n\n")
+	if withFooter.TopPadding != 0 || withoutFooter.TopPadding != 0 {
+		t.Fatalf("top padding = %d / %d, want 0 / 0", withFooter.TopPadding, withoutFooter.TopPadding)
+	}
+	for i := range 3 {
+		if withFooter.Rows[i] != withoutFooter.Rows[i] {
+			t.Fatalf("row %d moved: %q vs %q", i, withFooter.Rows[i], withoutFooter.Rows[i])
 		}
 	}
 }
