@@ -32,5 +32,9 @@ func addMCP(_ context.Context, exe, hooksDir, command string, _ map[string]strin
 	if err := atomicfile.WriteIfChanged(path, content, 0o644); err != nil {
 		return "", err
 	}
-	return command + " --mcp-config " + configArg(path, content), nil
+	arg, err := configArg(path, content)
+	if err != nil {
+		return "", err
+	}
+	return command + " --mcp-config " + arg, nil
 }

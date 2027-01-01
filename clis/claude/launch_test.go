@@ -207,7 +207,9 @@ func TestAddHooksReportsConversationsOnlyWhenTheLaunchTracksThem(t *testing.T) {
 		testenv.Must(t, err)
 		raw, err := os.ReadFile(target.SettingsFile)
 		testenv.Must(t, err)
-		if want := "claude --resume x --settings " + configArg(target.SettingsFile, raw); command != want {
+		arg, err := configArg(target.SettingsFile, raw)
+		testenv.Must(t, err)
+		if want := "claude --resume x --settings " + arg; command != want {
 			t.Fatalf("command = %q, want %q", command, want)
 		}
 		if got := strings.Contains(string(raw), " track-conversation --tool acme --key session_id --source source"); got != tracks {

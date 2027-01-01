@@ -97,5 +97,9 @@ func addHooks(target sessionreport.Target, command string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return command + " --settings " + configArg(target.SettingsFile, content), nil
+	arg, err := configArg(target.SettingsFile, content)
+	if err != nil {
+		return "", err
+	}
+	return command + " --settings " + arg, nil
 }

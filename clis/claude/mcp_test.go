@@ -18,7 +18,9 @@ func TestApplyClaudeWritesConfigAndFlag(t *testing.T) {
 	path := filepath.Join(dir, "mcp-claude.json")
 	content, err := os.ReadFile(path)
 	testenv.Must(t, err)
-	if want := "claude --mcp-config " + configArg(path, content); command != want {
+	arg, err := configArg(path, content)
+	testenv.Must(t, err)
+	if want := "claude --mcp-config " + arg; command != want {
 		t.Fatalf("command = %q, want %q", command, want)
 	}
 	var parsed map[string]map[string]struct {

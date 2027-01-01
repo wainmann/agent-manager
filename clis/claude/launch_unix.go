@@ -17,12 +17,12 @@ import (
 // where the manager keeps these files, is followed by another config flag:
 // it reads the second flag as one a file name may have added. The JSON is
 // compacted so the line stays one line wherever it is typed.
-func configArg(_ string, content []byte) string {
+func configArg(_ string, content []byte) (string, error) {
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, content); err != nil {
-		return tmux.ShellQuote(string(content))
+		return "", err
 	}
-	return tmux.ShellQuote(compact.String())
+	return tmux.ShellQuote(compact.String()), nil
 }
 
 func statusCommand(state string) string {

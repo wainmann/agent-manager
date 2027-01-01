@@ -49,3 +49,9 @@ func TestLaunchHandsClaudeItsConfigsInline(t *testing.T) {
 		t.Fatalf("--settings %q is not the hook settings: %v", args[3], err)
 	}
 }
+
+func TestConfigArgRejectsContentThatIsNotJSON(t *testing.T) {
+	if arg, err := configArg("/x/settings.json", []byte("{not json")); err == nil {
+		t.Fatalf("configArg = %q, want an error", arg)
+	}
+}

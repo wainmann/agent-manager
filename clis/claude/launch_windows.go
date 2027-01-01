@@ -13,8 +13,8 @@ import (
 // PowerShell drops the double quotes inside an argument it passes to a
 // native program, so inline JSON would reach Claude Code broken, and the
 // Application Support path that makes the Unix side go inline is macOS's.
-func configArg(path string, _ []byte) string {
-	return tmux.ShellQuote(path)
+func configArg(path string, _ []byte) (string, error) {
+	return tmux.ShellQuote(path), nil
 }
 
 // hookPrefix runs an encoded script. Claude Code runs a hook under Git
