@@ -212,8 +212,12 @@ def select_row(sandbox, name, step):
 
     steps = ['j'] * 6 + ['k'] * 12 + ['j'] * 6
     for attempt, move in enumerate(steps):
+        before = detail_title(capture(sandbox))
         key(sandbox, move)
         try:
+            # Until the key lands, the frame still describes the row the cursor is leaving.
+            sandbox.wait(f'{step}-moved-{attempt}', lambda: detail_title(capture(sandbox)),
+                         lambda title: title != before, timeout=0.6)
             sandbox.wait(f'{step}-selected-{attempt}', lambda: '', settled, timeout=0.6)
         except TimeoutError:
             continue
@@ -225,6 +229,11 @@ def select_row(sandbox, name, step):
     if row_selected(capture(sandbox), name):
         raise AssertionError(f'row {name!r} is selected but its preview never showed {READY_MARKER!r}')
     raise AssertionError(f'row {name!r} not reachable in the list')
+
+
+def detail_title(frame):
+    """The name heading the detail block: the row under the cursor."""
+    return next(iter(preview_of(frame).splitlines()[2].split()), '')
 
 
 def row_selected(frame, name):

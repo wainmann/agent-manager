@@ -13,6 +13,10 @@ def preview(text):
     return ' ' * scenarios.RAIL_WIDTH + text
 
 
+def rail_frame(title, body=''):
+    return '\n'.join(['A G E N T', '─' * 110, preview(title), preview(body)])
+
+
 class SelectionTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -41,14 +45,23 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual((self.sandbox.artifacts / 'quick-send-selected.txt').read_text(), selected)
 
     def test_local_selection_waits_for_redraw_and_preserves_step_name(self):
-        old = preview('other\n') + '\n' + preview(scenarios.READY_MARKER)
-        selected = preview('wanted\n') + '\n' + preview(scenarios.READY_MARKER)
-        with patch.object(scenarios, 'capture', side_effect=[old, old, selected, selected, selected, selected]), \
+        old = rail_frame('other', scenarios.READY_MARKER)
+        selected = rail_frame('wanted', scenarios.READY_MARKER)
+        with patch.object(scenarios, 'capture', side_effect=[old] * 3 + [selected] * 5), \
                 patch.object(scenarios, 'key') as key:
             scenarios.select_row(self.sandbox, 'wanted', 'moving')
         key.assert_called_once_with(self.sandbox, 'j')
         self.assertEqual((self.sandbox.artifacts / 'moving-selected.txt').read_text(), selected)
         self.assertFalse((self.sandbox.artifacts / 'j-selected.txt').exists())
+
+    def test_selection_ignores_the_frame_from_before_the_cursor_moved(self):
+        loading = rail_frame('wanted')
+        selected = rail_frame('wanted', scenarios.READY_MARKER)
+        with patch.object(scenarios, 'capture',
+                          side_effect=[loading] + [selected] * 4 + [rail_frame('root')] * 7 + [selected] * 5), \
+                patch.object(scenarios, 'key') as key:
+            scenarios.select_row(self.sandbox, 'wanted', 'archive')
+        self.assertEqual(key.call_count, 2)
 
     def test_spawn_waits_for_the_form_to_close(self):
         form = '◆ New Session\nfixagent'
