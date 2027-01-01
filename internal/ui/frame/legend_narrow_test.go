@@ -21,8 +21,8 @@ func narrowSessionTier() legendSection {
 		Hint:  `tell your agent "set review mode"`,
 		Pairs: [][2]string{
 			{"↵", "focus / fold"}, {"A", "attach"}, {"click", "focus"}, {"→", "focus"}, {".", "mark idle"}, {"c", "cancel archive"},
-			{"y", "copy"}, {"f", "fork"}, {"o", "editor"}, {"r", "rename"}, {"m", "move"}, {"x/X", "kill / all"},
-			{"v/V", "revive / all"}, {"R", "restart"}, {"a", "archive"}, {"d", "delete"},
+			{"y", "copy"}, {"f", "fork"}, {"o", "editor"}, {"r", "rename"}, {"m", "move"}, {"x", "kill"}, {"X", "kill all"},
+			{"v", "revive"}, {"V", "revive all"}, {"R", "restart"}, {"a", "archive"}, {"d", "delete"},
 		},
 	}
 }
@@ -30,7 +30,7 @@ func narrowSessionTier() legendSection {
 func narrowShellTier() legendSection {
 	return legendSection{Title: "Shell", Pairs: [][2]string{
 		{"↵", "attach / fold"}, {"A", "focus"}, {"double click", "focus"}, {"c", "cancel kill"}, {"o", "editor"}, {"r", "rename"},
-		{"m", "move"}, {"x/X", "kill / all"}, {"v/V", "revive / all"}, {"R", "restart"}, {"u", "restore"}, {"d", "delete"},
+		{"m", "move"}, {"x", "kill"}, {"X", "kill all"}, {"v", "revive"}, {"V", "revive all"}, {"R", "restart"}, {"u", "restore"}, {"d", "delete"},
 	}}
 }
 
@@ -40,7 +40,7 @@ func narrowGroupTier() legendSection {
 		Leads: [][2]string{{"space", "quick prompt mode"}},
 		Pairs: [][2]string{
 			{"↵", "unfold"}, {"double click", "unfold"}, {"←/→", "close / open"}, {"o", "editor"}, {"r", "rename"}, {"m", "move"},
-			{"x/X", "kill / all"}, {"v/V", "revive / all"}, {"a", "archive"}, {"d", "delete"},
+			{"x", "kill"}, {"X", "kill all"}, {"v", "revive"}, {"V", "revive all"}, {"a", "archive"}, {"d", "delete"},
 		},
 	}
 }

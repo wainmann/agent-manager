@@ -59,9 +59,8 @@ func (m Model) RowLegend(ctx LegendContext) Legend {
 		if m.showArchived {
 			return Legend{Title: "Root", Pairs: boundPairs([][2]string{{k(keybind.Editor), "editor"}})}
 		}
-		return Legend{Title: "Root", Leads: [][2]string{ctx.quickModeLead()}, Pairs: boundPairs([][2]string{
-			{k(keybind.Editor), "editor"}, ctx.pair(keybind.Kill, "kill", keybind.KillAll, "all"), ctx.pair(keybind.Revive, "revive", keybind.ReviveAll, "all"),
-		})}
+		pairs := ctx.appendSessionActions([][2]string{{k(keybind.Editor), "editor"}})
+		return Legend{Title: "Root", Leads: [][2]string{ctx.quickModeLead()}, Pairs: boundPairs(pairs)}
 	}
 	if m.showArchived {
 		pairs := [][2]string{{k(keybind.Editor), "editor"}, {k(keybind.Rename), "rename"}, {k(keybind.Move), "move"}}
@@ -84,9 +83,9 @@ func (m Model) RowLegend(ctx LegendContext) Legend {
 		}
 		pairs = append(pairs, [][2]string{
 			{k(keybind.Editor), "editor"}, {k(keybind.Rename), "rename"}, {k(keybind.Move), "move"},
-			ctx.pair(keybind.Kill, "kill", keybind.KillAll, "all"), ctx.pair(keybind.Revive, "revive", keybind.ReviveAll, "all"),
-			m.archiveRestoreLegend(ctx), {k(keybind.Delete), "delete"},
 		}...)
+		pairs = ctx.appendSessionActions(pairs)
+		pairs = append(pairs, m.archiveRestoreLegend(ctx), [2]string{k(keybind.Delete), "delete"})
 		return Legend{Title: "Group", Leads: [][2]string{ctx.quickModeLead()}, Pairs: boundPairs(pairs)}
 	}
 	session := ctx.Session
@@ -129,9 +128,9 @@ func (m Model) RowLegend(ctx LegendContext) Legend {
 	// opening as much as an agent's.
 	pairs = append(pairs, [][2]string{
 		{k(keybind.Editor), "editor"}, {k(keybind.Rename), "rename"}, {k(keybind.Move), "move"},
-		ctx.pair(keybind.Kill, "kill", keybind.KillAll, "all"), ctx.pair(keybind.Revive, "revive", keybind.ReviveAll, "all"), {k(keybind.Restart), "restart"},
-		m.archiveRestoreLegend(ctx), {k(keybind.Delete), "delete"},
 	}...)
+	pairs = ctx.appendSessionActions(pairs)
+	pairs = append(pairs, [2]string{k(keybind.Restart), "restart"}, m.archiveRestoreLegend(ctx), [2]string{k(keybind.Delete), "delete"})
 	return Legend{Title: title, Leads: leads, Hint: hint, Pairs: boundPairs(pairs)}
 }
 
@@ -227,6 +226,14 @@ func (m Model) archiveRestoreLegend(ctx LegendContext) [2]string {
 		return [2]string{ctx.glyph(keybind.Restore), "restore"}
 	}
 	return [2]string{ctx.glyph(keybind.Archive), "archive"}
+}
+
+// A click presses the first key of a legend pair. Give each scope its own target.
+func (ctx LegendContext) appendSessionActions(pairs [][2]string) [][2]string {
+	return append(pairs,
+		[2]string{ctx.glyph(keybind.Kill), "kill"}, [2]string{ctx.glyph(keybind.KillAll), "kill all"},
+		[2]string{ctx.glyph(keybind.Revive), "revive"}, [2]string{ctx.glyph(keybind.ReviveAll), "revive all"},
+	)
 }
 
 func (ctx LegendContext) pair(first, firstLabel, second, secondLabel string) [2]string {
