@@ -34,6 +34,22 @@ type ReserveResult struct {
 	Conflicts []Reservation `json:"conflicts,omitempty" jsonschema:"live leases held by other sessions that overlap what was asked for; these are advisory, so nothing is blocked, but the holders should be messaged before editing"`
 }
 
+// ReserveConflictError is a reserve that took no lease because another
+// session holds a conflicting one. Conflicts names each holder and its note,
+// so the caller can message them before editing.
+type ReserveConflictError struct {
+	Conflicts []Reservation
+}
+
+func (e *ReserveConflictError) Error() string {
+	lines := make([]string, 0, len(e.Conflicts)+1)
+	lines = append(lines, "no lease taken, another session holds a conflicting lease; message the holder before editing:")
+	for _, conflict := range e.Conflicts {
+		lines = append(lines, "- "+FormatReservation(conflict))
+	}
+	return strings.Join(lines, "\n")
+}
+
 func normalizeMode(mode string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "", store.ReservationExclusive:
@@ -89,8 +105,11 @@ func literalGlob(pattern string) string {
 // Reserve declares that this session is working on a set of paths. The
 // lease is advisory and expires on its own, so an agent that dies never
 // holds the repo hostage. Overlapping leases are reported rather than
-// refused: the point is that both agents find out in time to talk.
-func (s *Sessions) Reserve(sessionID string, patterns []string, mode, note string, ttl time.Duration) (ReserveResult, error) {
+// refused: the point is that both agents find out in time to talk. With
+// failOnConflict an overlap refuses the whole set instead: no lease is
+// taken, the conflicts come back on the result, and the error is a
+// *ReserveConflictError naming each holder and its note.
+func (s *Sessions) Reserve(sessionID string, patterns []string, mode, note string, ttl time.Duration, failOnConflict bool) (ReserveResult, error) {
 	mode, err := normalizeMode(mode)
 	if err != nil {
 		return ReserveResult{}, err
@@ -141,13 +160,16 @@ func (s *Sessions) Reserve(sessionID string, patterns []string, mode, note strin
 	}
 	// One store call leases the whole set, so a failure grants nothing
 	// rather than leaving leases the caller was never told it holds.
-	clashes, err := runtime.store.Reserve(reservations)
+	clashes, err := runtime.store.Reserve(reservations, failOnConflict)
 	if err != nil {
 		return ReserveResult{}, err
 	}
 	result := ReserveResult{Reserved: make([]Reservation, 0, len(reservations))}
 	for _, clash := range clashes {
 		result.Conflicts = append(result.Conflicts, runtime.reservationInfo(clash, names, caller.ID, now))
+	}
+	if failOnConflict && len(clashes) > 0 {
+		return result, &ReserveConflictError{Conflicts: result.Conflicts}
 	}
 	for _, reservation := range reservations {
 		result.Reserved = append(result.Reserved, runtime.reservationInfo(reservation, names, caller.ID, now))

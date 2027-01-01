@@ -103,10 +103,11 @@ type taskArgs struct {
 }
 
 type reserveFilesArgs struct {
-	Paths []string `json:"paths" jsonschema:"files or globs you are about to edit, such as internal/store/*.go"`
-	Mode  string   `json:"mode,omitempty" jsonschema:"exclusive (default) means nobody else should edit these paths; shared means others may edit them too"`
-	Note  string   `json:"note,omitempty" jsonschema:"what you are doing there, so a conflicting agent knows what it is up against"`
-	TTLM  int      `json:"ttl_minutes,omitempty" jsonschema:"minutes before the lease lapses on its own, default 30, maximum 240"`
+	Paths          []string `json:"paths" jsonschema:"files or globs you are about to edit, such as internal/store/*.go"`
+	Mode           string   `json:"mode,omitempty" jsonschema:"exclusive (default) means nobody else should edit these paths; shared means others may edit them too"`
+	Note           string   `json:"note,omitempty" jsonschema:"what you are doing there, so a conflicting agent knows what it is up against"`
+	TTLM           int      `json:"ttl_minutes,omitempty" jsonschema:"minutes before the lease lapses on its own, default 30, maximum 240"`
+	FailOnConflict bool     `json:"fail_on_conflict,omitempty" jsonschema:"when true, a conflicting lease held by another session refuses the whole set: no path is leased and the call fails, naming the holder and its note"`
 }
 
 type releaseFilesArgs struct {
@@ -214,7 +215,7 @@ type sessionCommands interface {
 	FinishTask(sessionID, taskID string) (sessioncmd.Task, error)
 	ReleaseTask(sessionID, taskID string) (sessioncmd.Task, error)
 	DeleteTask(sessionID, taskID string) error
-	Reserve(sessionID string, patterns []string, mode, note string, ttl time.Duration) (sessioncmd.ReserveResult, error)
+	Reserve(sessionID string, patterns []string, mode, note string, ttl time.Duration, failOnConflict bool) (sessioncmd.ReserveResult, error)
 	ReleaseFiles(sessionID string, patterns []string) (int, error)
 	Reservations(sessionID string) ([]sessioncmd.Reservation, error)
 	Groups(sessionID string) ([]sessioncmd.Group, error)
@@ -675,10 +676,11 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		Description: "Declare the files you are about to edit, so another agent working the same repo finds out before both of you change them. " +
 			"Call it when several sessions share one checkout and you are starting on a set of files; a session in its own worktree does not need it. " +
 			"The lease is advisory: nothing is blocked, and any overlap with a lease another session holds comes back in conflicts, with the holder to message. " +
+			"Pass fail_on_conflict when the paths must be yours alone: a conflicting lease then refuses the whole set, leases nothing, and fails naming the holder and its note. " +
 			"It lapses on its own, so an agent that dies never holds the repo. Call release_files when you are done.",
 		Annotations: toolAnnotations(false, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args reserveFilesArgs) (*mcp.CallToolResult, sessioncmd.ReserveResult, error) {
-		result, err := sessions.Reserve(sessionID, args.Paths, args.Mode, args.Note, time.Duration(args.TTLM)*time.Minute)
+		result, err := sessions.Reserve(sessionID, args.Paths, args.Mode, args.Note, time.Duration(args.TTLM)*time.Minute, args.FailOnConflict)
 		if err != nil {
 			return nil, sessioncmd.ReserveResult{}, err
 		}

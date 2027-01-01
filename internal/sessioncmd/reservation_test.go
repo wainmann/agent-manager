@@ -1,6 +1,7 @@
 package sessioncmd
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/google/uuid"
@@ -18,7 +20,7 @@ import (
 func TestReservationsSurfaceOverlapWithoutBlockingIt(t *testing.T) {
 	h := newStoreSessionHarness(t)
 	rivalID := h.addSessionRow(t, "rival")
-	held, err := h.sessions.Reserve(h.caller.ID, []string{"internal/store/*.go"}, "", "adding the inbox table", 0)
+	held, err := h.sessions.Reserve(h.caller.ID, []string{"internal/store/*.go"}, "", "adding the inbox table", 0, false)
 	if err != nil {
 		t.Fatalf("Reserve: %v", err)
 	}
@@ -30,7 +32,7 @@ func TestReservationsSurfaceOverlapWithoutBlockingIt(t *testing.T) {
 	}
 
 	// A literal path under a reserved glob is the collision worktrees miss.
-	clash, err := h.sessions.Reserve(rivalID, []string{"internal/store/store.go"}, "", "", 0)
+	clash, err := h.sessions.Reserve(rivalID, []string{"internal/store/store.go"}, "", "", 0, false)
 	if err != nil {
 		t.Fatalf("Reserve rival: %v", err)
 	}
@@ -54,35 +56,88 @@ func TestReservationsSurfaceOverlapWithoutBlockingIt(t *testing.T) {
 	}
 }
 
+// A strict reserve that clashes refuses the whole set: no lease is taken,
+// not even on a path in the same call that nobody else holds, and the error
+// names the holder and its note so the caller can message it.
+func TestStrictReserveTakesNoLeaseAndNamesTheHolder(t *testing.T) {
+	h := newStoreSessionHarness(t)
+	rec := &lifecyclehook.Recorder{}
+	h.sessions.events = rec
+	rivalID := h.addSessionRow(t, "rival")
+
+	if _, err := h.sessions.Reserve(h.caller.ID, []string{"internal/store/*.go"}, "", "adding the inbox table", 0, false); err != nil {
+		t.Fatalf("Reserve: %v", err)
+	}
+	if events := rec.Events(); len(events) != 1 {
+		t.Fatalf("the first lease emitted %+v, want one reservation event", events)
+	}
+	rec.Reset()
+	refused, err := h.sessions.Reserve(rivalID, []string{"internal/store/store.go", "docs/usage.md"}, "", "", 0, true)
+	var conflict *ReserveConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("strict Reserve = %v, want a *ReserveConflictError", err)
+	}
+	if len(refused.Reserved) != 0 || len(refused.Conflicts) != 1 || refused.Conflicts[0].Holder != "calling-agent" {
+		t.Fatalf("refused result = %+v", refused)
+	}
+	if len(conflict.Conflicts) != 1 || conflict.Conflicts[0].Note != "adding the inbox table" {
+		t.Fatalf("error carries %+v, want the one clash with its note", conflict.Conflicts)
+	}
+	for _, want := range []string{"no lease taken", "calling-agent", "adding the inbox table", filepath.Join("internal", "store", "*.go")} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error missing %q: %q", want, err.Error())
+		}
+	}
+	if extra := rec.Events(); len(extra) != 0 {
+		t.Fatalf("a refused reserve emitted %+v", extra)
+	}
+	listed, err := h.sessions.Reservations(rivalID)
+	if err != nil {
+		t.Fatalf("Reservations: %v", err)
+	}
+	if len(listed) != 1 || listed[0].Holder != "calling-agent" || !strings.HasSuffix(listed[0].Pattern, filepath.Join("internal", "store", "*.go")) {
+		t.Fatalf("a refused reserve took a lease: %+v", listed)
+	}
+
+	// The same flag grants a path nobody else holds, and renewing the
+	// session's own lease is not a clash with itself.
+	for _, round := range []string{"first", "renewal"} {
+		clean, err := h.sessions.Reserve(rivalID, []string{"docs/usage.md"}, "", "", 0, true)
+		if err != nil || len(clean.Reserved) != 1 || len(clean.Conflicts) != 0 {
+			t.Fatalf("strict reserve of a free path (%s) = %+v, %v", round, clean, err)
+		}
+	}
+}
+
 func TestSharedLeasesOnlyClashWithExclusiveOnes(t *testing.T) {
 	h := newStoreSessionHarness(t)
 	rivalID := h.addSessionRow(t, "rival")
-	if _, err := h.sessions.Reserve(h.caller.ID, []string{"docs/usage.md"}, "shared", "", 0); err != nil {
+	if _, err := h.sessions.Reserve(h.caller.ID, []string{"docs/usage.md"}, "shared", "", 0, false); err != nil {
 		t.Fatalf("Reserve shared: %v", err)
 	}
-	quiet, err := h.sessions.Reserve(rivalID, []string{"docs/usage.md"}, "shared", "", 0)
+	quiet, err := h.sessions.Reserve(rivalID, []string{"docs/usage.md"}, "shared", "", 0, false)
 	if err != nil {
 		t.Fatalf("Reserve second shared: %v", err)
 	}
 	if len(quiet.Conflicts) != 0 {
 		t.Fatalf("two shared leases should not clash: %+v", quiet.Conflicts)
 	}
-	loud, err := h.sessions.Reserve(rivalID, []string{"docs/usage.md"}, "exclusive", "", 0)
+	loud, err := h.sessions.Reserve(rivalID, []string{"docs/usage.md"}, "exclusive", "", 0, false)
 	if err != nil {
 		t.Fatalf("Reserve exclusive: %v", err)
 	}
 	if len(loud.Conflicts) != 1 {
 		t.Fatalf("an exclusive lease over a shared one should clash: %+v", loud)
 	}
-	if _, err := h.sessions.Reserve(h.caller.ID, []string{"docs/usage.md"}, "sideways", "", 0); err == nil ||
+	if _, err := h.sessions.Reserve(h.caller.ID, []string{"docs/usage.md"}, "sideways", "", 0, false); err == nil ||
 		!strings.Contains(err.Error(), "unknown mode") {
 		t.Fatalf("bad mode error = %v", err)
 	}
-	if _, err := h.sessions.Reserve(h.caller.ID, nil, "", "", 0); err == nil {
+	if _, err := h.sessions.Reserve(h.caller.ID, nil, "", "", 0, false); err == nil {
 		t.Fatal("reserving nothing should be refused")
 	}
 	for _, ttl := range []time.Duration{-time.Minute, MaxReservationTTL + time.Minute} {
-		if _, err := h.sessions.Reserve(h.caller.ID, []string{"docs/usage.md"}, "", "", ttl); err == nil ||
+		if _, err := h.sessions.Reserve(h.caller.ID, []string{"docs/usage.md"}, "", "", ttl, false); err == nil ||
 			!strings.Contains(err.Error(), "outside 0 to "+MaxReservationTTL.String()) {
 			t.Fatalf("a %s lease = %v, want a refusal naming the bound", ttl, err)
 		}
@@ -102,10 +157,10 @@ func TestALapsedLeaseStopsBlockingAndReleaseClearsTheRest(t *testing.T) {
 		Mode:       store.ReservationExclusive,
 		AcquiredAt: lapsed.Add(-time.Hour),
 		ExpiresAt:  lapsed,
-	}}); err != nil {
+	}}, false); err != nil {
 		t.Fatalf("write a lapsed lease: %v", err)
 	}
-	fresh, err := h.sessions.Reserve(h.caller.ID, []string{"internal/ui/model.go"}, "", "", 0)
+	fresh, err := h.sessions.Reserve(h.caller.ID, []string{"internal/ui/model.go"}, "", "", 0, false)
 	if err != nil {
 		t.Fatalf("Reserve after lapse: %v", err)
 	}
@@ -113,7 +168,7 @@ func TestALapsedLeaseStopsBlockingAndReleaseClearsTheRest(t *testing.T) {
 		t.Fatalf("a lapsed lease still blocks: %+v", fresh.Conflicts)
 	}
 
-	if _, err := h.sessions.Reserve(h.caller.ID, []string{"a.go", "b.go"}, "", "", 0); err != nil {
+	if _, err := h.sessions.Reserve(h.caller.ID, []string{"a.go", "b.go"}, "", "", 0, false); err != nil {
 		t.Fatalf("Reserve more: %v", err)
 	}
 	released, err := h.sessions.ReleaseFiles(h.caller.ID, []string{"a.go"})
@@ -135,7 +190,7 @@ func TestALapsedLeaseStopsBlockingAndReleaseClearsTheRest(t *testing.T) {
 
 func TestReleasingBlankPathsDoesNotDropEveryLease(t *testing.T) {
 	h := newStoreSessionHarness(t)
-	if _, err := h.sessions.Reserve(h.caller.ID, []string{"a.go", "b.go"}, "", "", 0); err != nil {
+	if _, err := h.sessions.Reserve(h.caller.ID, []string{"a.go", "b.go"}, "", "", 0, false); err != nil {
 		t.Fatalf("Reserve: %v", err)
 	}
 	if _, err := h.sessions.ReleaseFiles(h.caller.ID, []string{"  "}); err == nil ||
@@ -153,7 +208,7 @@ func TestReleasingBlankPathsDoesNotDropEveryLease(t *testing.T) {
 
 func reserveConflicts(t *testing.T, h *sessionHarness, sessionID string, patterns ...string) []Reservation {
 	t.Helper()
-	result, err := h.sessions.Reserve(sessionID, patterns, "", "", 0)
+	result, err := h.sessions.Reserve(sessionID, patterns, "", "", 0, false)
 	if err != nil {
 		t.Fatalf("Reserve %v: %v", patterns, err)
 	}
@@ -179,7 +234,7 @@ func TestARelativeAndAnAbsolutePathToOneFileConflict(t *testing.T) {
 
 	h := newStoreSessionHarness(t)
 	rivalID := h.addSessionRow(t, "rival")
-	held, err := h.sessions.Reserve(h.caller.ID, []string{"dir/*.md"}, "", "", 0)
+	held, err := h.sessions.Reserve(h.caller.ID, []string{"dir/*.md"}, "", "", 0, false)
 	if err != nil {
 		t.Fatalf("Reserve glob: %v", err)
 	}

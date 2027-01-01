@@ -35,7 +35,11 @@ type Reservation struct {
 // wrote and neither would hear about the other, and a failure on a later
 // pattern would leave earlier ones granted without their caller knowing it
 // holds them. A session renewing its own lease is not a conflict with itself.
-func (s *Store) Reserve(reservations []Reservation) ([]Reservation, error) {
+//
+// With failOnConflict the overlaps are read first and any one of them leaves
+// the whole set untaken: the transaction rolls back, so neither the patterns
+// asked for nor a lease the session already held change.
+func (s *Store) Reserve(reservations []Reservation, failOnConflict bool) ([]Reservation, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -57,6 +61,11 @@ func (s *Store) Reserve(reservations []Reservation) ([]Reservation, error) {
 			seen[conflict.ID] = true
 			conflicts = append(conflicts, conflict)
 		}
+	}
+	if failOnConflict && len(conflicts) > 0 {
+		return conflicts, nil
+	}
+	for _, reservation := range reservations {
 		if _, err := tx.Exec(`
 INSERT INTO file_reservations (id, session_id, pattern, glob, mode, note, acquired_at, expires_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)

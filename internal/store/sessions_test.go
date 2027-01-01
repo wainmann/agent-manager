@@ -202,7 +202,7 @@ func TestARefusedDeleteLeavesTheCoordinationStateIntact(t *testing.T) {
 	if _, err := st.Reserve([]Reservation{{
 		ID: "r1", SessionID: "a", Pattern: "internal/store/*.go", Mode: ReservationExclusive,
 		AcquiredAt: now, ExpiresAt: now.Add(time.Hour),
-	}}); err != nil {
+	}}, false); err != nil {
 		t.Fatalf("Reserve: %v", err)
 	}
 

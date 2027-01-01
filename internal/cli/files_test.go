@@ -65,6 +65,30 @@ func TestReserveParsesPathsAndFlags(t *testing.T) {
 	}
 }
 
+// --fail-on-conflict reaches the layer, and the refusal it returns is what
+// the CLI prints before exiting non-zero. Without the flag the layer keeps
+// the advisory behavior.
+func TestReserveFailOnConflictReachesTheLayer(t *testing.T) {
+	refusal := &sessioncmd.ReserveConflictError{Conflicts: []sessioncmd.Reservation{{
+		Pattern: "internal/cli/files.go", Mode: "exclusive", Holder: "worker", ExpiresIn: "12m0s", Note: "wiring the flag",
+	}}}
+	fake := &fakeSessions{failWith: refusal}
+	t.Chdir(t.TempDir())
+
+	if err := runReserve(&bytes.Buffer{}, fake, []string{"internal/cli/files.go"}, "cafe0001"); err != refusal {
+		t.Fatalf("reserve without the flag = %v, want the refusal", err)
+	}
+	if fake.failOnConflict {
+		t.Fatal("reserve asked for fail-on-conflict without the flag")
+	}
+	if err := runReserve(&bytes.Buffer{}, fake, []string{"internal/cli/files.go", "--fail-on-conflict"}, "cafe0001"); err != refusal {
+		t.Fatalf("reserve with --fail-on-conflict = %v, want the refusal", err)
+	}
+	if !fake.failOnConflict {
+		t.Fatal("--fail-on-conflict did not reach the layer")
+	}
+}
+
 func TestReservationsAndReleaseReadTheSameLeases(t *testing.T) {
 	out := &bytes.Buffer{}
 	if err := runReservations(out, &fakeSessions{}, nil, "cafe0001"); err != nil {

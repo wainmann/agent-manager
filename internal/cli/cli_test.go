@@ -50,11 +50,14 @@ type fakeSessions struct {
 	mode      string
 	note      string
 	ttl       time.Duration
-	deleted   bool
-	notice    string
-	confirmed []string
-	delta     int
-	to        int
+	// failOnConflict records the reserve flag, so a test can see the option
+	// reach the layer below the CLI.
+	failOnConflict bool
+	deleted        bool
+	notice         string
+	confirmed      []string
+	delta          int
+	to             int
 
 	session   sessioncmd.Session
 	wait      sessioncmd.WaitResult
@@ -248,8 +251,8 @@ func (f *fakeSessions) DeleteTask(sessionID, taskID string) error {
 	return f.failWith
 }
 
-func (f *fakeSessions) Reserve(sessionID string, patterns []string, mode, note string, ttl time.Duration) (sessioncmd.ReserveResult, error) {
-	f.callerID, f.patterns, f.mode, f.note, f.ttl = sessionID, patterns, mode, note, ttl
+func (f *fakeSessions) Reserve(sessionID string, patterns []string, mode, note string, ttl time.Duration, failOnConflict bool) (sessioncmd.ReserveResult, error) {
+	f.callerID, f.patterns, f.mode, f.note, f.ttl, f.failOnConflict = sessionID, patterns, mode, note, ttl, failOnConflict
 	return f.reserve, f.failWith
 }
 

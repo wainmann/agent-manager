@@ -100,26 +100,29 @@ type fakeSessionCommands struct {
 	reservedPaths []string
 	reservedMode  string
 	reservedTTL   time.Duration
-	releasedPaths []string
-	reservations  []sessioncmd.Reservation
-	revivedID     string
-	revivedResume string
-	killedID      string
-	focusedID     string
-	focusEntered  bool
-	deletedID     string
-	archivedID    string
-	archived      bool
-	listAll       bool
-	movedID       string
-	reorderTarget string
-	reorderDelta  int
-	reorderTo     int
-	endedAction   string
-	endCanceled   bool
-	groupPath     string
-	groupDir      string
-	err           error
+	// reservedFailOnConflict records the reserve flag, so a test can see
+	// the option reach the layer below the tool.
+	reservedFailOnConflict bool
+	releasedPaths          []string
+	reservations           []sessioncmd.Reservation
+	revivedID              string
+	revivedResume          string
+	killedID               string
+	focusedID              string
+	focusEntered           bool
+	deletedID              string
+	archivedID             string
+	archived               bool
+	listAll                bool
+	movedID                string
+	reorderTarget          string
+	reorderDelta           int
+	reorderTo              int
+	endedAction            string
+	endCanceled            bool
+	groupPath              string
+	groupDir               string
+	err                    error
 }
 
 func (f *fakeSessionCommands) List(_ string, includeArchived bool) ([]sessioncmd.Session, error) {
@@ -261,10 +264,11 @@ func (f *fakeSessionCommands) DeleteTask(_ string, taskID string) error {
 	return f.err
 }
 
-func (f *fakeSessionCommands) Reserve(_ string, patterns []string, mode, note string, ttl time.Duration) (sessioncmd.ReserveResult, error) {
+func (f *fakeSessionCommands) Reserve(_ string, patterns []string, mode, note string, ttl time.Duration, failOnConflict bool) (sessioncmd.ReserveResult, error) {
 	f.reservedPaths = patterns
 	f.reservedMode = mode
 	f.reservedTTL = ttl
+	f.reservedFailOnConflict = failOnConflict
 	return sessioncmd.ReserveResult{
 		Reserved:  []sessioncmd.Reservation{{Pattern: patterns[0], Mode: "exclusive", Holder: "lead", ExpiresIn: "30m0s", Mine: true}},
 		Conflicts: []sessioncmd.Reservation{{Pattern: "internal/store/store.go", Mode: "exclusive", Holder: "worker", ExpiresIn: "12m0s", Note: "adding a table"}},
@@ -1247,6 +1251,35 @@ func TestReservationToolsReportConflictsWithoutRefusingTheLease(t *testing.T) {
 	}
 	if strings.Join(fake.releasedPaths, ",") != "internal/store/*.go,internal/ui/*.go" {
 		t.Fatalf("release args = %v", fake.releasedPaths)
+	}
+}
+
+// fail_on_conflict reaches the layer, and a refusal comes back as a failed
+// call naming the holder and its note instead of a granted lease.
+func TestReserveFilesFailOnConflictFailsTheCall(t *testing.T) {
+	refusal := &sessioncmd.ReserveConflictError{Conflicts: []sessioncmd.Reservation{{
+		Pattern: "internal/cli/files.go", Mode: "exclusive", Holder: "worker", ExpiresIn: "12m0s", Note: "wiring the flag",
+	}}}
+	fake := &fakeSessionCommands{err: refusal}
+	session := connectServer(t, serverWithFakes(t, fake))
+
+	text, isError := callText(t, session, "reserve_files", map[string]any{
+		"paths": []string{"internal/cli/files.go"}, "fail_on_conflict": true,
+	})
+	if !isError {
+		t.Fatalf("a refused reserve_files did not fail: %q", text)
+	}
+	if !fake.reservedFailOnConflict {
+		t.Fatal("fail_on_conflict did not reach the layer")
+	}
+	for _, want := range []string{"worker", "wiring the flag"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("reserve_files error missing %q: %q", want, text)
+		}
+	}
+	callText(t, session, "reserve_files", map[string]any{"paths": []string{"internal/cli/files.go"}})
+	if fake.reservedFailOnConflict {
+		t.Fatal("reserve_files asked for fail_on_conflict without the argument")
 	}
 }
 

@@ -47,7 +47,7 @@ func TestConcurrentReservationsLeaveOnlyTheFirstHolderUnaware(t *testing.T) {
 					Mode:       ReservationExclusive,
 					AcquiredAt: now,
 					ExpiresAt:  now.Add(time.Hour),
-				}})
+				}}, false)
 				clashCounts[index], failures[index] = len(clashes), err
 			}(index)
 		}
@@ -71,6 +71,64 @@ func TestConcurrentReservationsLeaveOnlyTheFirstHolderUnaware(t *testing.T) {
 	}
 }
 
+// A strict reserve takes nothing at all when one of its paths clashes: the
+// free path in the same call is not leased either, and a lease the caller
+// already held keeps the note it had instead of being renewed on the way.
+func TestStrictReserveTakesNothingWhenAPathClashes(t *testing.T) {
+	st := newTestStore(t)
+	now := time.Now()
+	if _, err := st.Reserve([]Reservation{{
+		ID: "held0001", SessionID: "rival", Pattern: "internal/cli/*.go",
+		Mode: ReservationExclusive, AcquiredAt: now, ExpiresAt: now.Add(time.Hour),
+	}}, false); err != nil {
+		t.Fatalf("seed the rival lease: %v", err)
+	}
+	if _, err := st.Reserve([]Reservation{{
+		ID: "mine0001", SessionID: "me", Pattern: "docs/usage.md", Note: "old",
+		Mode: ReservationExclusive, AcquiredAt: now, ExpiresAt: now.Add(time.Hour),
+	}}, false); err != nil {
+		t.Fatalf("seed the caller's lease: %v", err)
+	}
+
+	asked := []Reservation{
+		{ID: "mine0002", SessionID: "me", Pattern: "docs/usage.md", Note: "new",
+			Mode: ReservationExclusive, AcquiredAt: now, ExpiresAt: now.Add(2 * time.Hour)},
+		{ID: "mine0003", SessionID: "me", Pattern: "internal/cli/main.go",
+			Mode: ReservationExclusive, AcquiredAt: now, ExpiresAt: now.Add(time.Hour)},
+	}
+	conflicts, err := st.Reserve(asked, true)
+	if err != nil {
+		t.Fatalf("Reserve strict: %v", err)
+	}
+	if len(conflicts) != 1 || conflicts[0].ID != "held0001" {
+		t.Fatalf("conflicts = %+v, want the rival lease alone", conflicts)
+	}
+	live, err := st.Reservations(now)
+	if err != nil {
+		t.Fatalf("Reservations: %v", err)
+	}
+	if len(live) != 2 {
+		t.Fatalf("a refused reserve wrote leases: %+v", live)
+	}
+	for _, reservation := range live {
+		if reservation.SessionID == "me" && (reservation.Note != "old" || reservation.Pattern != "docs/usage.md") {
+			t.Fatalf("a refused reserve renewed a held lease: %+v", reservation)
+		}
+		if reservation.Pattern == "internal/cli/main.go" {
+			t.Fatalf("a refused reserve leased a free path: %+v", reservation)
+		}
+	}
+
+	// Every path free of conflict: the same strict call grants them all.
+	free, err := st.Reserve([]Reservation{
+		{ID: "mine0004", SessionID: "me", Pattern: "docs/usage.md", Note: "new",
+			Mode: ReservationExclusive, AcquiredAt: now, ExpiresAt: now.Add(2 * time.Hour)},
+	}, true)
+	if err != nil || len(free) != 0 {
+		t.Fatalf("strict reserve without a clash = %+v, %v", free, err)
+	}
+}
+
 // One foreign lease overlapping two of the caller's patterns is one
 // holder, not two, so it comes back once.
 func TestReserveReportsOneOverlappingLeaseOnce(t *testing.T) {
@@ -79,7 +137,7 @@ func TestReserveReportsOneOverlappingLeaseOnce(t *testing.T) {
 	if _, err := st.Reserve([]Reservation{{
 		ID: "held0001", SessionID: "rival", Pattern: "internal/cli",
 		Mode: ReservationExclusive, AcquiredAt: now, ExpiresAt: now.Add(time.Hour),
-	}}); err != nil {
+	}}, false); err != nil {
 		t.Fatalf("seed the rival lease: %v", err)
 	}
 	conflicts, err := st.Reserve([]Reservation{
@@ -87,7 +145,7 @@ func TestReserveReportsOneOverlappingLeaseOnce(t *testing.T) {
 			Mode: ReservationExclusive, AcquiredAt: now, ExpiresAt: now.Add(time.Hour)},
 		{ID: "mine0002", SessionID: "me", Pattern: "internal/cli",
 			Mode: ReservationExclusive, AcquiredAt: now, ExpiresAt: now.Add(time.Hour)},
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("Reserve: %v", err)
 	}

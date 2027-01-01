@@ -419,10 +419,10 @@ func TestTaskAndReservationHooksFollowTheWrite(t *testing.T) {
 	}
 
 	rec.Reset()
-	if _, err := h.sessions.Reserve(h.caller.ID, []string{"internal/ui/*.go"}, "exclusive", "editing", 0); err != nil {
+	if _, err := h.sessions.Reserve(h.caller.ID, []string{"internal/ui/*.go"}, "exclusive", "editing", 0, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.sessions.Reserve(h.caller.ID, []string{"internal/ui/*.go"}, "exclusive", "editing", 0); err != nil {
+	if _, err := h.sessions.Reserve(h.caller.ID, []string{"internal/ui/*.go"}, "exclusive", "editing", 0, false); err != nil {
 		t.Fatal(err)
 	}
 	got = rec.Events()

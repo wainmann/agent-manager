@@ -11,13 +11,13 @@ import (
 )
 
 const (
-	usageReserve      = "reserve <path>... [--mode exclusive|shared] [--note <text>] [--ttl <duration>] [--json]"
+	usageReserve      = "reserve <path>... [--mode exclusive|shared] [--note <text>] [--ttl <duration>] [--fail-on-conflict] [--json]"
 	usageReleaseFiles = "release-files [<path>...] [--json]"
 	usageReservations = "reservations [--json]"
 )
 
 type fileCommands interface {
-	Reserve(sessionID string, patterns []string, mode, note string, ttl time.Duration) (sessioncmd.ReserveResult, error)
+	Reserve(sessionID string, patterns []string, mode, note string, ttl time.Duration, failOnConflict bool) (sessioncmd.ReserveResult, error)
 	ReleaseFiles(sessionID string, patterns []string) (int, error)
 	Reservations(sessionID string) ([]sessioncmd.Reservation, error)
 }
@@ -50,6 +50,7 @@ func runReserve(out io.Writer, files fileCommands, args []string, sessionID stri
 	mode := set.String("mode", "", "exclusive (default) means nobody else should edit these paths; shared means others may too")
 	note := set.String("note", "", "what you are doing there, so a conflicting agent knows what it is up against")
 	ttl := set.Duration("ttl", 0, "how long the lease lasts before it lapses, default "+sessioncmd.DefaultReservationTTL.String()+", maximum "+sessioncmd.MaxReservationTTL.String())
+	failOnConflict := set.Bool("fail-on-conflict", false, "when another session holds a conflicting lease, take none of the paths, print the holder and its note, and exit non-zero")
 	asJSON := jsonFlag(set)
 	operands, err := parseCommand(out, set, args, 1, anyNumber)
 	if err != nil {
@@ -61,7 +62,7 @@ func runReserve(out io.Writer, files fileCommands, args []string, sessionID stri
 	if operands, err = absolutePaths(operands); err != nil {
 		return err
 	}
-	result, err := files.Reserve(sessionID, operands, *mode, *note, *ttl)
+	result, err := files.Reserve(sessionID, operands, *mode, *note, *ttl, *failOnConflict)
 	if err != nil {
 		return err
 	}
