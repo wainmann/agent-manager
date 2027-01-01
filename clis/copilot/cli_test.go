@@ -109,10 +109,38 @@ func TestCopilotFrameIsChrome(t *testing.T) {
 func TestCopilotQuotedFooterStaysIdle(t *testing.T) {
 	engine := engine(t)
 	finished := copilotFrame(t, engine, "finished")
-	for _, quote := range []string{"◉ Working ctrl+c interrupt", "✗ Execution failed: boom", "│ ↑/↓ to navigate · enter to select · esc to cancel │"} {
+	for _, quote := range []string{
+		"◉ Working ctrl+c interrupt",
+		"Autopilot · Allow All · ◎ Running powershell · 31s · 183 B ctrl+c interrupt",
+		"✗ Execution failed: boom",
+		"│ ↑/↓ to navigate · enter to select · esc to cancel │",
+	} {
 		if got, _ := engine.Match("copilot", strings.Replace(finished, "Fri Nov 20 14:20:57 IST 2026", quote, 1)); got != status.Idle {
 			t.Fatalf("quote %q = %q want idle", quote, got)
 		}
+	}
+}
+
+func TestCopilotModePrefixedWorkingFooter(t *testing.T) {
+	engine := engine(t)
+	working := copilotFrame(t, engine, "working")
+	const origFooter = " ● Working ctrl+c interrupt                                                           Copilot Fusion → mai-code-2-flash"
+	for _, tc := range []struct {
+		name   string
+		footer string
+	}{
+		{"autopilot working", " Autopilot · Allow All · ◉ Working · 600 B ctrl+c interrupt"},
+		{"autopilot running tool", " Autopilot · Allow All · ◎ Running powershell · 31s · 183 B ctrl+c interrupt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frame := strings.Replace(working, origFooter, tc.footer, 1)
+			if frame == working {
+				t.Fatal("failed to substitute working footer in fixture")
+			}
+			if got, _ := engine.Match("copilot", frame); got != status.Working {
+				t.Fatalf("Match(%s) = %q want %q", tc.name, got, status.Working)
+			}
+		})
 	}
 }
 
