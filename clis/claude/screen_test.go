@@ -1,6 +1,10 @@
 package claude
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/status"
+)
 
 // Claude blinks the bullet of a step that is still running: its off frame
 // paints the bullet cell blank, which reads as a previous turn's message
@@ -32,5 +36,40 @@ func TestPlainRestoresClaudesBlinkedBullet(t *testing.T) {
 	}
 	if text, _, _ := engine.FullTurnText("claude", blinked); text != "⏺ Sleeping 20 seconds via python" {
 		t.Fatalf("copied text = %q, want the running step", text)
+	}
+}
+
+// A plugin's band above the prompt can open on the bullet a message opens on.
+// Rows as captured from Claude Code v2.1.345 on 2026-12-30: the transcript
+// keeps one blank row between messages, and the band has at least two over it.
+func TestPlainDropsAPluginBandThatOpensOnABullet(t *testing.T) {
+	engine := engine(t)
+	const (
+		asked    = "❯ Is it ready?\n\n● The change is ready.\n  Shall I push it?\n\n✻ Cogitated for 4s · done 10:06 PM\n"
+		started  = "❯ Run it.\n\n● Started.\n\n✻ Sautéed for 9s · done 10:08 PM\n"
+		woken    = "\n● Background command \"Sleep\" completed (exit code 0)\n\n● The sleep is over.\n"
+		band     = "● full  $6.62  last $1.75  7m 52s   Review  Audit  Board  Details [-]\n"
+		slot     = "                                             ◐ medium · /effort\n"
+		composer = "────────────\n❯ \n────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+	)
+	for _, tc := range []struct{ name, pane, state, quote string }{
+		{"no band", asked + "\n\n" + composer, status.Waiting, "The change is ready. Shall I push it?"},
+		{"band", asked + "\n\n" + band + "\n" + composer, status.Waiting, "The change is ready. Shall I push it?"},
+		{"band over the effort badge", asked + "\n\n" + band + slot + composer, status.Waiting, "The change is ready. Shall I push it?"},
+		{"band under a grown gap", asked + "\n\n\n\n\n" + band + "\n" + composer, status.Waiting, "The change is ready. Shall I push it?"},
+		{"band wrapped by a narrow pane", asked + "\n\n● full  $6.62  last $1.75  7m 52s\nReview  Audit  Board  Details [-]\n\n" + composer, status.Waiting, "The change is ready. Shall I push it?"},
+		{"band after a reply that asks nothing", started + "\n\n" + band + "\n" + composer, status.Finished, "Started."},
+		{"new message under an older summary", started + woken + "\n\n" + composer, status.Idle, "The sleep is over."},
+		{"new message over the effort badge", started + woken + "\n" + slot + composer, status.Idle, "The sleep is over."},
+		{"new message over a band", started + woken + "\n\n" + band + "\n" + composer, status.Idle, "The sleep is over."},
+		{"running turn over a band", started + woken + "\n\n✢ Cooking… (1s · ↓ 5 tokens)\n" + band + slot + composer, status.Working, "The sleep is over."},
+	} {
+		plain := engine.Plain("claude", tc.pane)
+		if got, _ := engine.Match("claude", plain); got != tc.state {
+			t.Errorf("%s: state = %q, want %q", tc.name, got, tc.state)
+		}
+		if quote, _, _ := engine.LastMessage("claude", plain); quote != tc.quote {
+			t.Errorf("%s: quote = %q, want %q", tc.name, quote, tc.quote)
+		}
 	}
 }
