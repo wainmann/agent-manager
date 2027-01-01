@@ -61,6 +61,7 @@ func listHelpRows(list keybind.Table, arrowStep, arrowAttach bool, glyphs Glyphs
 	h.action("new terminal tab: a shell under the selected agent, or in the group", keybind.Terminal)
 	h.action("new group (name, parent, default path, worktree)", keybind.NewGroup)
 	h.action("new SSH connection: another machine's sessions in this list", keybind.NewConnection)
+	h.action("command palette: any action, or any agent by name", keybind.Palette)
 	h.action("search the list by name", keybind.Search)
 	h.action("filter to what needs attention (waiting, finished, errored)", keybind.Filter)
 	h.action("archived view", keybind.Archived)

@@ -59,7 +59,7 @@ func Normalize(tea string) string {
 }
 
 // Parse reads one key written by name: a character, a key name, ctrl+<key>,
-// alt+<key>, shift+<arrow> or f1..f12. esc and ctrl+c are not keys a table
+// alt+<key>, shift+<arrow> or f1..f20. esc and ctrl+c are not keys a table
 // may take. esc cancels everywhere. ctrl+c quits outside a focused session.
 func Parse(spec string) (Key, error) {
 	// The bare space bar is named before trimming would erase it.
@@ -67,7 +67,7 @@ func Parse(spec string) (Key, error) {
 	lower := strings.ToLower(name)
 	switch {
 	case name == "":
-		return Key{}, errors.New("a key is empty; write a character, a key name, ctrl+<key>, alt+<key> or f1..f12")
+		return Key{}, errors.New("a key is empty; write a character, a key name, ctrl+<key>, alt+<key> or f1..f20")
 	case lower == "esc" || lower == "ctrl+c":
 		return Key{}, fmt.Errorf("%q stays as it is: esc cancels, and ctrl+c quits outside a focused session", spec)
 	case utf8.RuneCountInString(name) == 1:
@@ -91,7 +91,7 @@ func Parse(spec string) (Key, error) {
 }
 
 func notAKey(spec string) error {
-	return fmt.Errorf("%q is not a key the manager reads; write a character, one of %s, ctrl+<key>, alt+<key>, shift+<arrow> or f1..f12", spec, strings.Join(namedKeys, " "))
+	return fmt.Errorf("%q is not a key the manager reads; write a character, one of %s, ctrl+<key>, alt+<key>, shift+<arrow> or f1..f20", spec, strings.Join(namedKeys, " "))
 }
 
 // ctrlKey accepts the control characters the terminal can send: the
@@ -137,8 +137,13 @@ func shiftKey(spec, rest string) (Key, error) {
 
 func functionKey(spec, rest string) (Key, error) {
 	number, err := strconv.Atoi(rest)
-	if err != nil || number < 1 || number > 12 || rest != strconv.Itoa(number) {
+	if err != nil || number < 1 || number > 20 || rest != strconv.Itoa(number) {
 		return Key{}, notAKey(spec)
+	}
+	// tmux names no key past F12, so f13-f20 are the manager's alone: a
+	// terminal can map a key the agent never sees onto one.
+	if number > 12 {
+		return Key{tea: "f" + rest}, nil
 	}
 	return Key{tea: "f" + rest, tmux: "F" + rest}, nil
 }
@@ -273,6 +278,7 @@ const (
 	Settings    = "settings"
 	Messages    = "messages"
 	Help        = "help"
+	Palette     = "palette"
 )
 
 const NewConnection = "new_connection"
@@ -321,6 +327,7 @@ var listActions = []Action{
 	{CancelEnd, "cancel the archive or kill a session asked for once its turn ends", keys("c")},
 	{Restore, "restore the session or group", keys("u")},
 	{Delete, "delete the session or group", keys("d")},
+	{Palette, "command palette: any action or agent by name", keys("ctrl+k", "f13")},
 	{Search, "search the list", keys("/")},
 	{Filter, "filter to what needs attention", keys("w")},
 	{Archived, "archived view", keys("T")},
