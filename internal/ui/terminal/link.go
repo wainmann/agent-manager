@@ -10,9 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -79,14 +81,26 @@ func DefaultOpenBrowser(target string) error {
 	})
 }
 
-// DefaultOpener starts the platform's URL handler and returns without
-// waiting for it.
+// openerGrace is how long a URL handler gets to report that it failed. One
+// still running after it, as xdg-open can for as long as the browser it
+// started, has opened the link.
+const openerGrace = 2 * time.Second
+
+// DefaultOpener starts the platform's URL handler and reports one that fails
+// within openerGrace.
 func DefaultOpener(target string) error {
 	cmd, err := OpenerCommand(runtime.GOOS, target)
 	if err != nil {
 		return err
 	}
-	return StartReaped(cmd)
+	// explorer exits 1 even when it opened the window.
+	if cmd.Args[0] == "explorer" {
+		return StartReaped(cmd)
+	}
+	if err := StartWatched(cmd, openerGrace); err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(cmd.Args[0]), err)
+	}
+	return nil
 }
 
 var windowsDrivePath = regexp.MustCompile(`^/[A-Za-z]:/`)
