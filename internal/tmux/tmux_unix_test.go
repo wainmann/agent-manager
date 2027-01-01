@@ -616,6 +616,38 @@ func TestPaneSendLockHoldsAcrossOpens(t *testing.T) {
 	again()
 }
 
+// A tmux command that starts a server, list-keys among them, replaces a
+// plain file at the socket path it is given. A script that runs one for
+// every name in tmux's directory must leave the locks usable.
+func TestLocksSurviveTmuxStartedOnEveryNameInItsDirectory(t *testing.T) {
+	requireTmux(t)
+	// t.TempDir carries the test's name, which is too long for a socket path.
+	dir, err := os.MkdirTemp("", "am")
+	testenv.Must(t, err)
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Setenv("TMUX_TMPDIR", dir)
+	takeLocks := func() {
+		t.Helper()
+		unlock, err := lockServerContext(context.Background(), "amtest", true)
+		testenv.Must(t, err)
+		unlock()
+		unlock, err = lockPaneSend(context.Background(), "amtest", "am_cafe:^.0")
+		testenv.Must(t, err)
+		unlock()
+	}
+	takeLocks()
+	entries, err := os.ReadDir(filepath.Dir(socketPathFromEnv("amtest")))
+	testenv.Must(t, err)
+	if len(entries) == 0 {
+		t.Fatal("the locks left nothing in tmux's directory")
+	}
+	for _, entry := range entries {
+		// It fails on a name tmux cannot listen on, which is the point.
+		_ = exec.Command("tmux", "-f", "/dev/null", "-L", entry.Name(), "list-keys").Run()
+	}
+	takeLocks()
+}
+
 // Each launch unsets what the previous one in the pane exported, so a key
 // dropped from the profile since is gone, while the user's own variables
 // and the values still in it stay quoted whole.

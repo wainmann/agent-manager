@@ -3,6 +3,7 @@ package execution
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -111,6 +112,16 @@ func TestATurnBetweenPollsEmitsWorkingThenFinishedOnce(t *testing.T) {
 			draw(rows(again, []string{"❯ watched", "● read it", "✻ Worked for 2s"}, composer)...)
 			want("the poll that sees it end", step(), finished...)
 			want("a quiet poll after the watched turn", step())
+
+			if runtime.GOOS == "windows" {
+				return // no lock file guards the server here
+			}
+			unblock := blockCaptures(t, m, sess.ID)
+			want("a poll that cannot read the pane", step())
+			unblock()
+			draw(rows(again, []string{"❯ missed", "● missed reply", "✻ Worked for 1s"}, composer)...)
+			want("the poll after a turn no poll could read", step(), "session_state:finished>working")
+			want("the poll after that one", step(), finished...)
 		})
 	}
 }

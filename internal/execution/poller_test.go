@@ -2145,6 +2145,61 @@ func TestManagerStillMarksItsOwnSessionsDead(t *testing.T) {
 	}
 }
 
+// blockCaptures makes every pane unreadable, on a lock no process can open,
+// until unblock is called.
+func blockCaptures(t *testing.T, m *harness, id string) (unblock func()) {
+	t.Helper()
+	gate := filepath.Join(m.tmux.SocketPath()+".locks", "attach-gate")
+	testenv.Must(t, os.Remove(gate))
+	testenv.Must(t, os.Mkdir(gate, 0o700))
+	t.Cleanup(func() { os.Remove(gate) })
+	if _, err := m.tmux.CapturePane(id); err == nil {
+		t.Fatal("the capture has to fail for this to prove anything")
+	}
+	return func() { testenv.Must(t, os.Remove(gate)) }
+}
+
+// A capture that fails says nothing about the agent: the pane listing still
+// shows its pane.
+func TestUnreadablePaneKeepsItsStatus(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no lock file guards the server here")
+	}
+	m := buildModel(t)
+	createSession(t, m, "unreadable", t.TempDir(), "")
+	createSession(t, m, "unreadable-too", t.TempDir(), "")
+	sess := m.sessionRows()[0]
+	testPollMessage(m.poller.Step())
+	before, err := m.store.Get(sess.ID)
+	testenv.Must(t, err)
+
+	unblock := blockCaptures(t, m, sess.ID)
+	// One failure can be a pane closing mid-pass, and one that lasts is
+	// reported once, for every session it hits.
+	for pass, reported := range []bool{false, true, false} {
+		if reported {
+			// A pass that ends on a failed store read shows no warning, so
+			// it must not use the warning up.
+			rawSQL(t, m.dbPath, "ALTER TABLE groups RENAME TO groups_away")
+			if m.poller.Step().Err == nil {
+				t.Fatal("the pass has to fail for this to prove anything")
+			}
+			rawSQL(t, m.dbPath, "ALTER TABLE groups_away RENAME TO groups")
+		}
+		result := m.poller.Step()
+		testenv.Must(t, result.Err)
+		assertStatus(t, m, sess.ID, before.Status)
+		if err := result.Snapshot.DeliveryErr; (err != nil) != reported || reported && !strings.Contains(err.Error(), "unreadable and 1 more") {
+			t.Fatalf("pass %d: DeliveryErr = %v, want reported = %t", pass+1, err, reported)
+		}
+	}
+
+	unblock()
+	testenv.Must(t, m.tmux.Kill(sess.ID))
+	testPollMessage(m.poller.Step())
+	assertStatus(t, m, sess.ID, status.Dead)
+}
+
 func TestManagerClaimsUnstampedSessionsOnItsServer(t *testing.T) {
 	m := buildModel(t)
 	createSession(t, m, "unstamped", t.TempDir(), "")

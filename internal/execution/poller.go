@@ -2,6 +2,7 @@ package execution
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -91,6 +92,9 @@ type Runner struct {
 	// followFailed is the last failure following each session's
 	// conversation, so a failure that keeps happening is reported once.
 	followFailed map[string]string
+	// unreadPasses counts the passes in a row that could not read each live
+	// session's pane.
+	unreadPasses map[string]int
 	// quietSince is when each session's activity region last stopped
 	// changing while the pane read as working; used to debounce both
 	// marker-less turn ends and spinner rows that never resolve. The stuck
@@ -461,6 +465,9 @@ func (p *Runner) step(ctx context.Context) Result {
 	paneLastLines := make(map[string]string, len(sessions))
 	panePrompts := make(map[string]string, len(sessions))
 	followFailures := make(map[string]error, len(sessions))
+	unreadPasses := make(map[string]int)
+	var unreadNames []string
+	var unreadErr error
 	var deliveryErrs []error
 	var turnsEnded []string
 	for i, sess := range sessions {
@@ -551,11 +558,25 @@ func (p *Runner) step(ctx context.Context) Result {
 			// acts on the rest read here, so a row with either pending is
 			// read as it is now, not as it was when the pass began.
 			fresh := !readAhead || len(sess.PendingInputs) > 0 || awaiting[sess.ID] > 0 || sess.AfterTurn != ""
+			// A pane that is there but could not be read is not a dead agent.
+			newStatus = sess.Status
 			pane, readable := captured[sess.ID]
-			if fresh {
+			if fresh || !readable {
 				current, err := p.tmux.CapturePane(sess.ID)
 				pane, readable = current, err == nil
 				delete(histories, sess.ID)
+				if err != nil {
+					// Kept so the next read can still tell that a turn ran meanwhile.
+					if mark, ok := p.turnMarks[sess.ID]; ok {
+						turnMarks[sess.ID] = mark
+					}
+					// The first failure can be a pane closing mid-pass, and
+					// one that lasts is reported once.
+					unreadPasses[sess.ID] = p.unreadPasses[sess.ID] + 1
+					if unreadPasses[sess.ID] == 2 {
+						unreadNames, unreadErr = append(unreadNames, sess.Name), err
+					}
+				}
 			}
 			if readable {
 				paneLastLines[sess.ID], panePrompts[sess.ID] = p.rowLines(ctx, sess, pane, panes[sess.ID].Path, histories)
@@ -691,6 +712,13 @@ func (p *Runner) step(ctx context.Context) Result {
 	p.startCaptureIfIdle(sessions, panes, holdGeneration)
 	p.paneHashes = paneHashes
 	p.turnMarks = turnMarks
+	if len(unreadNames) > 0 {
+		who := unreadNames[0]
+		if more := len(unreadNames) - 1; more > 0 {
+			who += fmt.Sprintf(" and %d more", more)
+		}
+		deliveryErrs = append(deliveryErrs, fmt.Errorf("could not read the pane of %s, so the status shown may be out of date: %w", who, unreadErr))
+	}
 	followWarning := p.newFollowFailure(sessions, followFailures)
 
 	groups, err := p.store.Groups()
@@ -793,6 +821,7 @@ func (p *Runner) step(ctx context.Context) Result {
 		msg.Snap = sysstat.Sample("/")
 		msg.SnapOK = true
 	}
+	p.unreadPasses = unreadPasses
 	return Result{Snapshot: msg}
 }
 
