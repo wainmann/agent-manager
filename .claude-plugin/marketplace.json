@@ -1,0 +1,19 @@
+{
+  "name": "agent-manager",
+  "owner": {
+    "name": "Yoan Wainmann",
+    "url": "https://github.com/YoanWai"
+  },
+  "metadata": {
+    "description": "Skills for agent-manager, the terminal session manager for AI coding agents."
+  },
+  "plugins": [
+    {
+      "name": "agent-manager",
+      "source": "./",
+      "description": "Run a fleet of AI coding agents: spawn, message, wait on, read and review sibling agents, each in its own git worktree.",
+      "category": "development",
+      "tags": ["agents", "orchestration", "tmux"]
+    }
+  ]
+}
