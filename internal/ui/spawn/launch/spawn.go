@@ -46,9 +46,6 @@ type Request struct {
 	PickWorktree bool
 	Pane         sessioncmd.PaneSize
 	ComposerGen  int
-	DraftName    string
-	DraftDir     string
-	Draft        string
 	Submission   spawn.Submission
 	RawDir       string
 	DirFallbacks []string

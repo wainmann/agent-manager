@@ -787,4 +787,5 @@ type launchLedger struct {
 	lifecycle   uilifecycle.State
 	spawner     uilaunch.State
 	install     uiinstall.State
+	parked      []parkedForm
 }

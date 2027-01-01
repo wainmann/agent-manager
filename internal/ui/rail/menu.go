@@ -33,7 +33,7 @@ func (m *Model) openMenu(selection Selection, x, y int, held bool) Decision {
 // openCopyMenu opens the copy menu of the session row at index. atRow
 // places it beside the row, for a key that has no pointer to anchor to.
 func (m *Model) openCopyMenu(index, x, y int, atRow bool) Decision {
-	if index < 0 || index >= len(m.rows) || m.rows[index].kind != SessionRow {
+	if index < 0 || index >= len(m.rows) || m.rows[index].kind != SessionRow || m.rows[index].sess.Creating {
 		return Decision{Consumed: true}
 	}
 	row := m.rows[index]
@@ -75,6 +75,9 @@ func copyMenuItems(row treeRow) []menuItem {
 }
 
 func (m Model) rowMenuItems(row treeRow) []menuItem {
+	if row.sess.Creating {
+		return []menuItem{{label: "New session", action: NewSession}}
+	}
 	create := []menuItem{
 		{label: "Quick prompt mode", action: Prompt},
 		{label: "New session", action: NewSession},
@@ -232,7 +235,7 @@ func menuSections(sections ...[]menuItem) []menuItem {
 
 func (m Model) groupLiveAndDead(group string) (live, dead bool) {
 	for _, session := range m.listedSessions() {
-		if !InGroupSubtree(session.Group, group) {
+		if session.Creating || !InGroupSubtree(session.Group, group) {
 			continue
 		}
 		if session.Status == "dead" {

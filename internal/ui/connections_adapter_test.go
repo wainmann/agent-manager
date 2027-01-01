@@ -652,8 +652,7 @@ func TestQuickBarSavedPromptsTakeEnterOnARemoteTarget(t *testing.T) {
 }
 
 // A second enter while the first call is on its way never reaches the host
-// twice: the quick bar was emptied when the first was accepted, and the
-// form refuses with the words the local lane uses.
+// twice: the quick bar was emptied when the first was accepted.
 func TestRemoteSecondEnterInFlightNeverReachesTheHostTwice(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -670,23 +669,14 @@ func TestRemoteSecondEnterInFlightNeverReachesTheHostTwice(t *testing.T) {
 			_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyEnter})
 			return cmd
 		}, "spawn", ""},
-		{"New Session form", boxGroup, func(m *Model) tea.Cmd {
-			_, cmd := m.submitForm()
-			return cmd
-		}, "spawn", "this spawn is already in progress"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeSSH{}
 			m := connectedModel(t, fake)
 			m.rail.Focus(tc.target)
-			if tc.name == "New Session form" {
-				m.openForm()
-				m.form().SetName("job")
-			} else {
-				m.openQuickMode()
-				m.quick().Input.SetValue("go on")
-			}
+			m.openQuickMode()
+			m.quick().Input.SetValue("go on")
 			first := tc.submit(m)
 			if second := tc.submit(m); second != nil || m.errBar.text != tc.want {
 				t.Fatalf("second enter: cmd %v, status %q, want %q", second != nil, m.errBar.text, tc.want)

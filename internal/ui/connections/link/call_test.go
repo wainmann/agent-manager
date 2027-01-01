@@ -94,14 +94,9 @@ func TestAFailedCallReportsAndPicksTheHostBackUp(t *testing.T) {
 	}
 }
 
-func TestASpawnFromTheFormClosesItAndAQuickSpawnLeavesTheBarOpen(t *testing.T) {
+func TestASpawnReportsWhatItStartedAndLeavesTheBarOpen(t *testing.T) {
 	state := listedState(t, &ssh{})
 	root := &recorder{}
-	state.ApplyCall(root, Call{Op: Spawn, Host: "box", FromForm: true, ComposerGen: 4}, Result{Session: sessioncmd.Session{Name: "fresh"}}, nil)
-	if len(root.closed) != 1 || root.closed[0] != FormAsker {
-		t.Fatalf("closed = %v, want the form", root.closed)
-	}
-	root = &recorder{}
 	state.ApplyCall(root, Call{Op: Spawn, Host: "box", ComposerGen: 5, Submission: spawn.Submission{ID: 1, Draft: "go"}}, Result{Session: sessioncmd.Session{Name: "fresh"}}, nil)
 	if len(root.closed) != 0 {
 		t.Fatalf("closed %v, want the bar left open", root.closed)

@@ -17,6 +17,7 @@ import (
 	uipreview "github.com/YoanWai/agent-manager/internal/ui/preview"
 	uicapture "github.com/YoanWai/agent-manager/internal/ui/preview/capture"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
+	uistartup "github.com/YoanWai/agent-manager/internal/ui/startup"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -198,6 +199,9 @@ func (m *Model) listHint(action, label string) string {
 // pane, once selected and not focused: a focused pane is the screen the user
 // types on, so it keeps its own frame.
 func (m *Model) startupLoader(width, height int) []string {
+	if _, creating := m.selectedCreating(); creating {
+		return uistartup.Ring(m.glyphs(), width, height, "creating", m.startup.LoadPhase, uitheme.Current())
+	}
 	sess, ok := m.selected()
 	if !ok {
 		return nil
@@ -308,6 +312,19 @@ func factRow(label string, value func(room int) string, right string, width int)
 	return uipreview.FactRow(uitheme.LabelStyle().Render(uipreview.FactLabel(label)), value, right, width)
 }
 
+// viewCreatingDetail heads the column for a session still being created.
+func (m *Model) viewCreatingDetail(creating creatingSession, width int) string {
+	name := lipgloss.NewStyle().Foreground(uitheme.ColorBright()).Bold(true).Render(presentation.EscapeControlsInline(creating.row.DisplayName))
+	state := lipgloss.NewStyle().Foreground(statusColor(status.Starting)).Render(m.glyphs().StatusGlyph(status.Starting) + " creating…")
+	place := uiframe.DisplayGroup(creating.row.Group)
+	if creating.host != "" {
+		place = creating.host + " · " + place
+	}
+	group := lipgloss.NewStyle().Foreground(uitheme.ColorAccent2()).Render(presentation.EscapeControlsInline(place))
+	return uipreview.FitColumns([]string{name + "  " + uitheme.ChipStyle().Render(creating.row.Tool), name}, []string{state}, width) + "\n" +
+		factRow("group", uipreview.PlainValue(group), "", width)
+}
+
 // viewDetail heads the content column: the selected session's name, its
 // state, and the facts that place it (group, directory, age, usage).
 func (m *Model) viewDetail(width int) string {
@@ -315,6 +332,9 @@ func (m *Model) viewDetail(width int) string {
 	if !ok {
 		if group, isGroup := m.selectedGroup(); isGroup {
 			return m.viewGroupDetail(group, width)
+		}
+		if creating, ok := m.selectedCreating(); ok {
+			return m.viewCreatingDetail(creating, width)
 		}
 		return uitheme.MutedStyle().Render("Select a session to inspect it.")
 	}

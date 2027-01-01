@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/store"
-	"github.com/YoanWai/agent-manager/internal/ui/composer"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	tea "github.com/charmbracelet/bubbletea"
@@ -64,36 +63,12 @@ func TestSpawnWorkerDefersFilesystemReadAndCapturesDraft(t *testing.T) {
 	close(reader.release)
 	msg := <-completed
 	request := m.effects.Main.Active.Request.(uilaunch.Request)
-	if request.DraftName != "captured" || request.RawDir != "/captured/raw" {
+	if request.Name != "captured" || request.RawDir != "/captured/raw" {
 		t.Fatalf("worker did not capture the draft: %+v", request)
 	}
 	m.applyTestMsg(t, msg)
 	if len(m.workspace.sessions) != 1 || m.workspace.sessions[0].Name != "captured" {
 		t.Fatalf("accepted spawn did not commit the captured row: %+v", m.workspace.sessions)
-	}
-}
-
-func TestAcceptedSpawnSurvivesChangedDraftWithoutClosingIt(t *testing.T) {
-	t.Parallel()
-	m := buildModel(t)
-	m.openForm()
-	m.form().SetName("first")
-	reader := &blockedDirectoryPreflight{
-		started: make(chan struct{}), release: make(chan struct{}),
-		resolved: t.TempDir(), dirOK: true,
-	}
-	_, cmd := m.submitFormWithReader(reader)
-	completed := make(chan uieffects.Completed, 1)
-	go func() { completed <- cmd().(uieffects.Completed) }()
-	<-reader.started
-	m.form().SetName("newer")
-	close(reader.release)
-	m.applyTestMsg(t, <-completed)
-	if len(m.workspace.sessions) != 1 || m.workspace.sessions[0].Name != "first" {
-		t.Fatalf("accepted spawn was cancelled or retargeted: %+v", m.workspace.sessions)
-	}
-	if !formOpen(m) || m.form().Name() != "newer" {
-		t.Fatal("completion replaced the edited form")
 	}
 }
 
@@ -197,7 +172,7 @@ func storeRows(t *testing.T, m *Model) int {
 
 // The form submit must return to the user before the spawn's writer runs:
 // no row in the workspace, no row in the store, no pane, no ledger entry,
-// and the form still open. The committed session appears only when the
+// and the form already closed. The committed session appears only when the
 // queued effect completes.
 func TestSpawnFormDefersCreationFromUpdate(t *testing.T) {
 	t.Parallel()
@@ -206,8 +181,8 @@ func TestSpawnFormDefersCreationFromUpdate(t *testing.T) {
 	if m.errBar.text != "" {
 		t.Fatalf("submit reported an error: %q", m.errBar.text)
 	}
-	if !formOpen(m) {
-		t.Fatalf("form closed at submit; screen = %v", m.screenID())
+	if formOpen(m) {
+		t.Fatalf("form still open after submit; screen = %v", m.screenID())
 	}
 	if len(m.workspace.sessions) != 0 {
 		t.Fatalf("workspace gained %d rows on the update path", len(m.workspace.sessions))
@@ -453,17 +428,14 @@ func TestSpawnDrainsAcceptedOnQuitAndRefusesLate(t *testing.T) {
 }
 
 // A failed spawn must not replace a dialog the user opened since the
-// dispatch: the newer screen keeps the foreground and the form's images
-// are dropped rather than handed to a dead composer.
+// dispatch: the newer screen keeps the foreground and the failed draft
+// waits for the next New Session.
 func TestSpawnFailureDoesNotReplaceNewerDialog(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	cmd := submitFormSpawn(t, m, "first", t.TempDir())
-	// The user closes this form and opens a fresh one in the same slot: a
-	// newer dialog the completion must not close.
-	m.formPromptFor().Release()
-	m.base = baseList
-	m.clearSurfaces()
+	// The submitted form is gone, and the user opens a fresh one: a newer
+	// dialog the completion must not close.
 	m.openForm()
 	m.form().SetName("second")
 	m.form().SetDir(t.TempDir())
@@ -544,8 +516,8 @@ func TestSpawnSuccessKeepsImagesForTheAgent(t *testing.T) {
 	}
 }
 
-// A generic spawn failure (not a hint-eligible refusal) leaves the form up
-// with its images restored, so the prompt can be fixed and resubmitted.
+// A generic spawn failure (not a hint-eligible refusal) reopens the
+// form with its images restored, so the prompt can be fixed and resubmitted.
 func TestSpawnGenericErrorReturnsImagesToForm(t *testing.T) {
 	m := buildModel(t)
 	m.openForm()
@@ -559,25 +531,13 @@ func TestSpawnGenericErrorReturnsImagesToForm(t *testing.T) {
 	m.services.store.Close()
 	m.applyCmd(t, cmd)
 	if !formOpen(m) {
-		t.Fatalf("form should stay up; screen = %v", m.screenID())
+		t.Fatalf("form should reopen; screen = %v", m.screenID())
 	}
 	if got := m.formPromptFor().Attachments; len(got) != 1 || got[0].ID != id {
 		t.Fatalf("attachments = %+v, want the chip kept for the retry", got)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("image the prompt still names must survive: %v", err)
-	}
-}
-
-func TestSpawnFailurePreservesNewAttachments(t *testing.T) {
-	t.Parallel()
-	m := buildModel(t)
-	m.openForm()
-	request := uilaunch.Request{Kind: uilaunch.Form, ComposerGen: m.formPromptFor().Gen, Images: []composer.Attachment{{Path: "old"}}}
-	m.formPromptFor().Attachments = []composer.Attachment{{Path: "new"}}
-	m.returnSpawnImages(request)
-	if len(m.formPromptFor().Attachments) != 2 {
-		t.Fatal("failed spawn discarded a newly pasted attachment")
 	}
 }
 
@@ -593,23 +553,6 @@ func TestQuickSpawnCompletionPreservesEditedDraft(t *testing.T) {
 	m.applySpawn(request, uilaunch.Result{Session: store.Session{ID: "child", Name: "child"}}, nil)
 	if m.quick().Input.Value() != "next task" {
 		t.Fatal("completion cleared a newer draft")
-	}
-}
-
-func TestSpawnRepeatedSubmitKeepsOneAcceptedJob(t *testing.T) {
-	t.Parallel()
-	m := buildModel(t)
-	submitFormSpawn(t, m, "first", t.TempDir())
-	_, repeated := m.submitForm()
-	if repeated != nil {
-		m.applyTestMsg(t, repeated())
-	}
-	jobs := len(m.effects.Main.Pending)
-	if m.effects.Main.Active != nil {
-		jobs++
-	}
-	if jobs != 1 {
-		t.Fatal("repeat submit accepted a duplicate spawn")
 	}
 }
 

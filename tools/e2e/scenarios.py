@@ -412,7 +412,7 @@ def quit_drain(sandbox, binary):
     try:
         key(sandbox, 'Enter')
         key(sandbox, 'Enter')
-        frame(sandbox, 'drain-accepted', 'already in progress')
+        frame(sandbox, 'drain-accepted', 'drained-agent  creating', 'New Session')
         key(sandbox, 'C-c')
         state = sandbox.tmux('display-message', '-p', '-t', 'scen:0.0', '#{pane_dead}').stdout.strip()
         if state != '0':
@@ -439,7 +439,7 @@ def quit_abandon(sandbox, binary):
     try:
         key(sandbox, 'Enter')
         key(sandbox, 'Enter')
-        frame(sandbox, 'abandon-accepted', 'already in progress')
+        frame(sandbox, 'abandon-accepted', 'stuck-agent  creating', 'New Session')
         key(sandbox, 'C-c')
         if sandbox.tmux('display-message', '-p', '-t', 'scen:0.0', '#{pane_dead}').stdout.strip() != '0':
             raise AssertionError('first quit did not wait for the accepted spawn')

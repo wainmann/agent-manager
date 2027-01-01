@@ -495,6 +495,9 @@ func (m *Model) contextGroup() string {
 		}
 		return entry.sess.Group
 	}
+	if creating, ok := m.selectedCreating(); ok && creating.host == "" {
+		return creating.row.Group
+	}
 	return ""
 }
 

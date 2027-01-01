@@ -120,9 +120,6 @@ func (s *State) ApplyCall(root Root, call Call, result Result, err error) tea.Cm
 	case Type:
 		root.ReportDone("sent to " + call.Name + on)
 	case Spawn:
-		if call.FromForm {
-			root.CloseAsker(call.ComposerGen, FormAsker)
-		}
 		root.ReportDone("started " + result.Session.Name + on)
 	case NewTerminal:
 		root.ReportDone("opened terminal " + result.Session.Name + on)

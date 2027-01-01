@@ -567,3 +567,27 @@ func (m *Model) RevealGroup(path string) Decision {
 	}
 	return decision
 }
+
+// Reveal unfolds the groups above a row, drops what narrows the list, and
+// puts the cursor on it.
+func (m *Model) Reveal(selection Selection) Decision {
+	if selection.Host == "" {
+		decision := m.RevealGroup(selection.Group)
+		m.Focus(selection)
+		return decision
+	}
+	m.showArchived, m.filter, m.search, m.searching = false, statusFilterAll, "", false
+	var decision Decision
+	for path := selection.Group; ; path = ParentGroup(path) {
+		if m.folded(selection.Host, path) {
+			m.setFolded(selection.Host, path, false)
+			decision.Mutations = []Mutation{m.saveFolds()}
+		}
+		if path == "" {
+			break
+		}
+	}
+	m.rebuildRows()
+	m.Focus(selection)
+	return decision
+}

@@ -83,6 +83,10 @@ func (m *Model) applyCachedQuickDefaults() tea.Cmd {
 
 func (m *Model) handleQuickKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	q := m.quick()
+	if creating, ok := m.selectedCreating(); ok && msg.Type == tea.KeyEnter && q.Picking() == uiquick.PickNone && !q.SavedOpen() && q.Input.Value() != "" {
+		m.reportErr(creating.row.DisplayName + " is still being created")
+		return m, nil
+	}
 	// The move and toggle effects change the bar's own aim and toggle, so
 	// they land before a later repaint reads them.
 	cmd := uiquick.Decide(m.quickBarHost(), q, spawn.TypedText(msg))

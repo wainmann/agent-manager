@@ -49,7 +49,6 @@ func FormRequest(request spawn.Request, name, group string, prompt *composer.Com
 		Pane:         defaults.Pane,
 		ComposerGen:  prompt.Gen,
 		Images:       prompt.Attachments,
-		Draft:        prompt.Input.Value(),
 		RawDir:       request.Dir,
 		DirFallbacks: defaults.Fallbacks,
 		WantWorktree: request.Worktree,

@@ -70,6 +70,9 @@ type Connections struct {
 	polling map[string]bool
 	polls   map[string]poll
 	owed    map[string]bool
+	// arrived are the sessions a spawn just made on each host, held until a
+	// refresh that started after the spawn lists them.
+	arrived map[string][]Session
 	Preview Preview
 }
 
@@ -93,6 +96,7 @@ func (c *Connections) SetList(list []remote.Connection) {
 	c.polling = map[string]bool{}
 	c.polls = map[string]poll{}
 	c.owed = map[string]bool{}
+	c.arrived = map[string][]Session{}
 }
 
 // AdoptOrder keeps refreshes for unchanged destinations while adopting a saved list.
@@ -112,6 +116,7 @@ func (c *Connections) AdoptOrder(list []remote.Connection) {
 			delete(c.polling, conn.Name)
 			delete(c.polls, conn.Name)
 			delete(c.owed, conn.Name)
+			delete(c.arrived, conn.Name)
 			delete(c.since, conn.Name)
 		}
 	}
@@ -201,8 +206,33 @@ func (c *Connections) Refreshed(host string, gen uint64, state Host) bool {
 		last.wait = pollEvery
 	}
 	c.polls[host] = last
-	c.hosts[host] = state
+	if state.OK && !c.owed[host] {
+		delete(c.arrived, host)
+	}
+	c.hosts[host] = withArrived(state, c.arrived[host])
 	return true
+}
+
+// Arrived lists a session a spawn just made on host, ahead of the refresh
+// that will find it.
+func (c *Connections) Arrived(host string, sess Session) {
+	if _, listed := c.Connection(host); !listed {
+		return
+	}
+	c.arrived[host] = append(c.arrived[host], sess)
+	if state, seen := c.hosts[host]; seen {
+		c.hosts[host] = withArrived(state, c.arrived[host])
+	}
+}
+
+func withArrived(state Host, arrived []Session) Host {
+	state.Sessions = slices.Clone(state.Sessions)
+	for _, sess := range arrived {
+		if !slices.ContainsFunc(state.Sessions, func(known Session) bool { return known.ID == sess.ID }) {
+			state.Sessions = append(state.Sessions, sess)
+		}
+	}
+	return state
 }
 
 func sameRows(a, b Host) bool {

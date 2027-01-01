@@ -98,6 +98,17 @@ func (m *Model) railSnapshot() uirail.Snapshot {
 			Pending:        uilifecycle.PendingWord(m.ledger.lifecycle.Pending[session.ID]),
 		})
 	}
+	for _, creating := range m.creatingSessions() {
+		if creating.host == "" {
+			snapshot.Sessions = append(snapshot.Sessions, creating.row)
+			continue
+		}
+		for i := range snapshot.Hosts {
+			if snapshot.Hosts[i].Name == creating.host {
+				snapshot.Hosts[i].Sessions = append(snapshot.Hosts[i].Sessions, creating.row)
+			}
+		}
+	}
 	return snapshot
 }
 
@@ -507,6 +518,9 @@ func (m *Model) swapGroupInventory(path, targetPath string) {
 }
 
 func (m *Model) runRailIntent(intent uirail.Intent) (tea.Model, tea.Cmd) {
+	if m.creatingRefuses(intent) {
+		return m, nil
+	}
 	if cmd, taken := m.connectionIntent(intent); taken {
 		return m, cmd
 	}

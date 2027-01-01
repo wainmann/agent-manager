@@ -36,7 +36,7 @@ func TestFormRequestCapturesTheDraft(t *testing.T) {
 	if !request.AutoNamed || !strings.HasPrefix(request.Name, "claude-") {
 		t.Fatalf("name = %q auto = %v, want a generated claude name", request.Name, request.AutoNamed)
 	}
-	if request.Kind != Form || request.ComposerGen != 7 || request.Draft != "fix it" {
+	if request.Kind != Form || request.ComposerGen != 7 {
 		t.Fatalf("request = %+v, want the form's prompt draft", request)
 	}
 	if len(request.Images) != 1 || request.RawDir != "/repo/wt" || request.Base != "main" {

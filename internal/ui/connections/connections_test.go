@@ -192,3 +192,22 @@ func TestAdoptOrderRejectsRefreshAfterRemovalAndReadd(t *testing.T) {
 		t.Fatal("readded connection could not refresh")
 	}
 }
+
+func TestAnArrivedSessionOutlivesARefreshStartedBeforeIt(t *testing.T) {
+	var c Connections
+	c.SetList([]remote.Connection{{Name: "box"}})
+	now := time.Now()
+	c.StartRefresh("box", now)
+	c.Arrived("box", Session{ID: "new"})
+	c.StartRefresh("box", now)
+	c.Refreshed("box", c.Gen(), Host{OK: true})
+	if host, _ := c.Host("box"); len(host.Sessions) != 1 {
+		t.Fatalf("sessions = %+v, want the arrived one kept", host.Sessions)
+	}
+	c.TakeOwed("box")
+	c.StartRefresh("box", now)
+	c.Refreshed("box", c.Gen(), Host{OK: true})
+	if host, _ := c.Host("box"); len(host.Sessions) != 0 {
+		t.Fatalf("sessions = %+v, want what the host lists now", host.Sessions)
+	}
+}

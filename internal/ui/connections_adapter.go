@@ -340,29 +340,30 @@ func (m *Model) queueRemote(request uilink.Call) tea.Cmd {
 	m.clearErr()
 	m.enqueueEffect(request, 0, false)
 	m.rebuildRows()
-	if request.FromQuick() {
+	switch {
+	case request.FromQuick():
 		m.acceptQuick(request.Submission)
+	case request.Op == uilink.Spawn:
+		m.parkForm(uirail.Selection{Kind: uirail.SessionRow, SessionID: remoteCreatingID(request.ComposerGen), Group: *request.Spawn.Group, Host: request.Host})
 	}
 	return tea.Batch(m.nextEffectCmd(), m.startStartupTick())
 }
 
-// remoteRepeat refuses a second enter on a New Session form or a name field
-// whose spawn or rename is still on its way to the host, as the local lane
-// refuses one. Quick bar prompts and spawns queue instead.
+// remoteRepeat refuses a second enter on a name field whose rename is still
+// on its way to the host, as the local lane refuses one.
 func (m *Model) remoteRepeat(request uilink.Call) (string, bool) {
 	refusal, guarded := map[uilink.Op]string{
-		uilink.Spawn:       "this spawn is already in progress",
 		uilink.Rename:      "this rename is already on its way",
 		uilink.RenameGroup: "this rename is already on its way",
 	}[request.Op]
-	if !guarded || request.FromQuick() {
+	if !guarded {
 		return "", false
 	}
 	for _, job := range append([]*uieffects.Job{m.effects.Remote.Active}, m.effects.Remote.Pending...) {
 		if job == nil {
 			continue
 		}
-		if pending, ok := job.Request.(uilink.Call); ok && pending.Op == request.Op && !pending.FromQuick() && pending.ComposerGen == request.ComposerGen {
+		if pending, ok := job.Request.(uilink.Call); ok && pending.Op == request.Op && pending.ComposerGen == request.ComposerGen {
 			return refusal, true
 		}
 	}
@@ -502,6 +503,9 @@ func (m *Model) quickAimLost() (string, bool) {
 // remoteTarget is the connection and group a spawn from the selected row
 // lands in, when that row is on a connection.
 func (m *Model) remoteTarget() (formRemote, bool) {
+	if creating, ok := m.selectedCreating(); ok && creating.host != "" {
+		return formRemote{host: creating.host, group: creating.row.Group}, true
+	}
 	row, ok := m.remoteRow()
 	if !ok {
 		return formRemote{}, false

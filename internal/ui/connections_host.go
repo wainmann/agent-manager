@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
@@ -58,10 +59,6 @@ func (r linkRoot) AnswerSave(gen uint64, failed bool) {
 
 func (r linkRoot) CloseAsker(gen int, asker uilink.Asker) {
 	switch asker {
-	case uilink.FormAsker:
-		if _, ok := r.formFor(gen); ok {
-			r.closeForm()
-		}
 	case uilink.GroupFormAsker:
 		if s, ok := surfaceOf[*uidialogs.GroupFormSurface](r.Model); ok && s.Gen() == gen {
 			r.Pop()
@@ -238,7 +235,15 @@ func (m *Model) applyConnectionSave(request uilink.SaveRequest, connections []st
 // applyRemoteCall hands what a call left to the runtime, which reports it and
 // picks the host up again.
 func (m *Model) applyRemoteCall(request uilink.Call, result uilink.Result, err error) tea.Cmd {
+	var settled tea.Cmd
+	if request.Op == uilink.Spawn && request.FromForm {
+		var note string
+		note, settled = m.settleRemoteForm(request, result, err)
+		if note != "" {
+			err = fmt.Errorf("%w%s", err, note)
+		}
+	}
 	cmd := m.ssh.ApplyCall(linkRoot{m}, request, result, err)
 	m.rebuildRows()
-	return cmd
+	return tea.Batch(settled, cmd)
 }

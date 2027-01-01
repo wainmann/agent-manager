@@ -428,7 +428,7 @@ func (r renderer) dragMark(row treeRow) string {
 }
 
 func (r renderer) rowHandle(row treeRow, selected bool) string {
-	if row.isRoot() || row.host != "" && row.kind != ConnectionRow || r.renaming(row) || r.ctx.MouseDisabled {
+	if row.isRoot() || row.host != "" && row.kind != ConnectionRow || r.renaming(row) || r.ctx.MouseDisabled || row.sess.Creating {
 		return ""
 	}
 	style := lipgloss.NewStyle().Foreground(colorOf(r.palette.restingMark()))

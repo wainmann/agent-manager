@@ -13,6 +13,9 @@ func (m *Model) requestReorder(delta int) Decision {
 	if !ok {
 		return Decision{Consumed: true}
 	}
+	if row.sess.Creating {
+		return Decision{Consumed: true}
+	}
 	if row.isRoot() {
 		return Decision{Consumed: true, Error: "root stays at the top of the list"}
 	}
@@ -76,7 +79,7 @@ func (m Model) visibleReorderTarget(row treeRow, delta int) (treeRow, bool) {
 			}
 			continue
 		}
-		if candidate.isRoot() || candidate.host != row.host {
+		if candidate.isRoot() || candidate.host != row.host || candidate.sess.Creating {
 			continue
 		}
 		if row.kind == GroupRow {
@@ -382,7 +385,7 @@ func (m Model) resolveDrop(target Selection) (dropTarget, bool) {
 		return dropTarget{}, false
 	}
 	lifted, targetRow := m.rows[liftedIndex], m.rows[targetIndex]
-	if lifted.host != "" || targetRow.host != "" {
+	if lifted.host != "" || targetRow.host != "" || targetRow.sess.Creating {
 		return dropTarget{}, false
 	}
 	if lifted.kind == GroupRow {

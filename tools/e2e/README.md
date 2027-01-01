@@ -103,7 +103,7 @@ real provider session-store discovery. Keyboard navigation selects its live-pane
 marker, excluding group summary tables.
 
 The second profile holds a SQLite write lock while a form spawn is accepted.
-A duplicate submission reports the pending operation. Ctrl+C requests quit,
+The form closes, and its creating row takes a second Enter without an error. Ctrl+C requests quit,
 then releasing the lock permits the accepted row to commit before zero-exit
 shutdown. This proves an accepted blocked write drains, rather than merely
 quitting an idle manager. Every condition has a bounded observation deadline.

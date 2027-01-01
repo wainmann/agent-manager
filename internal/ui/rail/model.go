@@ -44,6 +44,9 @@ type Session struct {
 	// Pending is the action this manager has queued on the row, worded as
 	// it is happening ("archiving"), until the action completes.
 	Pending string
+	// Creating is a row whose session does not exist yet: it can be
+	// selected, and nothing else acts on it.
+	Creating bool
 }
 
 // markTarget is the status the mark key gives the row, empty where the key

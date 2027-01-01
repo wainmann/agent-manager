@@ -14,6 +14,7 @@ import (
 	uiinstall "github.com/YoanWai/agent-manager/internal/ui/launchhint/install"
 	"github.com/YoanWai/agent-manager/internal/ui/pathcomplete"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
+	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 	uipersist "github.com/YoanWai/agent-manager/internal/ui/settings/persist"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
@@ -24,6 +25,9 @@ import (
 )
 
 func (m *Model) openForm() tea.Cmd {
+	if cmd, reopened := m.reopenFailedForm(); reopened {
+		return cmd
+	}
 	return m.openFormWithReader(uipersist.StoreWriter{Store: m.services.store})
 }
 
@@ -49,11 +53,15 @@ func (m *Model) openFormWithReader(reader uipersist.Reader) tea.Cmd {
 		f.Env().Seed(nil, "")
 	}
 	catalog := m.ensureCatalog(tools[toolIndex])
-	saved := uipersist.SavedCmd(m.services.store, uipersist.SavedForForm, uint64(prompt.Gen), 0)
+	saved := m.savedForFormCmd()
 	if m.settings.Pending > 0 {
 		return tea.Batch(m.formWorktreeProbeCmd(false), catalog, saved)
 	}
 	return tea.Batch(uipersist.LoadCmd(uipersist.LoadRequest{Target: uipersist.FormTarget, Generation: uint64(prompt.Gen), Extra: m.choiceSettingKeys()}, reader), catalog, saved)
+}
+
+func (m *Model) savedForFormCmd() tea.Cmd {
+	return uipersist.SavedCmd(m.services.store, uipersist.SavedForForm, uint64(m.formPromptFor().Gen), 0)
 }
 
 // applyCachedFormDefaults takes the loaded tool and worktree defaults. A
@@ -204,7 +212,7 @@ type spawnFormRoot struct {
 func (r spawnFormRoot) Host() spawn.FormHost { return r.spawnHost() }
 
 func (r spawnFormRoot) Run(request spawn.FormRequest) tea.Cmd {
-	return r.runFormRequest(request, systemDirectoryPreflight{git: r.services.gitDrv})
+	return tea.Batch(r.runFormRequest(request, systemDirectoryPreflight{git: r.services.gitDrv}), r.startStartupTick())
 }
 
 func (r spawnFormRoot) FormView() string { return r.viewForm() }
@@ -239,33 +247,6 @@ func (m *Model) formPromptFor() *composer.Composer {
 func (m *Model) formFor(composerGen int) (*spawn.Surface, bool) {
 	s := m.form()
 	return s, s != nil && s.Root().(spawnFormRoot).prompt.Gen == composerGen
-}
-
-// formHolds is whether the form composerGen came from still shows draft
-// and no image: a spawn of exactly that prompt may take its place.
-func (m *Model) formHolds(composerGen int, draft string) bool {
-	f, ok := m.formFor(composerGen)
-	if !ok {
-		return false
-	}
-	prompt := f.Root().(spawnFormRoot).prompt
-	return prompt.Input.Value() == draft && len(prompt.Attachments) == 0
-}
-
-// formDraftHolds is formHolds for a spawn that also named a name and a
-// directory: only the form that dispatched it may be closed.
-func (m *Model) formDraftHolds(composerGen int, draft, name, dir string) bool {
-	f, ok := m.formFor(composerGen)
-	return ok && m.formHolds(composerGen, draft) && f.Name() == name && f.Dir() == dir
-}
-
-// formPromptForGen is the prompt box of the form composerGen came from.
-func (m *Model) formPromptForGen(composerGen int) (*composer.Composer, bool) {
-	f, ok := m.formFor(composerGen)
-	if !ok {
-		return nil, false
-	}
-	return f.Root().(spawnFormRoot).prompt, true
 }
 
 // closeForm takes the form off the stack wherever it sits: a spawn can land
@@ -411,19 +392,17 @@ func (m *Model) capturedAbsolutePath(raw, fallback string) string {
 // dispatchSpawn takes the prompt's images out of the composer and queues the
 // spawn on the shared effect lane; completion routes the images.
 func (m *Model) dispatchSpawn(request uilaunch.Request) {
-	if request.Kind != uilaunch.Quick && m.spawnRepeated(request) {
+	if request.Kind == uilaunch.Shell && m.spawnRepeated(request) {
 		m.reportErr("this spawn is already in progress")
 		return
 	}
 	request.ID = newID()
 	switch request.Kind {
 	case uilaunch.Form:
-		f := m.form()
-		prompt := m.formPromptFor()
-		request.Draft = prompt.Input.Value()
-		request.DraftName = f.Name()
-		request.DraftDir = f.Dir()
-		prompt.Attachments = nil
+		m.formPromptFor().Attachments = nil
+		m.enqueueEffect(request, 0, false)
+		m.parkForm(uirail.Selection{Kind: uirail.SessionRow, SessionID: request.ID, Group: request.Group})
+		return
 	case uilaunch.Quick:
 		q := m.quick()
 		request.Submission = q.Submission()
@@ -549,9 +528,9 @@ func (m *Model) applySpawn(request uilaunch.Request, result uilaunch.Result, err
 	// dialog's place, the same way the synchronous submit did; a dialog the
 	// user opened since the dispatch is newer and keeps the screen.
 	if !m.spawnTakesOver(request) {
-		m.returnSpawnImages(request)
-		m.reportErr(err.Error())
-		return nil
+		note, cmd := m.returnSpawn(request)
+		m.reportErr(err.Error() + note)
+		return cmd
 	}
 	m.reportLaunchError(err)
 	if fix, ok := m.launchHintFix(); ok {
@@ -562,11 +541,15 @@ func (m *Model) applySpawn(request uilaunch.Request, result uilaunch.Result, err
 		if request.Kind == uilaunch.Quick {
 			m.closeQuick()
 		}
-	} else {
-		// A plain error left the composer on screen; its images go back.
-		m.returnSpawnImages(request)
+		m.takeParked(request.ComposerGen)
+		m.rebuildRows()
+		return nil
 	}
-	return nil
+	note, cmd := m.returnSpawn(request)
+	if note != "" {
+		m.reportErr(err.Error() + note)
+	}
+	return cmd
 }
 
 func (m *Model) commitSpawn(request uilaunch.Request, sess store.Session) {
@@ -586,18 +569,15 @@ func (m *Model) commitSpawn(request uilaunch.Request, sess store.Session) {
 		// spawn never reaches here, so it leaves the local default alone.
 		m.saveChoiceSetting(uisettings.DefaultToolSetting, request.ToolName)
 	}
-	// New sessions start as starting, which attention excludes; clear so the
-	// row the spawn just created is on screen.
-	m.rail.ClearStatusFilter()
+	if request.Kind != uilaunch.Form {
+		// New sessions start as starting, which attention excludes; clear so
+		// the row the spawn just created is on screen.
+		m.rail.ClearStatusFilter()
+	}
 	reveal := false
 	switch request.Kind {
 	case uilaunch.Form:
-		// A form opened later is a newer dialog the completion must not
-		// close; only the one that dispatched this spawn is closed.
-		if m.formDraftHolds(request.ComposerGen, request.Draft, request.DraftName, request.DraftDir) {
-			m.closeForm()
-			reveal = true
-		}
+		m.takeParked(request.ComposerGen)
 	case uilaunch.Import:
 		reveal = m.base == baseList && !m.focused() && !m.cardOpen()
 	}
@@ -614,35 +594,33 @@ func (m *Model) commitSpawn(request uilaunch.Request, sess store.Session) {
 }
 
 // spawnTakesOver reports whether a refused spawn may replace the screen: the
-// dialog that dispatched it still shows its prompt, or the list is bare.
+// quick bar that dispatched it is untouched, or the list is bare.
 func (m *Model) spawnTakesOver(request uilaunch.Request) bool {
-	switch {
-	case request.Kind == uilaunch.Form && m.formHolds(request.ComposerGen, request.Draft):
-		return true
-	case request.Kind == uilaunch.Quick && m.quick() != nil:
+	if request.Kind == uilaunch.Quick && m.quick() != nil {
 		return m.quickUntouched(request.ComposerGen, request.Submission.ID)
 	}
 	return m.listClear()
 }
 
-// returnSpawnImages gives the prompt's images back to the composer that is
-// still on screen, so the user can fix and resubmit; when no such composer
-// remains, the files are dropped.
-func (m *Model) returnSpawnImages(request uilaunch.Request) {
+// returnSpawn gives a refused spawn's draft and images back to what asked
+// for it, so the user can fix and resubmit; when neither remains, the image
+// files are dropped.
+func (m *Model) returnSpawn(request uilaunch.Request) (note string, cmd tea.Cmd) {
 	switch request.Kind {
 	case uilaunch.Form:
-		if prompt, ok := m.formPromptForGen(request.ComposerGen); ok {
-			prompt.Attachments = append(request.Images, prompt.Attachments...)
-			return
+		m.rebuildRows()
+		if note, cmd, ok := m.returnForm(request.ComposerGen, request.Images); ok {
+			return note, cmd
 		}
 	case uilaunch.Quick:
 		if m.restoreRefused(request.ComposerGen, request.Submission) {
 			q := m.quick()
 			q.Attachments = append(request.Images, q.Attachments...)
-			return
+			return "", nil
 		}
 	}
 	uiinstall.DropImages(request.Images)
+	return "", nil
 }
 
 // formWorktreeOn is the worktree state the form shows and spawns with: the

@@ -31,8 +31,7 @@ type State struct {
 type Asker uint8
 
 const (
-	FormAsker Asker = iota + 1
-	GroupFormAsker
+	GroupFormAsker Asker = iota + 1
 )
 
 type Root interface {
