@@ -28,6 +28,9 @@ A run takes artifacts of this repository's `main`, or of its own branch in this 
 takes those of `main` alone, and nothing reads what it builds. Jobs hold a read-only token and no secrets. Release builds
 use none of this.
 
+A job downloads each layer in chunks and tries five times, continuing after the last finished chunk. The Intel Mac
+downloads one layer at a time, since parallel downloads time out there.
+
 Go modules added since the last build are downloaded by the job that needs them.
 
 ## What is covered

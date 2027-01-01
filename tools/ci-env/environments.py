@@ -3,7 +3,7 @@
 
 Each layer of a machine is a workflow artifact named after a hash of what defines that layer, so a change rebuilds the
 layers it touches. A run reuses what main built. A run of a branch of this repository also reuses what earlier runs of
-that branch built. A fork reuses main's alone. Python 3.11+ standard library and the gh program only.
+that branch built. A fork reuses main's alone. Python 3.11+ standard library, gh and curl only.
 """
 import argparse
 import hashlib
@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import time
 import tomllib
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -35,6 +36,10 @@ MACHINES = {
 }
 # What building a layer needs from the same machine.
 NEEDS = {'checks': ('go',), 'clis': ('go', 'mux', 'base')}
+CHUNK = 128 << 20
+WAITS = (0, 15, 45, 90, 180)
+# GitHub signs a download address for ten minutes.
+ATTEMPT_SECONDS = 600
 
 
 def key(machine, layer, root=ROOT):
@@ -95,22 +100,76 @@ def resolve(fresh, branch, run, find=named):
     return {'sources': json.dumps(sources), **outputs}
 
 
+def request(*command, stdout=subprocess.PIPE, **options):
+    done = subprocess.run(command, stdout=stdout, stderr=subprocess.PIPE, **options)
+    if done.returncode:
+        raise ConnectionError(done.stderr.decode(errors='replace').strip() or f'{command[0]} exit code {done.returncode}')
+    return done.stdout
+
+
+def curl(*args, **options):
+    return request('curl', '--silent', '--show-error', '--fail', '--connect-timeout', '30', *args, **options)
+
+
+def locate(source):
+    """The size of the newest artifact of that name in the run, and a signed address to download it from."""
+    api = f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions'
+    listed = request('gh', 'api', f'{api}/runs/{source["run"]}/artifacts?per_page=100&name={source["name"]}', timeout=60)
+    found = json.loads(listed)['artifacts']
+    if not found:
+        raise ConnectionError(f'the run holds no artifact {source["name"]}')
+    newest = max(found, key=lambda each: each['created_at'])
+    signed = curl('--max-time', '60', '--header', '@-', '--output', os.devnull, '--write-out', '%{redirect_url}',
+                  f'https://api.github.com/{api}/artifacts/{newest["id"]}/zip',
+                  input=f'Authorization: Bearer {os.environ["GH_TOKEN"]}'.encode())
+    return newest['size_in_bytes'], signed.decode()
+
+
+def fetch(source, archive):
+    """Adds the chunks the archive still lacks. A chunk that breaks off is removed, the finished ones stay."""
+    deadline = time.monotonic() + ATTEMPT_SECONDS
+    size, address = locate(source)
+    archive.touch()
+    with open(archive, 'r+b', buffering=0) as out:
+        for start in range(out.seek(0, os.SEEK_END), size, CHUNK):
+            end = min(start + CHUNK, size)
+            try:
+                curl('--speed-time', '60', '--max-time', str(max(1, int(deadline - time.monotonic()))),
+                     '--range', f'{start}-{end - 1}', address, stdout=out)
+            except ConnectionError:
+                out.truncate(start)
+                raise
+
+
 def download(layer, source, folder):
-    for wait in (0, 10, 30):
+    archive = folder.with_name(f'{folder.name}.zip')
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    for attempt, wait in enumerate(WAITS, 1):
         time.sleep(wait)
-        done = subprocess.run(['gh', 'run', 'download', str(source['run']), '--repo', os.environ['GITHUB_REPOSITORY'],
-                               '--name', source['name'], '--dir', str(folder)], capture_output=True, text=True)
-        if done.returncode == 0:
+        try:
+            fetch(source, archive)
+            with zipfile.ZipFile(archive) as stored:
+                stored.extractall(folder)
+            archive.unlink()
             return folder
-        shutil.rmtree(folder, ignore_errors=True)
-    raise SystemExit(f'{layer} from run {source["run"]}: {done.stderr.strip()}')
+        except zipfile.BadZipFile as error:
+            archive.unlink()
+            shutil.rmtree(folder, ignore_errors=True)
+            reason = str(error)
+        except (ConnectionError, subprocess.TimeoutExpired) as error:
+            reason = str(error)
+        print(f'{layer}: attempt {attempt} of {len(WAITS)} failed: {reason}', flush=True)
+    archive.unlink(missing_ok=True)
+    raise SystemExit(f'{layer} from run {source["run"]} did not download in {len(WAITS)} attempts: {reason}')
 
 
 def use(sources, layers, folder):
     if not sources:
         raise SystemExit('The environments job did not finish. Its log says why.')
     began = time.monotonic()
-    with ThreadPoolExecutor(4) as pool:
+    # Parallel downloads time out on the Intel Mac runner.
+    intel_mac = (os.environ['RUNNER_OS'], os.environ['RUNNER_ARCH']) == ('macOS', 'X64')
+    with ThreadPoolExecutor(1 if intel_mac else 4) as pool:
         folders = list(pool.map(lambda each: download(each, json.loads(sources)[each], folder / each.replace('/', '-')),
                                 layers.split()))
     print(f'downloaded in {time.monotonic() - began:.0f}s')
