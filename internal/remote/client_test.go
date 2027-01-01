@@ -253,7 +253,12 @@ func TestEveryCallHasADeadline(t *testing.T) {
 		if !ok {
 			t.Fatalf("%q runs without a deadline", argv)
 		}
-		deadlines[remoteWords(t, argv)[1]] = time.Until(deadline)
+		words := remoteWords(t, argv)
+		command := words[1]
+		if len(words) > 3 && strings.HasPrefix(words[3], "--with-sessions=") {
+			command += " --with-sessions"
+		}
+		deadlines[command] = time.Until(deadline)
 		return []byte(`{}`), nil, nil
 	})
 	ctx := context.Background()
@@ -262,11 +267,12 @@ func TestEveryCallHasADeadline(t *testing.T) {
 	c.Archive(ctx, Ref{Host: "gpu", ID: "a1"}, false)
 	c.Delete(ctx, Ref{Host: "gpu", ID: "a1"})
 	c.DeleteGroup(ctx, "gpu", "web")
+	c.DeleteGroupWithSessions(ctx, "gpu", "web", []string{"a1"})
 	c.Spawn(ctx, "gpu", sessioncmd.CreateSessionOptions{})
 	if d := deadlines["snapshot"]; d <= 14*time.Second || d > callTimeout {
 		t.Fatalf("snapshot deadline %v, want %v", d, callTimeout)
 	}
-	for _, command := range []string{"kill", "archive", "delete", "delete-group"} {
+	for _, command := range []string{"kill", "archive", "delete", "delete-group", "delete-group --with-sessions"} {
 		if d := deadlines[command]; d <= hookCallTimeout-time.Second || d > hookCallTimeout {
 			t.Fatalf("%s deadline %v, want %v for the host's hook drain", command, d, hookCallTimeout)
 		}
